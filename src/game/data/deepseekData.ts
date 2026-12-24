@@ -134,8 +134,7 @@ export interface DeepSeekFormJson {
   id: DeepSeekFormId;
   nameZh: string;
   nameEn: string;
-  tierLabelZh: string;
-  roleZh: string;
+  archetypeZh: string;
   combat: {
     ratiosRelativeToPro: {
       attackSpeed: number;
@@ -192,7 +191,7 @@ export interface DeepSeekFormJson {
     descriptionZh: string;
     teleportBehind?: boolean;
   }>;
-  heavies: Array<{
+  heavyMoves: Array<{
     input: string;
     nameZh: string;
     damage: { total: number; hits: number };

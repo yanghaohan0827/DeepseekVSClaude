@@ -41,7 +41,8 @@ export interface HudActions {
   onSelectPlayer: (id: FighterId) => void;
   onSelectEnemy: (id: FighterId) => void;
   onSelectMode: (mode: GameMode) => void;
-  onSetAiVsAiTier: (tier: AiTier) => void;
+  onSetAiVsAiTier: (tier: AiTier, slot?: 'p1' | 'p2') => void;
+  onSetAiVsAiPersonality: (p: AiPersonality, slot?: 'p1' | 'p2') => void;
   onSetSpectatorCam: (cam: SpectatorCamMode) => void;
   onSetSpectatorSpeed: (spd: number) => void;
   onSelectMap: (mapId: MapId) => void;
@@ -80,6 +81,7 @@ export class HudView {
   private lastKiPopupKey = -1;
   private movelistChar: FighterId = 'deepseek';
   private movelistForm: AnyFormId = 'flash';
+  private movelistView: 'skills' | 'combos' = 'skills';
   private settingsTab: 'basic' | 'display' | 'keys' = 'basic';
   private spectatePickSlot: 'p1' | 'p2' = 'p1';
   private selectReturnPage: 'home' | 'mode' = 'mode';
@@ -600,6 +602,23 @@ export class HudView {
         </button>
       `;
 
+    const tierLabel = (t: AiTier): string =>
+      t === 'easy' ? '新兵' : t === 'pve' ? '标准' : t === 'hard' ? '宗师' : '🔥 超级AI';
+    const persLabel = (id: AiPersonality): string =>
+      AI_PERSONALITIES.find((ap) => ap.id === id)?.label ?? '均衡';
+    const isSpec = snap.mode === 'ai_vs_ai';
+    const activeTier = isSpec
+      ? this.spectatePickSlot === 'p1'
+        ? snap.aiVsAiP1Tier
+        : snap.aiVsAiP2Tier
+      : snap.aiVsAiTier;
+    const activePers = isSpec
+      ? this.spectatePickSlot === 'p1'
+        ? snap.aiVsAiP1Personality
+        : snap.aiVsAiP2Personality
+      : snap.aiPersonality;
+    const slotTag = isSpec ? (this.spectatePickSlot === 'p1' ? '1P' : '2P') : '';
+
     this.root.innerHTML = `
       <div class="page-overlay page-select">
         <div class="sel-topbar">
@@ -609,18 +628,20 @@ export class HudView {
         </div>
 
         <div class="sel-sides">
-          <div class="sel-card left ${snap.playerId} ${snap.mode === 'ai_vs_ai' && this.spectatePickSlot === 'p1' ? 'pick-active' : ''}" id="sel-p1-card">
-            <div class="sc-tag">${snap.mode === 'ai_vs_ai' ? '1P · AI（点击切换选择）' : '1P · PLAYER'}</div>
+          <div class="sel-card left ${snap.playerId} ${isSpec && this.spectatePickSlot === 'p1' ? 'pick-active' : ''}" id="sel-p1-card">
+            <div class="sc-tag">${isSpec ? '1P · AI（点此配置）' : '1P · PLAYER'}</div>
             <div class="sc-name">${pProf.name}</div>
             <div class="sc-title">${pProf.title}</div>
+            ${isSpec ? `<div class="sc-ai-badge" id="p1-ai-badge">${tierLabel(snap.aiVsAiP1Tier)} · ${persLabel(snap.aiVsAiP1Personality)}</div>` : ''}
             <div class="sc-forms">${formTabs(snap.playerId)}</div>
           </div>
 
-          <div class="sel-card right ${snap.enemyId} ${snap.mode === 'ai_vs_ai' && this.spectatePickSlot === 'p2' ? 'pick-active' : ''}" id="sel-cpu-card">
-            <div class="sc-tag">${snap.mode === 'training' ? '木桩 · DUMMY' : snap.mode === 'ai_vs_ai' ? '2P · AI（点击切换选择）' : '2P · CPU'}</div>
+          <div class="sel-card right ${snap.enemyId} ${isSpec && this.spectatePickSlot === 'p2' ? 'pick-active' : ''}" id="sel-cpu-card">
+            <div class="sc-tag">${snap.mode === 'training' ? '木桩 · DUMMY' : isSpec ? '2P · AI（点此配置）' : '2P · CPU'}</div>
             <div class="sc-name">${eProf.name}</div>
             <div class="sc-title">${eProf.title}</div>
-            ${snap.mode === 'ai_vs_ai' ? `<div class="sc-forms">${formTabs(snap.enemyId)}</div>` : ''}
+            ${isSpec ? `<div class="sc-ai-badge" id="p2-ai-badge">${tierLabel(snap.aiVsAiP2Tier)} · ${persLabel(snap.aiVsAiP2Personality)}</div>` : ''}
+            ${isSpec ? `<div class="sc-forms">${formTabs(snap.enemyId)}</div>` : ''}
           </div>
         </div>
 
@@ -629,23 +650,23 @@ export class HudView {
             snap.mode !== 'training'
               ? `<div class="sel-ai-bar">
                   ${
-                    snap.mode === 'ai_vs_ai'
+                    isSpec
                       ? `<div class="personality-row">
-                          <span class="pers-label">AI强度</span>
+                          <span class="pers-label" id="sel-tier-label">${slotTag}强度</span>
                           ${(['easy', 'pve', 'hard', 'super_ai'] as AiTier[])
-                            .map((t) => {
-                              const lbl = t === 'easy' ? '新兵' : t === 'pve' ? '标准' : t === 'hard' ? '宗师' : '🔥 超级AI';
-                              return `<button class="tier-pill ${snap.aiVsAiTier === t ? 'active' : ''}" data-tier="${t}">${lbl}</button>`;
-                            })
+                            .map(
+                              (t) =>
+                                `<button class="tier-pill ${activeTier === t ? 'active' : ''}" data-tier="${t}">${tierLabel(t)}</button>`
+                            )
                             .join('')}
                         </div>`
                       : ''
                   }
                   <div class="personality-row">
-                    <span class="pers-label">AI风格</span>
+                    <span class="pers-label" id="sel-pers-label">${slotTag}风格</span>
                     ${AI_PERSONALITIES.map(
                       (ap) =>
-                        `<button class="pers-pill ${snap.aiPersonality === ap.id ? 'active' : ''}" data-pers="${ap.id}" title="${ap.desc}">${ap.label}</button>`
+                        `<button class="pers-pill ${activePers === ap.id ? 'active' : ''}" data-pers="${ap.id}" title="${ap.desc}">${ap.label}</button>`
                     ).join('')}
                   </div>
                 </div>`
@@ -696,7 +717,8 @@ export class HudView {
       btn.addEventListener('click', () => {
         const t = (btn as HTMLElement).dataset.tier as AiTier;
         if (!t) return;
-        this.actions.onSetAiVsAiTier(t);
+        const cur = this.latestSnap ?? snap;
+        this.actions.onSetAiVsAiTier(t, cur.mode === 'ai_vs_ai' ? this.spectatePickSlot : undefined);
         this.root.querySelectorAll('.tier-pill').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
@@ -734,7 +756,12 @@ export class HudView {
       btn.addEventListener('click', () => {
         const pid = (btn as HTMLElement).dataset.pers as AiPersonality;
         if (!pid) return;
-        this.actions.onSetAiPersonality(pid);
+        const cur = this.latestSnap ?? snap;
+        if (cur.mode === 'ai_vs_ai') {
+          this.actions.onSetAiVsAiPersonality(pid, this.spectatePickSlot);
+        } else {
+          this.actions.onSetAiPersonality(pid);
+        }
         this.root.querySelectorAll('.pers-pill[data-pers]').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
@@ -743,6 +770,10 @@ export class HudView {
 
   private updateSelectHighlight(snap: HudSnapshot): void {
     const ids: FighterId[] = ['deepseek', 'claude'];
+    const tierLabel = (t: AiTier): string =>
+      t === 'easy' ? '新兵' : t === 'pve' ? '标准' : t === 'hard' ? '宗师' : '🔥 超级AI';
+    const persLabel = (id: AiPersonality): string =>
+      AI_PERSONALITIES.find((ap) => ap.id === id)?.label ?? '均衡';
     for (const id of ids) {
       const el = this.root.querySelector(`#pick-${id}`);
       if (!el) continue;
@@ -751,11 +782,26 @@ export class HudView {
       el.querySelector('.rp-badge')!.textContent =
         snap.playerId === id ? '1P' : snap.enemyId === id ? (snap.mode === 'ai_vs_ai' ? '2P' : 'CPU') : '';
     }
+    const isSpec = snap.mode === 'ai_vs_ai';
+    const activeTier = isSpec
+      ? this.spectatePickSlot === 'p1'
+        ? snap.aiVsAiP1Tier
+        : snap.aiVsAiP2Tier
+      : snap.aiVsAiTier;
+    const activePers = isSpec
+      ? this.spectatePickSlot === 'p1'
+        ? snap.aiVsAiP1Personality
+        : snap.aiVsAiP2Personality
+      : snap.aiPersonality;
+    const p1Badge = this.root.querySelector('#p1-ai-badge');
+    if (p1Badge) p1Badge.textContent = `${tierLabel(snap.aiVsAiP1Tier)} · ${persLabel(snap.aiVsAiP1Personality)}`;
+    const p2Badge = this.root.querySelector('#p2-ai-badge');
+    if (p2Badge) p2Badge.textContent = `${tierLabel(snap.aiVsAiP2Tier)} · ${persLabel(snap.aiVsAiP2Personality)}`;
     this.root.querySelectorAll('.tier-pill').forEach((b) => {
-      b.classList.toggle('active', (b as HTMLElement).dataset.tier === snap.aiVsAiTier);
+      b.classList.toggle('active', (b as HTMLElement).dataset.tier === activeTier);
     });
     this.root.querySelectorAll('.pers-pill[data-pers]').forEach((b) => {
-      b.classList.toggle('active', (b as HTMLElement).dataset.pers === snap.aiPersonality);
+      b.classList.toggle('active', (b as HTMLElement).dataset.pers === activePers);
     });
     this.root.querySelectorAll('.map-pill').forEach((b) => {
       b.classList.toggle('active', (b as HTMLElement).dataset.map === snap.mapId);
@@ -767,16 +813,35 @@ export class HudView {
     });
   }
 
-  /** 5) 招式图鉴页（可从主菜单或战斗暂停随时打开） */
+  /** 5) 招式图鉴页（含完整招式详情 + 连招与体术派生表） */
   private renderMovelistPage(inBattle: boolean): void {
     const tabs: Array<{ id: FighterId; label: string }> = [
       { id: 'deepseek', label: 'DEEPSEEK（三阶）' },
       { id: 'claude', label: 'CLAUDE（四阶）' },
     ];
-    let formHtml = '';
-    let skillsHtml = '';
-
     const kb = this.latestSnap?.keyBindings ?? DEFAULT_KEY_BINDINGS;
+    const stockUnit = this.movelistChar === 'deepseek' && this.latestSnap?.ricePersonaEnabled ? '饭团' : '算力';
+    const typeLabelMap: Record<string, string> = {
+      beam: '光束',
+      rush_super: '突进乱舞',
+      energy_ball: '能量球',
+      barrage: '追踪弹幕',
+      aoe_burst: '范围爆发',
+      buff: '增益',
+      counter: '反制',
+      instant_sparking: '瞬时爆气',
+    };
+    const normalizeDesc = (txt: string): string =>
+      txt
+        .replace(/气珠/g, stockUnit)
+        .replace(/(\d+)\s*珠/g, `$1 ${stockUnit}`)
+        .replace(/\bKi\b/g, 'Token')
+        .replace(/气力/g, 'Token')
+        .replace(/L\+O/g, `${formatKeyCode(kb.charge)}+${formatKeyCode(kb.guard)}`)
+        .replace(/L\+I/g, `${formatKeyCode(kb.charge)}+${formatKeyCode(kb.ki)}`);
+
+    let formHtml = '';
+    let contentHtml = '';
     const dsSlotToSkill: Record<typeof DEEPSEEK_SLOT_ORDER[number], 'blast1_a' | 'blast1_b' | 'blast2_a' | 'blast2_b' | 'ultimate'> = {
       blast1_primary: 'blast1_a',
       blast1_up: 'blast1_b',
@@ -784,47 +849,6 @@ export class HudView {
       blast2_up: 'blast2_b',
       ultimate: 'ultimate',
     };
-
-    if (this.movelistChar === 'deepseek') {
-      const fid = (this.movelistForm === 'pro' || this.movelistForm === 'r' ? this.movelistForm : 'flash') as DeepSeekFormId;
-      formHtml = DEEPSEEK_FORM_ORDER.map(
-        (f) => `<button class="ml-form-btn ${fid === f ? 'active' : ''}" data-form="${f}">${f.toUpperCase()} · ${getDeepSeekForm(f).nameZh}</button>`
-      ).join('');
-      const df = getDeepSeekForm(fid);
-      skillsHtml = DEEPSEEK_SLOT_ORDER.map((slot) => {
-        const s = df.skills[slot];
-        const costText = s.isUltimate
-          ? `Sparking + ${s.cost.kiBars}格Token`
-          : s.cost.blastStocks > 0
-          ? `${s.cost.blastStocks}${this.latestSnap?.ricePersonaEnabled ? '饭团' : '算力'}`
-          : `${s.cost.kiBars}格Token`;
-        return `
-          <div class="ml-skill-card ${s.isUltimate ? 'ult' : ''}">
-            <div class="ml-sk-top"><kbd>${formatSlotKey(dsSlotToSkill[slot], kb)}</kbd><span class="ml-sk-cost">${costText}</span></div>
-            <div class="ml-sk-name">${s.nameZh} <small>${s.nameEn}</small></div>
-            <div class="ml-sk-meta">类型：${s.type} · 伤害：${s.damage.total} · ${s.guard.tag === 'unblockable' ? '不可防御' : '可防御'}${s.clash.enabled ? ' · 可拼波' : ''}</div>
-          </div>
-        `;
-      }).join('');
-    } else {
-      const fid = (['haiku', 'sonnet', 'opus', 'fable'].includes(this.movelistForm) ? this.movelistForm : 'haiku') as FormId;
-      formHtml = CLAUDE_FORM_ORDER.map(
-        (f) => `<button class="ml-form-btn ${fid === f ? 'active' : ''}" data-form="${f}">${f.toUpperCase()} · ${CLAUDE_MOVESET.forms[f].nameZh}</button>`
-      ).join('');
-      const cf = CLAUDE_MOVESET.forms[fid];
-      skillsHtml = cf.skills
-        .map((s) => {
-          const costText = s.slot === 'ultimate' ? 'Sparking' : s.cost.blastStock ? `${s.cost.blastStock}算力` : `${Math.round((s.cost.ki ?? 0) / 100)}格Token`;
-          return `
-            <div class="ml-skill-card ${s.slot === 'ultimate' ? 'ult' : ''}">
-              <div class="ml-sk-top"><kbd>${formatSlotKey(s.slot, kb)}</kbd><span class="ml-sk-cost">${costText}</span></div>
-              <div class="ml-sk-name">${s.nameZh} <small>${s.nameEn}</small></div>
-              <div class="ml-sk-meta">类型：${s.type}${s.hit ? ` · 伤害：${s.hit.totalDamage}` : ''}${s.beamClash?.enabled ? ' · 可拼波' : ''}</div>
-            </div>
-          `;
-        })
-        .join('');
-    }
 
     const kJ = formatKeyCode(kb.light);
     const kK = formatKeyCode(kb.dash);
@@ -835,12 +859,278 @@ export class HudView {
     const kN = formatKeyCode(kb.down);
     const kP = formatKeyCode(kb.transform);
 
+    const triggerLabel = (t: string): string => {
+      const m: Record<string, string> = {
+        K_tap: `长按${kJ}`,
+        K_hold: `蓄力长按${kJ}`,
+        Up_K: `↑+长按${kJ}`,
+        Down_K: `↓+长按${kJ}`,
+        J1_K: `${kJ}1 → 长按${kJ}`,
+        J2_K: `${kJ}2 → 长按${kJ}`,
+        J3_K: `${kJ}3 → 长按${kJ}`,
+        J4_K: `${kJ}4 → 长按${kJ}`,
+        J5_K: `${kJ}5 → 长按${kJ}`,
+        Dash_J: `${kK}冲刺+${kJ}`,
+        Dash_K: `${kK}冲刺+长按${kJ}`,
+      };
+      return m[t] ?? t;
+    };
+
+    if (this.movelistChar === 'deepseek') {
+      const fid = (this.movelistForm === 'pro' || this.movelistForm === 'r' ? this.movelistForm : 'flash') as DeepSeekFormId;
+      formHtml = DEEPSEEK_FORM_ORDER.map(
+        (f) => `<button class="ml-form-btn ${fid === f ? 'active' : ''}" data-form="${f}">${f.toUpperCase()} · ${getDeepSeekForm(f).nameZh}</button>`
+      ).join('');
+      const df = getDeepSeekForm(fid);
+
+      if (this.movelistView === 'skills') {
+        contentHtml = DEEPSEEK_SLOT_ORDER.map((slot) => {
+          const s = df.skills[slot];
+          const costText = s.isUltimate
+            ? `Sparking + ${s.cost.kiBars}格Token`
+            : s.cost.blastStocks > 0
+              ? `${s.cost.blastStocks}${stockUnit}`
+              : `${s.cost.kiBars}格Token`;
+          const guardTxt =
+            s.guard.tag === 'unblockable'
+              ? '不可防御'
+              : s.guard.tag === 'utility'
+                ? '功能技'
+                : s.guard.guardCrush
+                  ? '破防'
+                  : `可防(磨血${Math.round(s.damage.chipRatio * 100)}%)`;
+          const rules = s.specialRulesZh.map((r) => `<li>${normalizeDesc(r)}</li>`).join('');
+          const vfxNotes = [...s.presentation.cameraZh, ...s.presentation.vfxZh].slice(0, 3).map(normalizeDesc).join('；');
+          return `
+            <div class="ml-skill-card detail ${s.isUltimate ? 'ult' : ''}">
+              <div class="ml-sk-top">
+                <div class="ml-sk-badges">
+                  <kbd>${formatSlotKey(dsSlotToSkill[slot], kb)}</kbd>
+                  <span class="ml-type-tag">${typeLabelMap[s.type] ?? s.type}</span>
+                </div>
+                <span class="ml-sk-cost">${costText}</span>
+              </div>
+              <div class="ml-sk-name">${s.nameZh} <small>${s.nameEn}</small></div>
+              <div class="ml-sk-stats">
+                <span>伤害 <b>${s.damage.total}</b>${s.damage.hits > 1 ? `(${s.damage.hits}段)` : ''}</span>
+                <span>帧数 <b>${s.frames.startup}/${s.frames.active}/${s.frames.recovery}f</b></span>
+                <span>${guardTxt}</span>
+                ${s.clash.enabled ? '<span class="ml-tag-clash">可拼波</span>' : ''}
+                ${s.cooldownMs > 0 ? `<span>冷却 <b>${(s.cooldownMs / 1000).toFixed(0)}s</b></span>` : ''}
+                ${s.range.maxDistanceM > 0 ? `<span>射程 <b>${s.range.maxDistanceM}m</b></span>` : ''}
+              </div>
+              ${rules ? `<ul class="ml-sk-desc">${rules}</ul>` : ''}
+              ${vfxNotes ? `<details class="ml-sk-fold"><summary>演出与特效详情</summary><p>${vfxNotes}</p></details>` : ''}
+            </div>
+          `;
+        }).join('');
+      } else {
+        const normalsHtml = (df.normals ?? [])
+          .map(
+            (n) => `
+            <div class="ml-combo-row">
+              <kbd>${kJ}${n.index}</kbd>
+              <div class="ml-cr-main">
+                <strong>${n.nameZh}</strong>
+                <span class="ml-cr-meta">伤 ${n.damage.total} · 帧 ${n.frames.startup}/${n.frames.active}/${n.frames.recovery}f · 射程 ${n.rangeM}m · ${n.knockback.kind}</span>
+                <p>${normalizeDesc(n.descriptionZh)}</p>
+              </div>
+            </div>`
+          )
+          .join('');
+        const derivHtml = (df.rushDerivatives ?? [])
+          .map(
+            (d) => `
+            <div class="ml-combo-row">
+              <kbd>${kJ}${d.afterJ}→重</kbd>
+              <div class="ml-cr-main">
+                <strong>${d.nameZh}${d.teleportBehind ? '（背袭）' : ''}</strong>
+                <span class="ml-cr-meta">伤 ${d.damage.total} · ${d.knockback.kind} ${d.knockback.distanceM}m</span>
+                <p>${normalizeDesc(d.descriptionZh)}</p>
+              </div>
+            </div>`
+          )
+          .join('');
+        const heavyHtml = (df.heavyMoves ?? [])
+          .map(
+            (h) => `
+            <div class="ml-combo-row">
+              <kbd>${h.input.replace(/K/g, `长按${kJ}`)}</kbd>
+              <div class="ml-cr-main">
+                <strong>${h.nameZh}</strong>
+                <span class="ml-cr-meta">伤 ${h.damage.total} · ${h.guard.guardCrush ? '破防' : '常规'}</span>
+                <p>${normalizeDesc(h.descriptionZh)}</p>
+              </div>
+            </div>`
+          )
+          .join('');
+        const dashHtml = (df.dashStrikes ?? [])
+          .map(
+            (ds) => `
+            <div class="ml-combo-row">
+              <kbd>${ds.input === 'dash_j' ? `${kK}+${kJ}` : `${kK}+长按${kJ}`}</kbd>
+              <div class="ml-cr-main">
+                <strong>${ds.nameZh}</strong>
+                <span class="ml-cr-meta">伤 ${ds.damage.total}${ds.damage.hits > 1 ? `(${ds.damage.hits}段)` : ''}</span>
+                <p>${normalizeDesc(ds.descriptionZh)}</p>
+              </div>
+            </div>`
+          )
+          .join('');
+        contentHtml = `
+          <div class="ml-combo-section">
+            <div class="ml-sec-title">${df.nameZh} · 形态定位</div>
+            <p class="ml-passive-desc">${normalizeDesc(df.archetypeZh)}</p>
+          </div>
+          <div class="ml-combo-section">
+            <div class="ml-sec-title">${df.nameZh} · 普通攻击 5 段连击（末段打飞不可追击）</div>
+            ${normalsHtml}
+          </div>
+          <div class="ml-combo-section">
+            <div class="ml-sec-title">重击、冲刺打击与连段派生（任意段按住 ${kJ} 可接重击）</div>
+            ${derivHtml}
+            ${heavyHtml}
+            ${dashHtml}
+          </div>
+          <div class="ml-combo-section">
+            <div class="ml-sec-title">气弹与追击（追击消耗 1 格 Token）</div>
+            <div class="ml-combo-row"><kbd>${kI}</kbd><div class="ml-cr-main"><strong>点按气弹</strong><span class="ml-cr-meta">单发 ${df.kiBlasts.tap.damagePerShot} × ${df.kiBlasts.tap.shots} · 弹速 ${df.kiBlasts.tap.speedMps}m/s</span></div></div>
+            <div class="ml-combo-row"><kbd>长按${kI}</kbd><div class="ml-cr-main"><strong>蓄力大气弹</strong><span class="ml-cr-meta">伤 ${df.kiBlasts.charged.damagePerShot} · 击飞/打倒</span></div></div>
+            <div class="ml-combo-row"><kbd>追击↑/↓/←→+${kJ}</kbd><div class="ml-cr-main"><strong>Z 瞬移追击派生</strong><span class="ml-cr-meta">↑高速抽飞撞楼 / ↓垂直下砸造坑 / ←→横绕背踢</span></div></div>
+          </div>
+        `;
+      }
+    } else {
+      const fid = (['haiku', 'sonnet', 'opus', 'fable'].includes(this.movelistForm) ? this.movelistForm : 'haiku') as FormId;
+      formHtml = CLAUDE_FORM_ORDER.map(
+        (f) => `<button class="ml-form-btn ${fid === f ? 'active' : ''}" data-form="${f}">${f.toUpperCase()} · ${CLAUDE_MOVESET.forms[f].nameZh}</button>`
+      ).join('');
+      const cf = CLAUDE_MOVESET.forms[fid];
+
+      if (this.movelistView === 'skills') {
+        contentHtml = cf.skills
+          .map((s) => {
+            const costText =
+              s.slot === 'ultimate'
+                ? 'Sparking'
+                : s.cost.blastStock
+                  ? `${s.cost.blastStock}算力`
+                  : `${Math.round((s.cost.ki ?? 0) / 100)}格Token`;
+            const guardTxt = s.hit
+              ? !s.hit.guardable || s.hit.tags.includes('unblockable')
+                ? '不可防御'
+                : s.hit.tags.includes('guard_crush')
+                  ? '破防'
+                  : `可防(磨血${Math.round(s.hit.chipRatio * 100)}%)`
+              : '功能技';
+            const vfxNotes = [
+              ...s.presentation.camera.map((c) => c.shot),
+              ...s.presentation.boneNotes.slice(0, 2),
+            ]
+              .map(normalizeDesc)
+              .join('；');
+            const tags = s.hit?.tags ?? [];
+            const extraBits: string[] = [];
+            if (s.beamClash?.enabled) extraBits.push('可拼波');
+            if (s.requirement.internalCooldownMs) extraBits.push(`冷却 ${(s.requirement.internalCooldownMs / 1000).toFixed(0)}s`);
+            if (tags.includes('homing')) extraBits.push('追踪');
+            if (tags.includes('blind')) extraBits.push('致盲');
+            if (tags.includes('time_stop')) extraBits.push('时停');
+            if (tags.includes('pierce')) extraBits.push('穿透');
+            return `
+              <div class="ml-skill-card detail ${s.slot === 'ultimate' ? 'ult' : ''}">
+                <div class="ml-sk-top">
+                  <div class="ml-sk-badges">
+                    <kbd>${formatSlotKey(s.slot, kb)}</kbd>
+                    <span class="ml-type-tag">${typeLabelMap[s.type] ?? s.type}</span>
+                  </div>
+                  <span class="ml-sk-cost">${costText}</span>
+                </div>
+                <div class="ml-sk-name">${s.nameZh} <small>${s.nameEn}</small></div>
+                <div class="ml-sk-stats">
+                  ${s.hit ? `<span>伤害 <b>${s.hit.totalDamage}</b>${s.hit.hits > 1 ? `(${s.hit.hits}段)` : ''}</span>` : '<span>战术功能技</span>'}
+                  <span>帧数 <b>${s.frames.startup}/${s.frames.active}/${s.frames.recovery}f</b></span>
+                  <span>${guardTxt}</span>
+                  ${extraBits.map((b) => `<span class="ml-tag-clash">${b}</span>`).join('')}
+                </div>
+                <p class="ml-sk-note">${normalizeDesc(s.designNote)}</p>
+                ${vfxNotes ? `<details class="ml-sk-fold"><summary>演出与动作要点</summary><p>${vfxNotes}</p></details>` : ''}
+              </div>
+            `;
+          })
+          .join('');
+      } else {
+        const normalsHtml = cf.basics.combo
+          .map(
+            (c) => `
+            <div class="ml-combo-row">
+              <kbd>${kJ}${c.index}</kbd>
+              <div class="ml-cr-main">
+                <strong>${c.nameZh}</strong>
+                <span class="ml-cr-meta">伤 ${c.damage} · 帧 ${c.frames.startup}/${c.frames.active}/${c.frames.recovery}f · 硬直 ${c.hitstunMs}ms · 射程 ${c.reach}m</span>
+                <p>${normalizeDesc(c.note)}</p>
+              </div>
+            </div>`
+          )
+          .join('');
+        const derivHtml = cf.basics.derivations
+          .map(
+            (d) => `
+            <div class="ml-combo-row">
+              <kbd>${triggerLabel(d.trigger)}</kbd>
+              <div class="ml-cr-main">
+                <strong>${d.nameZh}${d.knockback.triggersVanishChase ? '（可追击）' : ''}</strong>
+                <span class="ml-cr-meta">伤 ${d.damage} · 帧 ${d.frames.startup}/${d.frames.active}/${d.frames.recovery}f · 击退 ${d.knockback.distance}m</span>
+                <p>${normalizeDesc(d.note)}</p>
+              </div>
+            </div>`
+          )
+          .join('');
+        const kbHtml = cf.basics.kiBlasts
+          .map(
+            (b) => `
+            <div class="ml-combo-row">
+              <kbd>${b.mode === 'tap' ? kI : b.mode === 'charged' ? `长按${kI}` : `移动+${kI}`}</kbd>
+              <div class="ml-cr-main">
+                <strong>${b.nameZh}</strong>
+                <span class="ml-cr-meta">单发 ${b.damagePerShot} × ${b.shotsPerInput} · 弹速 ${b.speed}m/s · 耗 ${b.kiCostPerShot} Token</span>
+                <p>${normalizeDesc(b.note)}</p>
+              </div>
+            </div>`
+          )
+          .join('');
+        contentHtml = `
+          <div class="ml-combo-section">
+            <div class="ml-sec-title">${cf.nameZh} · 被动特性：${cf.passive.nameZh}</div>
+            <p class="ml-passive-desc">${normalizeDesc(cf.passive.description)}</p>
+          </div>
+          <div class="ml-combo-section">
+            <div class="ml-sec-title">普通攻击 5 段连击（末段打飞不可追击）</div>
+            ${normalsHtml}
+          </div>
+          <div class="ml-combo-section">
+            <div class="ml-sec-title">重击与连段派生</div>
+            ${derivHtml}
+          </div>
+          <div class="ml-combo-section">
+            <div class="ml-sec-title">气功弹与追击派生</div>
+            ${kbHtml}
+            <div class="ml-combo-row"><kbd>追击↑/↓/←→+${kJ}</kbd><div class="ml-cr-main"><strong>Z 瞬移追击派生</strong><span class="ml-cr-meta">耗 1 格 Token · ↑抽飞撞楼 / ↓下砸造坑 / ←→横绕背踢</span></div></div>
+          </div>
+        `;
+      }
+    }
+
     const panelHtml = `
       <div class="page-overlay page-sub">
         <div class="sub-panel wide">
           <div class="sub-header">
             <button class="back-chip" id="ml-back">‹ 返回</button>
             <h2>招式图鉴</h2>
+            <div class="ml-subtabs">
+              <button class="ml-subtab ${this.movelistView === 'skills' ? 'active' : ''}" data-view="skills">技能详情</button>
+              <button class="ml-subtab ${this.movelistView === 'combos' ? 'active' : ''}" data-view="combos">连招与体术</button>
+            </div>
           </div>
 
           <div class="ml-tabs">
@@ -849,19 +1139,17 @@ export class HudView {
           <div class="ml-forms">${formHtml}</div>
 
           <div class="ml-basics">
-            <span><kbd>${kJ}</kbd> 普攻5段(末段打飞不可追击) / 长按<kbd>${kJ}</kbd> 重击(可防/击飞可追击；每段普攻长按可接重击)</span>
-            <span><kbd>${kK}</kbd> 小冲刺 / 双击<kbd>${kK}</kbd> 扑抓蒸馏 / 连段中<kbd>${kK}</kbd> 耗半格Token冲刺取消</span>
-            <span><kbd>${kO}+${kK}</kbd> 超高速3D移动</span>
-            <span><kbd>${kI}</kbd> 气弹 / 长按大气功弹</span>
-            <span><kbd>${kU}</kbd> 防御(拍飞/极限反弹气弹/被抓瞬间甩开)</span>
+            <span><kbd>${kJ}</kbd> 普攻5段 / 长按<kbd>${kJ}</kbd> 重击(可接任意段)</span>
+            <span><kbd>${kK}</kbd> 冲刺 / 双击<kbd>${kK}</kbd> 扑抓蒸馏 / 连段中<kbd>${kK}</kbd> 耗半格Token取消</span>
+            <span><kbd>${kO}+${kK}</kbd> 高速3D移动</span>
+            <span><kbd>${kU}</kbd> 防御(拍飞/极限反弹/被抓瞬甩)</span>
             <span><kbd>${kU}+${kI}</kbd> 识破弹反</span>
-            <span><kbd>${kO}</kbd> 充Token(满槽进Sparking)</span>
-            <span>追击派生：↑<kbd>${kJ}</kbd>抽飞 / ↓<kbd>${kJ}</kbd>下砸 / ←→<kbd>${kJ}</kbd>横踢</span>
-            <span><kbd>${kM}/${kN}</kbd> 上升/下降</span>
-            <span><kbd>${kP}</kbd> 变身(<kbd>↓+${kP}</kbd> 降阶 / 长按${kP} 解除)</span>
+            <span><kbd>${kO}</kbd> 充Token(满进Sparking)</span>
+            <span><kbd>${kM}/${kN}</kbd> 升降</span>
+            <span><kbd>${kP}</kbd> 变身(<kbd>↓+${kP}</kbd>降阶/长按解除)</span>
           </div>
 
-          <div class="ml-grid">${skillsHtml}</div>
+          <div class="ml-grid ${this.movelistView === 'combos' ? 'combos-mode' : 'details-mode'}">${contentHtml}</div>
         </div>
       </div>
     `;
@@ -880,6 +1168,12 @@ export class HudView {
       } else {
         this.goPage('home');
       }
+    });
+    scope.querySelectorAll('.ml-subtab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.movelistView = (btn as HTMLElement).dataset.view as 'skills' | 'combos';
+        this.renderMovelistPage(inBattle);
+      });
     });
     scope.querySelectorAll('.ml-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1320,7 +1614,7 @@ export class HudView {
       <div id="offscreen-arrow" class="offscreen-arrow" style="display:none;"></div>
 
       <div class="hud-top">
-        ${renderFighterBlock('p', pProf, snap.mode === 'ai_vs_ai' ? 'AI·1' : '1P', 'player')}
+        ${renderFighterBlock('p', pProf, snap.mode === 'ai_vs_ai' ? `AI·1 ${snap.aiVsAiP1Tier === 'super_ai' ? '超级' : snap.aiVsAiP1Tier === 'hard' ? '宗师' : snap.aiVsAiP1Tier === 'easy' ? '新兵' : '标准'}` : '1P', 'player')}
 
         <div class="timer-box">
           <span class="timer-label">TIME</span>
@@ -1328,7 +1622,7 @@ export class HudView {
           <span class="timer-sub" id="hud-destruct">💥 0%</span>
         </div>
 
-        ${renderFighterBlock('e', eProf, snap.mode === 'training' ? '木桩' : snap.mode === 'ai_vs_ai' ? 'AI·2' : 'CPU', 'enemy')}
+        ${renderFighterBlock('e', eProf, snap.mode === 'training' ? '木桩' : snap.mode === 'ai_vs_ai' ? `AI·2 ${snap.aiVsAiP2Tier === 'super_ai' ? '超级' : snap.aiVsAiP2Tier === 'hard' ? '宗师' : snap.aiVsAiP2Tier === 'easy' ? '新兵' : '标准'}` : 'CPU', 'enemy')}
       </div>
 
       ${snap.mode === 'ai_vs_ai' ? `
@@ -1384,11 +1678,13 @@ export class HudView {
     this.root.querySelectorAll('.spec-cam-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.actions.onSetSpectatorCam((btn as HTMLElement).dataset.cam as SpectatorCamMode);
+        this.root.querySelectorAll('.spec-cam-btn').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
     this.root.querySelectorAll('.spec-spd-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.actions.onSetSpectatorSpeed(Number((btn as HTMLElement).dataset.spd));
+        this.root.querySelectorAll('.spec-spd-btn').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
 

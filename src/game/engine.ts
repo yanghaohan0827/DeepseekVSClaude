@@ -79,6 +79,10 @@ export class SparkingEngine {
   private ai = new FighterAI();
   private playerAi = new FighterAI();
   private aiVsAiTier: AiTier = 'super_ai';
+  private aiVsAiP1Tier: AiTier = 'super_ai';
+  private aiVsAiP2Tier: AiTier = 'hard';
+  private aiVsAiP1Personality: AiPersonality = 'rushdown';
+  private aiVsAiP2Personality: AiPersonality = 'steady';
   private spectatorCamMode: SpectatorCamMode = 'broadcast';
   private spectatorSpeed = 1.0;
 
@@ -386,8 +390,30 @@ export class SparkingEngine {
     this.emitHud();
   }
 
-  public setAiVsAiTier(tier: AiTier): void {
-    this.aiVsAiTier = tier;
+  public setAiVsAiTier(tier: AiTier, slot?: 'p1' | 'p2'): void {
+    if (slot === 'p1') {
+      this.aiVsAiP1Tier = tier;
+    } else if (slot === 'p2') {
+      this.aiVsAiP2Tier = tier;
+    } else {
+      this.aiVsAiP1Tier = tier;
+      this.aiVsAiP2Tier = tier;
+    }
+    this.aiVsAiTier = this.aiVsAiP1Tier;
+    this.sound.playUI();
+    this.emitHud();
+  }
+
+  public setAiVsAiPersonality(p: AiPersonality, slot?: 'p1' | 'p2'): void {
+    if (!p) return;
+    if (slot === 'p1') {
+      this.aiVsAiP1Personality = p;
+    } else if (slot === 'p2') {
+      this.aiVsAiP2Personality = p;
+    } else {
+      this.aiVsAiP1Personality = p;
+      this.aiVsAiP2Personality = p;
+    }
     this.sound.playUI();
     this.emitHud();
   }
@@ -1293,30 +1319,33 @@ export class SparkingEngine {
     } else if (this.phase === 'fight') {
       this.roundTimer = Math.max(0, this.roundTimer - dt);
       const isSpectate = this.mode === 'ai_vs_ai';
-      const activeAiTier: GameMode = isSpectate ? this.aiVsAiTier : this.mode;
+      const pAiTier: GameMode = isSpectate ? this.aiVsAiP1Tier : this.mode;
+      const eAiTier: GameMode = isSpectate ? this.aiVsAiP2Tier : this.mode;
+      const pAiPers: AiPersonality = isSpectate ? this.aiVsAiP1Personality : this.aiPersonality;
+      const eAiPers: AiPersonality = isSpectate ? this.aiVsAiP2Personality : this.aiPersonality;
       const pInput = isSpectate
         ? this.playerAi.computeInput(
             p,
             e,
             dt,
-            activeAiTier,
+            pAiTier,
             'aggressive',
             this.effects.projectiles,
             this.arena.destructibles,
             this.arena.pickups,
-            this.aiPersonality
+            pAiPers
           )
         : this.readPlayerInput();
       const eInput = this.ai.computeInput(
         e,
         p,
         dt,
-        activeAiTier,
+        eAiTier,
         this.trainingSandbox.aiPreset,
         this.effects.projectiles,
         this.arena.destructibles,
         this.arena.pickups,
-        this.aiPersonality
+        eAiPers
       );
 
       this.stepScheduledEvents(dt);
@@ -3681,18 +3710,12 @@ export class SparkingEngine {
     const eCol = e.getThemeColors();
     this.clashTimer -= dt;
 
-    // AI 根据难度自动顶波/拼拳；观战模式双方 AI 实时角力博弈！
+    // AI 根据难度自动顶波/拼拳；观战模式双方 AI 按各自实力独立角力博弈！
+    const tierPush = (t: AiTier | GameMode): number =>
+      t === 'super_ai' ? 0.34 : t === 'hard' ? 0.24 : t === 'easy' ? 0.1 : 0.16;
     if (this.mode === 'ai_vs_ai') {
-      const base =
-        this.aiVsAiTier === 'super_ai'
-          ? 0.34
-          : this.aiVsAiTier === 'hard'
-            ? 0.24
-            : this.aiVsAiTier === 'easy'
-              ? 0.1
-              : 0.16;
-      const pPush = base * (0.65 + Math.random() * 0.72);
-      const ePush = base * (0.65 + Math.random() * 0.72);
+      const pPush = tierPush(this.aiVsAiP1Tier) * (0.65 + Math.random() * 0.72);
+      const ePush = tierPush(this.aiVsAiP2Tier) * (0.65 + Math.random() * 0.72);
       this.clashProgress = Math.min(0.96, Math.max(0.04, this.clashProgress + (pPush - ePush) * dt * 1.45));
     } else {
       const aiPush =
@@ -4161,6 +4184,10 @@ export class SparkingEngine {
       showMobileSkillShortcuts: this.showMobileSkillShortcuts,
       aiPersonality: this.aiPersonality,
       aiVsAiTier: this.aiVsAiTier,
+      aiVsAiP1Tier: this.aiVsAiP1Tier,
+      aiVsAiP2Tier: this.aiVsAiP2Tier,
+      aiVsAiP1Personality: this.aiVsAiP1Personality,
+      aiVsAiP2Personality: this.aiVsAiP2Personality,
       spectatorCamMode: this.spectatorCamMode,
       spectatorSpeed: this.spectatorSpeed,
       audioSettings: { ...this.sound.audioSettings },

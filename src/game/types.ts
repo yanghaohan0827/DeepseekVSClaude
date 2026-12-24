@@ -310,6 +310,10 @@ export interface HudSnapshot {
   showMobileSkillShortcuts: boolean;
   aiPersonality: AiPersonality;
   aiVsAiTier: AiTier;
+  aiVsAiP1Tier: AiTier;
+  aiVsAiP2Tier: AiTier;
+  aiVsAiP1Personality: AiPersonality;
+  aiVsAiP2Personality: AiPersonality;
   spectatorCamMode: SpectatorCamMode;
   spectatorSpeed: number;
   audioSettings: AudioSettings;

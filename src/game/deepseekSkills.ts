@@ -463,7 +463,7 @@ export function startDeepSeekTransformation(
   host.sound.playSuperCharge();
   host.showBanner(
     isRevert ? (mode === 'revert_all' ? `解除变身 → ${df.nameZh}` : `降阶 → ${df.nameZh}`) : `TRANSFORM! ${df.nameZh}`,
-    isRevert ? 'Token 回复 +40' : `${df.tierLabelZh} · ${df.roleZh}`,
+    isRevert ? 'Token 回复 +40' : df.archetypeZh.split('：')[0],
     pal.sonarRingPrimary,
     1.35
   );

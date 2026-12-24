@@ -1845,7 +1845,7 @@ export class Fighter {
       primaryColor = FORM_PRIMARY_HEX[form.id];
       accentColor = form.visual.emblem.accent;
     } else if (df) {
-      formName = `${df.nameZh} · ${df.tierLabelZh}`;
+      formName = `${df.nameZh} · ${df.id === 'flash' ? '极速' : df.id === 'pro' ? '主力' : '终极'}`;
       formColor = FORM_PRIMARY_HEX[df.id];
       primaryColor = FORM_PRIMARY_HEX[df.id];
       accentColor = df.visuals.palette.sonarRingPrimary;
