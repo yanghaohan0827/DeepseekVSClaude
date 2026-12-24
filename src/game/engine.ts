@@ -1759,15 +1759,19 @@ export class SparkingEngine {
           self.activeBeamRef = null;
         }
       } else if (self.state === 'knockback' && self.stateTimer <= 0) {
-        // 击飞结束落入倒地平躺（knockdown）再爬起（getup）！
-        self.state = 'knockdown';
-        self.stateTimer = 0.52;
-        self.vel.multiplyScalar(0.2);
-        this.effects.spawnShockwaveRing(new THREE.Vector3(self.pos.x, 0.14, self.pos.z), '#ffe8ba', 0.5, 18, 0.3);
+        // 遵循真实重力：若仍在空中，保持击飞落体直到真实触地后再进入倒地！
+        if (self.pos.y <= self.currentGroundY + 0.35) {
+          self.state = 'knockdown';
+          self.stateTimer = 0.6;
+          self.vel.y = 0;
+          self.vel.x *= 0.6;
+          self.vel.z *= 0.6;
+          this.effects.spawnShockwaveRing(new THREE.Vector3(self.pos.x, self.currentGroundY + 0.12, self.pos.z), '#ffe8ba', 0.5, 18, 0.3);
+        }
       } else if (self.state === 'knockdown' && self.stateTimer <= 0) {
         self.state = 'getup';
-        self.stateTimer = 0.34;
-        self.invulnTimer = Math.max(self.invulnTimer, 0.4);
+        self.stateTimer = 0.42;
+        self.invulnTimer = Math.max(self.invulnTimer, 0.46);
       } else if (self.stateTimer <= 0) {
         self.state = 'idle';
       }
@@ -2759,38 +2763,88 @@ export class SparkingEngine {
   }
 
   private applyPhysics(f: Fighter, dt: number): void {
-    f.pos.addScaledVector(f.vel, dt);
-
-    // 击飞状态下加入柔和空气阻力
-    if (f.state === 'knockback' || f.state === 'hitstun') {
-      f.vel.multiplyScalar(Math.max(0, 1 - dt * 2.8));
-    }
-
-    // 地面与飞行高度约束（真实起伏地形接地 + 大地图上限 48m）
     const groundY = this.arena.getGroundHeight(f.pos.x, f.pos.z);
     f.currentGroundY = groundY;
-    if (f.pos.y < groundY) {
-      f.pos.y = groundY;
-      if (f.vel.y < -8) {
-        const heavySlam = f.vel.y < -22;
-        this.effects.spawnShockwaveRing(
-          new THREE.Vector3(f.pos.x, groundY + 0.12, f.pos.z),
-          heavySlam ? '#ffd796' : '#ffe8ba',
-          heavySlam ? 0.9 : 0.6,
-          heavySlam ? 28 : 18,
-          heavySlam ? 0.44 : 0.32
-        );
-        if (f.state === 'knockback') {
-          this.arena.spawnCrater(f.pos.x, f.pos.z, heavySlam ? 4.2 : 2.8);
+
+    // 采样真实起伏地形坡面法线（供倒地/KO 平躺完美贴合地表零穿模！）
+    const hL = this.arena.getGroundHeight(f.pos.x - 0.6, f.pos.z);
+    const hR = this.arena.getGroundHeight(f.pos.x + 0.6, f.pos.z);
+    const hB = this.arena.getGroundHeight(f.pos.x, f.pos.z - 0.6);
+    const hF = this.arena.getGroundHeight(f.pos.x, f.pos.z + 0.6);
+    f.currentGroundNormal.set(hL - hR, 1.2, hB - hF).normalize();
+
+    // 现实重力（g = 34 m/s²）：击飞呈真实抛物线弧度，倒地/KO 空中受击者真实坠地！
+    const needsGravity =
+      f.state === 'knockback' ||
+      ((f.state === 'knockdown' || f.state === 'getup' || f.state === 'ko') && f.pos.y > groundY + 0.02);
+    if (needsGravity) {
+      f.vel.y -= 34 * dt;
+    }
+
+    // 水平空气阻力（独立保留垂直重力抛物线加速度）
+    if (f.state === 'knockback') {
+      const drag = Math.max(0, 1 - dt * 1.35);
+      f.vel.x *= drag;
+      f.vel.z *= drag;
+    } else if (f.state === 'hitstun') {
+      f.vel.multiplyScalar(Math.max(0, 1 - dt * 3.0));
+    }
+
+    const prevVy = f.vel.y;
+    f.pos.addScaledVector(f.vel, dt);
+
+    // 地面碰撞、阻尼弹跳与滑动摩擦（严禁穿入地下！）
+    const newGroundY = this.arena.getGroundHeight(f.pos.x, f.pos.z);
+    f.currentGroundY = newGroundY;
+    if (f.pos.y <= newGroundY) {
+      f.pos.y = newGroundY;
+      if (f.state === 'knockback') {
+        const heavySlam = prevVy < -22;
+        if (prevVy < -14 && f.groundBounceCount < 1) {
+          // 现实单次阻尼回弹：砸地弹起一小段再滑停倒地！
+          f.groundBounceCount += 1;
+          f.vel.y = Math.min(12.5, -prevVy * 0.34);
+          f.vel.x *= 0.66;
+          f.vel.z *= 0.66;
+          this.effects.spawnShockwaveRing(
+            new THREE.Vector3(f.pos.x, newGroundY + 0.14, f.pos.z),
+            heavySlam ? '#ffd796' : '#ffe8ba',
+            heavySlam ? 0.9 : 0.6,
+            heavySlam ? 28 : 18,
+            heavySlam ? 0.44 : 0.32
+          );
+          this.arena.spawnCrater(f.pos.x, f.pos.z, heavySlam ? 4.2 : 2.6);
           if (heavySlam) {
             this.sound.playGrabSlam();
             this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
+          } else {
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.36);
           }
+        } else {
+          if (prevVy < -7) {
+            this.effects.spawnShockwaveRing(
+              new THREE.Vector3(f.pos.x, newGroundY + 0.12, f.pos.z),
+              '#ffe8ba',
+              0.55,
+              18,
+              0.3
+            );
+            this.arena.spawnCrater(f.pos.x, f.pos.z, 2.2);
+          }
+          // 落地滑行过渡到倒地状态
           f.state = 'knockdown';
-          f.stateTimer = heavySlam ? 0.68 : 0.52;
+          f.stateTimer = heavySlam ? 0.7 : 0.58;
+          f.vel.y = 0;
+          f.vel.x *= 0.7;
+          f.vel.z *= 0.7;
         }
+      } else if (f.state === 'knockdown' || f.state === 'ko') {
+        // 真实地面滑动摩擦力减速至静止
+        const fric = Math.max(0, 1 - dt * 5.8);
+        f.vel.x *= fric;
+        f.vel.z *= fric;
         f.vel.y = 0;
-      } else {
+      } else if (f.vel.y < 0) {
         f.vel.y = 0;
       }
     }

@@ -191,6 +191,8 @@ export class Fighter {
   public grabRevertedVictim = false;
 
   public currentGroundY = 0; // 当前位置下方真实地形高度（供接触软阴影与脚底环精确接地）
+  public currentGroundNormal = new THREE.Vector3(0, 1, 0); // 当前位置地形法线（倒地贴合坡面零穿模）
+  public groundBounceCount = 0; // 击飞落地弹跳次数（限制单次阻尼回弹）
 
   private auraIntensity = 0;
   private activeClipName = '';
@@ -583,6 +585,8 @@ export class Fighter {
     this.vanishChaseCueShown = false;
     this.vanishChaseCount = 0;
     this.vanishChaseFreeFirst = false;
+    this.groundBounceCount = 0;
+    this.currentGroundNormal.set(0, 1, 0);
     this.zCounterWindow = 0;
     this.zCounterChain = 0;
     this.guardPerfectTimer = 0;
@@ -880,6 +884,11 @@ export class Fighter {
         if (knockVel) {
           this.vel.copy(knockVel).multiplyScalar(stats.knockbackTakenMul);
           this.state = 'knockback';
+          this.groundBounceCount = 0;
+          // 面朝受力反方向（即朝向攻击者），配合双手双脚朝前向后高速倒飞！
+          if (Math.hypot(knockVel.x, knockVel.z) > 1.5) {
+            this.yaw = Math.atan2(-knockVel.x, -knockVel.z);
+          }
           this.stateTimer = Math.max(0.55, stunSec);
         } else if (
           this.state !== 'super_fire' &&
@@ -1247,11 +1256,11 @@ export class Fighter {
       case 'blind':
         return { name: 'hitstun', fade: 0.04, speed: 1.15, forceRestart: false };
       case 'knockback':
-        return { name: 'knockback', fade: 0.08, speed: 1.3, forceRestart: false };
+        return { name: 'knockback', fade: 0.06, speed: 1.0, forceRestart: false };
       case 'knockdown':
-        return { name: 'ko', fade: 0.08, speed: 1.15, forceRestart: false };
+        return { name: 'ko', fade: 0.08, speed: 1.85, forceRestart: false };
       case 'getup':
-        return { name: 'idle', fade: 0.16, speed: 1.2, forceRestart: false };
+        return { name: 'idle', fade: 0.3, speed: 1.15, forceRestart: false };
       case 'recovery':
         return { name: 'dash', fade: 0.05, speed: 1.8, forceRestart: false };
       case 'ko':
@@ -1308,9 +1317,10 @@ export class Fighter {
       mixer.update(dt);
     }
 
-    // 扑抓 -> 掐脖举起蒸馏 -> 狠狠扔下 与 清晰打击挥拳/踢腿 的无扭曲欧拉骨骼覆盖！
+    // 扑抓 -> 掐脖举起蒸馏 -> 狠狠扔下、清晰打击挥拳/踢腿 与 物理倒飞姿态 的无扭曲欧拉骨骼覆盖！
     this.applyGrabBonePose(elapsed);
     this.applyCombatBonePose();
+    this.applyKnockbackBonePose(elapsed);
 
     // 轻量程序化打击感增强 + 形态姿态偏移
     let rx = 0, ry = 0, rz = 0;
@@ -1389,20 +1399,35 @@ export class Fighter {
           ox = (Math.random() - 0.5) * 0.065;
           oz = -0.08;
           break;
-        case 'knockback':
-          rx = -elapsed * 8.5;
-          rz = Math.sin(elapsed * 7.5) * 0.35;
+        case 'knockback': {
+          // 抛物线物理后仰倒飞：依据垂直速度动态俯仰（绝不立正转圈！）
+          const hSpd = Math.max(4, Math.hypot(this.vel.x, this.vel.z));
+          const pitchBias = THREE.MathUtils.clamp(this.vel.y / (hSpd * 1.6), -0.45, 0.38);
+          rx = -0.92 - pitchBias + Math.sin(elapsed * 14) * 0.045;
+          rz = Math.sin(elapsed * 9) * 0.08;
+          // 依据后仰角自动抬高重心，确保低空贴地飞行时后脑与裙摆绝不穿模地下！
+          oy = Math.max(0.06, Math.abs(Math.sin(rx)) * 0.56);
           break;
+        }
         case 'knockdown':
-          // 击飞倒地平躺贴地姿态
-          rx = -Math.PI * 0.48;
-          oy = -0.35;
+        case 'ko': {
+          // ko 剪辑自带 -85° 平躺，不再叠加 -90° 双重翻转！改为贴合真实地形坡面法线 + 抬高防穿模！
+          const n = this.currentGroundNormal;
+          const sinY = Math.sin(this.yaw);
+          const cosY = Math.cos(this.yaw);
+          const slopeFwd = n.x * sinY + n.z * cosY;
+          const slopeSide = n.x * cosY - n.z * sinY;
+          rx = THREE.MathUtils.clamp(slopeFwd * 0.85, -0.45, 0.45);
+          rz = THREE.MathUtils.clamp(-slopeSide * 0.85, -0.45, 0.45);
+          // 实测 claude/deepseek 后背厚度约 0.48~0.54m、ko Hips.y=0.32 => +0.26 精准平躺在地表上方！
+          oy = 0.26;
           break;
+        }
         case 'getup': {
-          // 0.35s 撑起回直起身
-          const p = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.35));
-          rx = -Math.PI * 0.48 * (1 - p);
-          oy = -0.35 * (1 - p);
+          // 0.42s 顺滑撑地起身，从地表抬升平稳过渡回站姿（无穿模！）
+          const p = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.42));
+          rx = Math.sin(p * Math.PI) * 0.2;
+          oy = 0.26 * (1 - p);
           break;
         }
         case 'recovery':
@@ -1782,6 +1807,30 @@ export class Fighter {
       buffBars,
       skillChips: this.buildSkillChips(),
     };
+  }
+
+  /**
+   * 击飞倒飞姿态：双手双脚朝前（+Z）抵御冲击、腰腹微曲成弓形、身体向后高速飞出（绝非刚体立正转圈！）
+   */
+  private applyKnockbackBonePose(elapsed: number): void {
+    if (this.state !== 'knockback') return;
+    const b = this.rig.bones;
+    const flutter = Math.sin(elapsed * 20) * 0.09;
+    const legFlail = Math.sin(elapsed * 16) * 0.14;
+    if (b.Hips) b.Hips.rotation.set(-0.14, 0, 0);
+    if (b.Spine) b.Spine.rotation.set(0.22, 0, 0);
+    if (b.Chest) b.Chest.rotation.set(0.18, 0, 0);
+    if (b.Head) b.Head.rotation.set(0.24, Math.sin(elapsed * 12) * 0.08, 0);
+    // 双手朝前张开（XYZ 零扭曲欧拉：Rz 落肩后 Rx 前甩）
+    if (b.UpperArmR) b.UpperArmR.rotation.set(-1.38 + flutter, 0, 0.56);
+    if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, 0.28);
+    if (b.UpperArmL) b.UpperArmL.rotation.set(-1.38 - flutter, 0, -0.56);
+    if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, -0.28);
+    // 双脚朝前抬起抵风后飞
+    if (b.UpLegR) b.UpLegR.rotation.set(-0.78 + legFlail, 0, 0.08);
+    if (b.LegR) b.LegR.rotation.set(0.34, 0, 0);
+    if (b.UpLegL) b.UpLegL.rotation.set(-0.62 - legFlail, 0, -0.08);
+    if (b.LegL) b.LegL.rotation.set(0.28, 0, 0);
   }
 
   /**
