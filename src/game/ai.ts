@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import type { Destructible } from './arena';
+import type { ArenaPickup, Destructible } from './arena';
+import { getDeepSeekSkill } from './data/deepseekData';
+import type { SkillSlot } from './data/movesetTypes';
 import type { Projectile } from './effects';
 import type { Fighter, FighterInput } from './fighter';
 import type { GameMode, TrainingAiPreset } from './types';
@@ -33,14 +35,23 @@ function emptyInput(): FighterInput {
   };
 }
 
+interface AiSkillInfo {
+  slot: SkillSlot;
+  type: string;
+  kiCost: number;
+  stockCost: number;
+  ready: boolean;
+  clashable: boolean;
+}
+
 /**
  * 四档 AI 系统（完全公平规则：零锁血、零加攻防、零偷气偷 Token！）：
  * - easy（新兵 AI）：动作偏慢，极少防反，不变身，适合新手练连段
- * - pve（标准 AI）：会拉距聚气、绕障接近、适度防御/变身，有来有回
- * - hard（宗师 AI）：高速连段、双角色都会智能变身、会受身/弹反/避障
+ * - pve（标准 AI）：会拉距聚气、绕障接近、适度防御/变身/拾取/对拼，有来有回
+ * - hard（宗师 AI）：高速连段、双角色智能变身、主动对波/对冲对拼、蓄力击飞气弹、捡拾掉落物
  * - super_ai（满血超级 AI）：帧级 TAS 博弈大脑——弹道 ETA 预测极限反弹、
- *   Z-Counter/识破弹反/Z-Vanish 反瞬移对拼、破防抓后摇、玩家习惯读秒适应、
- *   精准资源管理与立体绕障，凭纯操作与决策压制人类！
+ *   BEAM/SPEED CLASH 智能迎撞或绕侧抓后摇、真实蓄力气弹与蓄力破防、资源争夺拾取、
+ *   Z-Counter/识破弹反/Z-Vanish 反瞬移对拼、动态习惯适应，凭纯操作与决策压制人类！
  */
 export class FighterAI {
   private decisionTimer = 0;
@@ -49,19 +60,117 @@ export class FighterAI {
   private attackTick = 0;
   private blastTick = 0;
   private superChargeHold = 0;
+  private blastChargeHold = 0;
+  private blastChargeTarget = 0.68;
+  private clashPickCooldown = 0;
+  private clashWantCommit = false;
   private superGuardBias = 0;
   private superBlastBias = 0;
   private superRushBias = 0;
 
+  private getSkillInfo(self: Fighter, slot: SkillSlot): AiSkillInfo {
+    if (self.isClaude) {
+      const sk = self.getSkillBySlot(slot);
+      if (!sk) {
+        return { slot, type: 'none', kiCost: 9999, stockCost: 99, ready: false, clashable: false };
+      }
+      const cd = self.skillCooldowns[sk.id] ?? 0;
+      const kiCost = sk.cost.ki ?? 0;
+      const stockCost = sk.cost.blastStock ?? 0;
+      const ultOk = !sk.requirement.sparkingOnly || self.sparking;
+      const notSpOk = !sk.requirement.notWhileSparking || !self.sparking;
+      const kiOk = sk.requirement.sparkingOnly ? self.sparking : (self.sparking || self.ki >= kiCost);
+      const stockOk = self.blastStock >= stockCost;
+      const ready = cd <= 0 && ultOk && notSpOk && kiOk && stockOk;
+      return {
+        slot,
+        type: sk.type,
+        kiCost,
+        stockCost,
+        ready,
+        clashable: sk.type === 'beam' || sk.type === 'energy_ball',
+      };
+    }
+
+    if (self.isDeepSeek) {
+      const sk = getDeepSeekSkill(self.deepSeekFormId, slot);
+      const cd = self.skillCooldowns[sk.id] ?? 0;
+      const kiCost = sk.cost.kiPoints;
+      const stockCost = sk.cost.blastStocks;
+      const ultOk = !sk.isUltimate || self.sparking;
+      const minKiOk = sk.instantSparking ? self.ki >= sk.instantSparking.minKiBeforeCast : true;
+      const kiOk = sk.isUltimate ? (self.sparking && self.ki >= kiCost) : (self.sparking || self.ki >= kiCost);
+      const stockOk = self.blastStock >= stockCost;
+      const ready = cd <= 0 && ultOk && minKiOk && kiOk && stockOk;
+      return {
+        slot,
+        type: sk.type,
+        kiCost,
+        stockCost,
+        ready,
+        clashable: sk.type === 'beam' || sk.type === 'energy_ball',
+      };
+    }
+
+    // GPT / 通用角色槽位
+    if (slot === 'ultimate') {
+      return { slot, type: 'beam', kiCost: 0, stockCost: 0, ready: self.sparking, clashable: true };
+    }
+    if (slot === 'blast2_a' || slot === 'blast2_b') {
+      return { slot, type: 'beam', kiCost: 200, stockCost: 0, ready: self.sparking || self.ki >= 200, clashable: true };
+    }
+    return { slot, type: 'none', kiCost: 9999, stockCost: 99, ready: false, clashable: false };
+  }
+
+  private findClashableSlot(self: Fighter): SkillSlot | null {
+    const order: SkillSlot[] = self.sparking ? ['ultimate', 'blast2_a', 'blast2_b'] : ['blast2_a', 'blast2_b'];
+    for (const slot of order) {
+      const info = this.getSkillInfo(self, slot);
+      if (info.ready && info.clashable) return slot;
+    }
+    return null;
+  }
+
+  private findRushSlot(self: Fighter): SkillSlot | null {
+    for (const slot of ['blast2_b', 'blast2_a', 'ultimate'] as SkillSlot[]) {
+      const info = this.getSkillInfo(self, slot);
+      if (info.ready && info.type === 'rush_super') return slot;
+    }
+    return null;
+  }
+
+  private findBestOffenseSlot(self: Fighter, preferUlt: boolean): SkillSlot | null {
+    if (preferUlt) {
+      const ult = this.getSkillInfo(self, 'ultimate');
+      if (ult.ready) return 'ultimate';
+    }
+    for (const slot of ['blast2_b', 'blast2_a'] as SkillSlot[]) {
+      const info = this.getSkillInfo(self, slot);
+      if (info.ready) return slot;
+    }
+    return null;
+  }
+
+  private findSafeBlast1Slot(self: Fighter): SkillSlot | null {
+    const hasDefenseBuff = self.autoDodgeCharges > 0 || self.tidalBarrierCharges > 0 || self.armorBuffTimer > 0;
+    for (const slot of ['blast1_a', 'blast1_b'] as SkillSlot[]) {
+      const info = this.getSkillInfo(self, slot);
+      if (!info.ready) continue;
+      if (info.type === 'instant_sparking' && !self.sparking) return slot;
+      if ((info.type === 'buff' || info.type === 'counter') && !hasDefenseBuff) return slot;
+    }
+    return null;
+  }
+
   private computeObstacleAvoid(
     self: Fighter,
-    target: Fighter,
+    goalPos: THREE.Vector3,
     destructibles: Destructible[]
   ): { avoidRight: number; avoidUp: number; blocked: boolean } {
-    const toTarget = target.pos.clone().sub(self.pos).setY(0);
-    const dist = toTarget.length();
+    const toGoal = goalPos.clone().sub(self.pos).setY(0);
+    const dist = toGoal.length();
     if (dist < 1.5) return { avoidRight: 0, avoidUp: 0, blocked: false };
-    const dir = toTarget.divideScalar(dist);
+    const dir = toGoal.divideScalar(dist);
     const right = new THREE.Vector3(-dir.z, 0, dir.x);
 
     for (const b of destructibles) {
@@ -69,7 +178,7 @@ export class FighterAI {
       if (self.pos.y > b.height + 1.0) continue;
       const toB = new THREE.Vector3(b.pos.x - self.pos.x, 0, b.pos.z - self.pos.z);
       const ahead = toB.dot(dir);
-      if (ahead > 0 && ahead < Math.min(13, dist - 2)) {
+      if (ahead > 0 && ahead < Math.min(13, dist - 1.5)) {
         const side = toB.dot(right);
         if (Math.abs(side) < b.radius + 2.6) {
           return {
@@ -83,6 +192,139 @@ export class FighterAI {
     return { avoidRight: 0, avoidUp: 0, blocked: false };
   }
 
+  /** 将世界目标点转换为 engine.ts 使用的 (moveForward, moveRight, moveUp) 坐标系 */
+  private steerToward(
+    self: Fighter,
+    target: Fighter,
+    goalPos: THREE.Vector3,
+    destructibles: Destructible[],
+    inp: FighterInput
+  ): void {
+    const toEnemyFlat = target.pos.clone().sub(self.pos).setY(0);
+    if (toEnemyFlat.lengthSq() < 0.01) toEnemyFlat.set(0, 0, 1);
+    else toEnemyFlat.normalize();
+    const rightAxis = new THREE.Vector3(-toEnemyFlat.z, 0, toEnemyFlat.x);
+
+    const toGoalFlat = goalPos.clone().sub(self.pos).setY(0);
+    if (toGoalFlat.lengthSq() > 0.04) {
+      toGoalFlat.normalize();
+      inp.moveForward = THREE.MathUtils.clamp(toGoalFlat.dot(toEnemyFlat), -1, 1);
+      inp.moveRight = THREE.MathUtils.clamp(toGoalFlat.dot(rightAxis), -1, 1);
+    }
+
+    const dy = goalPos.y - self.pos.y;
+    if (dy > 1.2) inp.moveUp = 0.9;
+    else if (dy < -1.2) inp.moveUp = -0.9;
+
+    const avoid = this.computeObstacleAvoid(self, goalPos, destructibles);
+    if (avoid.blocked) {
+      const toGoal = goalPos.clone().sub(self.pos).setY(0);
+      if (toGoal.lengthSq() > 0.04) {
+        toGoal.normalize();
+        const goalRight = new THREE.Vector3(-toGoal.z, 0, toGoal.x);
+        const steer = toGoal.multiplyScalar(0.35).addScaledVector(goalRight, avoid.avoidRight).normalize();
+        inp.moveForward = THREE.MathUtils.clamp(steer.dot(toEnemyFlat), -1, 1);
+        inp.moveRight = THREE.MathUtils.clamp(steer.dot(rightAxis), -1, 1);
+      }
+      inp.moveUp = Math.max(inp.moveUp, avoid.avoidUp);
+    }
+  }
+
+  private findBestPickup(
+    self: Fighter,
+    target: Fighter,
+    pickups: ArenaPickup[],
+    maxDist: number,
+    aggressive: boolean
+  ): ArenaPickup | null {
+    if (pickups.length === 0) return null;
+    let best: ArenaPickup | null = null;
+    let bestScore = 0;
+
+    const needHp = self.hp < self.profile.maxHp * 0.88;
+    const needToken =
+      self.blastStock < 4 ||
+      (self.isClaude && self.formId !== 'haiku') ||
+      (self.isDeepSeek && self.deepSeekFormId !== 'flash');
+    const needKi = !self.sparking && self.ki < 420;
+
+    for (const pk of pickups) {
+      if (pk.life <= 1.2) continue;
+      const dSelf = self.pos.distanceTo(pk.pos);
+      if (dSelf > maxDist) continue;
+      const dTarget = target.pos.distanceTo(pk.pos);
+      // 避免冲到敌人脸前白吃一套
+      if (dTarget < 4.5 && dSelf > dTarget + 2 && !target.isBusyLocked()) continue;
+
+      let value = 0;
+      if (pk.kind === 'rice') {
+        value = (needHp ? 1.8 : 0.7) + (needKi ? 0.6 : 0);
+      } else if (pk.kind === 'token') {
+        value = needToken ? 1.6 : aggressive ? 0.9 : 0.35;
+      } else {
+        value = needKi ? 1.2 : aggressive ? 0.55 : 0.2;
+      }
+      if (aggressive && dTarget < 12 && dSelf < dTarget + 4) {
+        value += 0.45; // 抢资源不留给对手白嫖
+      }
+      const score = value / Math.max(4, dSelf);
+      if (score > bestScore) {
+        bestScore = score;
+        best = pk;
+      }
+    }
+    return best;
+  }
+
+  private isEnemyBeamOrBallThreat(
+    self: Fighter,
+    target: Fighter,
+    projectiles: Projectile[]
+  ): { threat: boolean; isProjectileBall: boolean; eta: number } {
+    for (const proj of projectiles) {
+      if (proj.owner === self.profile.id || proj.deflected || !proj.isEnergyBall) continue;
+      const toSelf = self.chestPos.clone().sub(proj.pos);
+      const pDist = toSelf.length();
+      const spd = proj.vel.length();
+      if (spd < 1 || pDist > 52) continue;
+      const approaching = toSelf.normalize().dot(proj.vel.clone().normalize());
+      if (approaching >= 0.55) {
+        return { threat: true, isProjectileBall: true, eta: pDist / spd };
+      }
+    }
+
+    const firingOrCharging =
+      target.state === 'super_charge' ||
+      target.state === 'ult_charge' ||
+      target.state === 'super_fire' ||
+      target.state === 'ult_fire';
+    if (firingOrCharging) {
+      const toSelf = self.chestPos.clone().sub(target.chestPos);
+      const dist = toSelf.length();
+      if (dist < 62 && dist > 1) {
+        const facing = target.forward.dot(toSelf.divideScalar(dist));
+        if (facing > 0.35) {
+          return { threat: true, isProjectileBall: false, eta: dist / 95 };
+        }
+      }
+    }
+    return { threat: false, isProjectileBall: false, eta: 99 };
+  }
+
+  private isEnemyRushClashThreat(self: Fighter, target: Fighter): boolean {
+    const enemyCharging = Boolean(target.activeRush) || (target.state === 'dash' && target.vel.length() > 26);
+    if (!enemyCharging) return false;
+    const toSelf = self.chestPos.clone().sub(target.chestPos);
+    const dist = toSelf.length();
+    if (dist > 22 || dist < 0.5) return false;
+    const eDir = target.vel.lengthSq() > 1 ? target.vel.clone().normalize() : target.forward;
+    return eDir.dot(toSelf.divideScalar(dist)) > 0.38;
+  }
+
+  private resetBlastCharge(): void {
+    this.blastChargeHold = 0;
+  }
+
   public computeInput(
     self: Fighter,
     target: Fighter,
@@ -90,7 +332,8 @@ export class FighterAI {
     mode: GameMode,
     trainingPreset: TrainingAiPreset = 'dummy',
     projectiles: Projectile[] = [],
-    destructibles: Destructible[] = []
+    destructibles: Destructible[] = [],
+    pickups: ArenaPickup[] = []
   ): FighterInput {
     const inp = emptyInput();
 
@@ -114,7 +357,7 @@ export class FighterAI {
 
     // 终极公平满血超级 AI：独立帧级博弈大脑！
     if (mode === 'super_ai') {
-      return this.computeSuperAI(self, target, dt, projectiles, destructibles);
+      return this.computeSuperAI(self, target, dt, projectiles, destructibles, pickups);
     }
 
     const easy = mode === 'easy';
@@ -125,6 +368,31 @@ export class FighterAI {
     this.decisionTimer -= dt;
     this.attackTick -= dt;
     this.blastTick -= dt;
+    this.clashPickCooldown = Math.max(0, this.clashPickCooldown - dt);
+
+    // 正在真实长按蓄力气弹时：遇威胁或受击立即取消，否则蓄至目标时长松手轰倒对手
+    if (this.blastChargeHold > 0) {
+      const threat = this.isEnemyBeamOrBallThreat(self, target, projectiles);
+      if (
+        threat.threat ||
+        this.isEnemyRushClashThreat(self, target) ||
+        dist < 7 ||
+        (self.state !== 'idle' && self.state !== 'move')
+      ) {
+        this.resetBlastCharge();
+      } else {
+        this.blastChargeHold += dt;
+        inp.blastHeld = true;
+        inp.blastHoldMs = Math.min(1200, this.blastChargeHold * 1000);
+        if (this.blastChargeHold >= this.blastChargeTarget) {
+          inp.blastReleased = true;
+          inp.blastHoldMs = Math.min(1200, this.blastChargeHold * 1000);
+          this.resetBlastCharge();
+          this.blastTick = hard ? 0.78 : 1.35;
+        }
+        return inp;
+      }
+    }
 
     // 1) 智能变身（补齐 DeepSeek + Claude 双方都会变身！）
     if (!easy && (self.isClaude || self.isDeepSeek) && self.canTransform('next').ok && dist > 6) {
@@ -150,29 +418,71 @@ export class FighterAI {
       }
     }
 
-    // 4) 对手蓄大招时：硬核有概率反手拼波或闪避
-    if (
-      (target.state === 'super_charge' || target.state === 'ult_charge' || target.state === 'super_fire') &&
-      (self.ki >= 200 || self.sparking) &&
-      Math.random() < (hard ? 0.08 : easy ? 0.01 : 0.035)
-    ) {
-      inp.skillSlotPressed = 'blast2_a';
+    // 4) 对手释放光束 / 巨型能量球：主动识别并触发真实 BEAM CLASH 或绕侧闪避
+    const beamThreat = this.isEnemyBeamOrBallThreat(self, target, projectiles);
+    if (beamThreat.threat) {
+      const clashSlot = this.findClashableSlot(self);
+      if (this.clashPickCooldown <= 0) {
+        this.clashPickCooldown = hard ? 0.9 : 1.5;
+        this.clashWantCommit = Boolean(clashSlot) && Math.random() < (hard ? 0.42 : easy ? 0.04 : 0.18);
+      }
+      if (this.clashWantCommit && clashSlot) {
+        inp.skillSlotPressed = clashSlot;
+        this.clashWantCommit = false;
+        return inp;
+      }
+      if (!easy && beamThreat.eta < 0.85) {
+        inp.moveRight = this.strafeDir;
+        inp.moveUp = self.pos.y < 14 ? 0.7 : -0.5;
+        inp.dash = true;
+        inp.hyperDash = hard && (self.ki > 80 || self.sparking);
+        return inp;
+      }
+    }
+
+    // 5) 对手爆气冲刺 / O+K 超高速冲刺 / 肉身突进技能对撞 => 主动迎撞触发 SPEED CLASH 或侧闪
+    if (!easy && this.isEnemyRushClashThreat(self, target)) {
+      if (this.clashPickCooldown <= 0) {
+        this.clashPickCooldown = hard ? 0.9 : 1.6;
+        this.clashWantCommit = Math.random() < (hard ? 0.45 : 0.22);
+      }
+      if (this.clashWantCommit && (self.ki > 30 || self.sparking)) {
+        inp.moveForward = 1;
+        inp.dash = true;
+        inp.hyperDash = true;
+        return inp;
+      }
+      inp.moveRight = this.strafeDir;
+      inp.dash = true;
       return inp;
     }
 
-    // 5) 探测即将击中的常规气功弹，hard 会尝试弹反/防御
+    // 6) 探测即将击中的常规/蓄力气功弹，hard/pve 会尝试极限反弹或防御
     if (!easy) {
       for (const proj of projectiles) {
-        if (proj.owner === self.profile.id || proj.deflected) continue;
+        if (proj.owner === self.profile.id || proj.deflected || proj.isEnergyBall) continue;
         const pDist = proj.pos.distanceTo(self.chestPos);
-        if (pDist < 8.5 && proj.vel.length() > 1) {
+        if (pDist < 10.5 && proj.vel.length() > 1) {
+          const toSelf = self.chestPos.clone().sub(proj.pos).normalize();
+          if (toSelf.dot(proj.vel.clone().normalize()) < 0.55) continue;
           const eta = pDist / proj.vel.length();
-          if (eta <= 0.18 && !proj.isEnergyBall && Math.random() < (hard ? 0.45 : 0.14)) {
+          const reactProb = proj.causesHitstun ? (hard ? 0.52 : 0.16) : (hard ? 0.45 : 0.14);
+          if (eta <= 0.18 && Math.random() < reactProb) {
             inp.guard = true;
             inp.guardPressed = true;
             return inp;
           }
         }
+      }
+    }
+
+    // 7) 安全状态下主动捡拾废墟掉落物（Token / 算力块 / 大碗米饭）
+    if (!easy && (dist > 10 || target.state === 'knockdown' || target.state === 'knockback')) {
+      const pk = this.findBestPickup(self, target, pickups, hard ? 22 : 16, hard);
+      if (pk) {
+        this.steerToward(self, target, pk.pos, destructibles, inp);
+        inp.dash = self.pos.distanceTo(pk.pos) > 6 && (self.ki > 20 || self.sparking);
+        return inp;
       }
     }
 
@@ -206,7 +516,7 @@ export class FighterAI {
       }
     }
 
-    const avoid = this.computeObstacleAvoid(self, target, destructibles);
+    const avoid = this.computeObstacleAvoid(self, target.pos, destructibles);
     if (dy > 1.8) inp.moveUp = 0.85;
     else if (dy < -1.8) inp.moveUp = -0.85;
     if (avoid.blocked) {
@@ -253,26 +563,43 @@ export class FighterAI {
       this.attackTick = hard ? 0.16 : easy ? 0.56 : 0.32;
     }
 
-    // 远距离气弹
+    // 远距离气弹：pve/hard 适度真实长按蓄力发射击飞倒地强气弹（420~1200ms）
     if (
       dist > 8 &&
       dist < 40 &&
       this.blastTick <= 0 &&
-      (self.ki > 30 || self.sparking) &&
+      (self.ki > 35 || self.sparking) &&
+      !inp.guard &&
       Math.random() < (hard ? 0.55 : easy ? 0.12 : 0.25)
     ) {
+      const wantCharged =
+        !easy &&
+        dist >= 12 &&
+        (self.ki >= 70 || self.sparking) &&
+        Math.random() < (hard ? (target.state === 'charge' ? 0.65 : 0.35) : 0.22);
+      if (wantCharged) {
+        this.blastChargeHold = dt;
+        this.blastChargeTarget = hard ? 0.62 + Math.random() * 0.34 : 0.52 + Math.random() * 0.22;
+        inp.blastPressed = true;
+        inp.blastHeld = true;
+        inp.blastHoldMs = Math.min(1200, this.blastChargeHold * 1000);
+        return inp;
+      }
       inp.blastPressed = true;
       inp.blastReleased = true;
       this.blastTick = hard ? 0.62 : easy ? 1.85 : 1.25;
     }
 
-    // 必杀技 / 终极技 / 战术技
+    // 必杀技 / 终极技 / 战术技（精确校验真实蓝耗/冷却/槽位类型）
     if (self.sparking && dist > 5 && dist < 38 && Math.random() < (hard ? 0.022 : easy ? 0.004 : 0.01)) {
-      inp.skillSlotPressed = 'ultimate';
-    } else if ((self.ki >= 210 || self.sparking) && dist > 6 && dist < 34 && Math.random() < (hard ? 0.014 : easy ? 0.002 : 0.006)) {
-      inp.skillSlotPressed = Math.random() < 0.5 ? 'blast2_a' : 'blast2_b';
-    } else if ((self.isClaude || self.isDeepSeek) && self.blastStock >= 2 && Math.random() < (hard ? 0.008 : 0.003)) {
-      inp.skillSlotPressed = Math.random() < 0.5 ? 'blast1_a' : 'blast1_b';
+      const ult = this.getSkillInfo(self, 'ultimate');
+      if (ult.ready) inp.skillSlotPressed = 'ultimate';
+    } else if (dist > 6 && dist < 34 && Math.random() < (hard ? 0.016 : easy ? 0.002 : 0.007)) {
+      const offSlot = this.findBestOffenseSlot(self, false);
+      if (offSlot) inp.skillSlotPressed = offSlot;
+    } else if ((self.isClaude || self.isDeepSeek) && self.blastStock >= 1 && Math.random() < (hard ? 0.009 : 0.003)) {
+      const b1 = this.findSafeBlast1Slot(self);
+      if (b1) inp.skillSlotPressed = b1;
     }
 
     return inp;
@@ -280,14 +607,15 @@ export class FighterAI {
 
   /**
    * 满血超级 AI 大脑（100% 公平规则，零作弊数值！）
-   * 依靠帧级弹道 ETA 计算、完美弹反/Z反击/受身/对拼、破防识别、动态习惯适应、立体绕障与最优资源调度
+   * 依靠帧级弹道 ETA 计算、完美弹反/Z反击/受身/对拼、真实长按蓄力、破防识别、资源争夺与立体绕障
    */
   private computeSuperAI(
     self: Fighter,
     target: Fighter,
     dt: number,
     projectiles: Projectile[],
-    destructibles: Destructible[]
+    destructibles: Destructible[],
+    pickups: ArenaPickup[]
   ): FighterInput {
     const inp = emptyInput();
     const dist = self.pos.distanceTo(target.pos);
@@ -297,6 +625,7 @@ export class FighterAI {
     this.decisionTimer -= dt;
     this.attackTick -= dt;
     this.blastTick -= dt;
+    this.clashPickCooldown = Math.max(0, this.clashPickCooldown - dt);
     if (this.decisionTimer <= 0) {
       this.decisionTimer = 0.14;
       this.strafeDir = Math.random() < 0.5 ? -1 : 1;
@@ -309,6 +638,8 @@ export class FighterAI {
 
     // 1) 被击飞时：优先 Z-Vanish 反瞬移对踢，其次后半段必空中受身
     if (self.state === 'knockback') {
+      this.resetBlastCharge();
+      this.superChargeHold = 0;
       if (self.stateTimer > 0.4 && target.vanishChaseCount > 0 && (self.ki >= 100 || self.sparking)) {
         inp.guardPressed = true;
         return inp;
@@ -320,24 +651,36 @@ export class FighterAI {
       return inp;
     }
 
-    // 2) 实时弹道 ETA 预测：常规气弹精准极限反弹（REFLECT!）；巨球/能量弹高速闪避！
+    // 2) 实时弹道 ETA 预测：常规气弹与蓄力强气弹精准极限反弹（REFLECT!）；巨球优先考虑对波或高速绕侧！
     for (const proj of projectiles) {
       if (proj.owner === self.profile.id || proj.deflected) continue;
       const toSelf = self.chestPos.clone().sub(proj.pos);
       const pDist = toSelf.length();
       const spd = proj.vel.length();
-      if (spd < 1 || pDist > 26) continue;
+      if (spd < 1 || pDist > 34) continue;
       const approaching = toSelf.normalize().dot(proj.vel.clone().normalize());
-      if (approaching < 0.65) continue;
+      if (approaching < 0.6) continue;
       const eta = pDist / spd;
 
       if (!proj.isEnergyBall && eta <= 0.15) {
-        // 极限窗口按 U 原路反弹！
+        // 极限窗口按 U 原路反弹（含对手蓄满 1.2s 的击飞强气弹！）
+        this.resetBlastCharge();
         inp.guard = true;
         inp.guardPressed = true;
         return inp;
       }
-      if (proj.isEnergyBall && eta <= 0.72) {
+      if (proj.isEnergyBall && eta <= 0.85) {
+        this.resetBlastCharge();
+        const clashSlot = this.findClashableSlot(self);
+        if (this.clashPickCooldown <= 0 && clashSlot && pDist > 12 && self.hp >= target.hp * 0.65) {
+          this.clashPickCooldown = 1.0;
+          this.clashWantCommit = Math.random() < 0.42;
+        }
+        if (this.clashWantCommit && clashSlot && pDist > 12) {
+          inp.skillSlotPressed = clashSlot;
+          this.clashWantCommit = false;
+          return inp;
+        }
         // 能量球横向超高速绕侧逃逸！
         inp.moveRight = this.strafeDir;
         inp.moveUp = self.pos.y < 14 ? 0.9 : -0.6;
@@ -349,8 +692,8 @@ export class FighterAI {
 
     // 3) 玩家蓄力破防（lightCharging）：绝不站着吃破防，立刻冲刺绕背或打断！
     if (target.lightCharging && dist < 8.5) {
+      this.resetBlastCharge();
       if (dist < 4.4 && self.blastCooldown <= 0 && self.ki >= 25) {
-        // 发一发打断或瞬间绕侧
         inp.moveRight = this.strafeDir;
         inp.dash = true;
         inp.hyperDash = self.ki > 60 || self.sparking;
@@ -362,8 +705,10 @@ export class FighterAI {
       return inp;
     }
 
-    // 4) 对手蓄大招/射波：有气直接开波拼 Beam Clash 或瞬移绕侧抓后摇！
-    if (target.state === 'super_charge' || target.state === 'ult_charge' || target.state === 'super_fire' || target.state === 'ult_fire') {
+    // 4) 对手蓄大招/射波：近距离打断，中远距离智能决定触发 BEAM CLASH 或超高速绕侧抓后摇！
+    const beamThreat = this.isEnemyBeamOrBallThreat(self, target, projectiles);
+    if (beamThreat.threat) {
+      this.resetBlastCharge();
       if (dist < 16 && target.state === 'super_charge' && self.attackCooldown <= 0) {
         inp.moveForward = 1;
         inp.dash = true;
@@ -371,8 +716,15 @@ export class FighterAI {
         if (dist < 4.8) inp.attackPressed = true;
         return inp;
       }
-      if ((self.ki >= 200 || self.sparking) && Math.random() < 0.18 && dist < 44) {
-        inp.skillSlotPressed = self.sparking ? 'ultimate' : 'blast2_a';
+      const clashSlot = this.findClashableSlot(self);
+      if (this.clashPickCooldown <= 0 && clashSlot) {
+        this.clashPickCooldown = 0.85;
+        const hpEdge = self.hp >= target.hp - 120;
+        this.clashWantCommit = Math.random() < (hpEdge ? 0.5 : 0.25);
+      }
+      if (this.clashWantCommit && clashSlot && dist < 48) {
+        inp.skillSlotPressed = clashSlot;
+        this.clashWantCommit = false;
         return inp;
       }
       // 垂直+横向超高速绕出光束轴线！
@@ -383,8 +735,37 @@ export class FighterAI {
       return inp;
     }
 
-    // 5) 近身防御与帧级反制（Z-Counter / 识破弹反）
+    // 5) 对手高速爆气冲刺 / O+K 超高速冲刺 / 肉身突进技能袭来 => 智能触发 SPEED CLASH 或绕侧抓后摇！
+    if (this.isEnemyRushClashThreat(self, target)) {
+      this.resetBlastCharge();
+      if (this.clashPickCooldown <= 0) {
+        this.clashPickCooldown = 0.75;
+        const wantClash = (self.sparking || self.ki >= 80) && Math.random() < (this.superRushBias > 0.35 ? 0.55 : 0.42);
+        this.clashWantCommit = wantClash;
+      }
+      if (this.clashWantCommit) {
+        const rushSlot = dist > 8 ? this.findRushSlot(self) : null;
+        if (rushSlot && self.ki >= 260) {
+          inp.skillSlotPressed = rushSlot;
+          this.clashWantCommit = false;
+          return inp;
+        }
+        inp.moveForward = 1;
+        inp.dash = true;
+        inp.hyperDash = true;
+        return inp;
+      }
+      // 侧向高速闪避，等对方突进收招抓后摇！
+      inp.moveRight = this.strafeDir;
+      inp.moveUp = self.pos.y < 14 ? 0.65 : -0.5;
+      inp.dash = true;
+      inp.hyperDash = self.ki > 30 || self.sparking;
+      return inp;
+    }
+
+    // 6) 近身防御与帧级反制（Z-Counter / 识破弹反）
     if ((target.state === 'attack' || target.state === 'heavy_attack') && dist < 5.2) {
+      this.resetBlastCharge();
       if (self.state === 'hitstun' && self.vanishCooldown <= 0 && (self.ki >= 25 || self.sparking)) {
         inp.guardPressed = true;
         return inp;
@@ -398,7 +779,25 @@ export class FighterAI {
       return inp;
     }
 
-    // 6) 击飞对手后的精准追击（固定留足 1 格保命反击气力！）
+    // 7) 正在真实蓄力击飞强气弹：保持蓄力直到达到目标时长松手（与玩家一样暴露前摇，100% 公平！）
+    if (this.blastChargeHold > 0) {
+      if (dist < 7.5 || (self.state !== 'idle' && self.state !== 'move')) {
+        this.resetBlastCharge();
+      } else {
+        this.blastChargeHold += dt;
+        inp.blastHeld = true;
+        inp.blastHoldMs = Math.min(1200, this.blastChargeHold * 1000);
+        if (this.blastChargeHold >= this.blastChargeTarget) {
+          inp.blastReleased = true;
+          inp.blastHoldMs = Math.min(1200, this.blastChargeHold * 1000);
+          this.resetBlastCharge();
+          this.blastTick = 0.65;
+        }
+        return inp;
+      }
+    }
+
+    // 8) 击飞对手后的精准追击（固定留足 1 格保命反击气力！）
     if (self.vanishChaseWindow > 0 && self.vanishChaseDelay <= 0 && target.state === 'knockback') {
       if (self.sparking || self.ki >= 200 || (self.ki >= 100 && self.vanishChaseCount < 2)) {
         inp.attackPressed = true;
@@ -407,14 +806,11 @@ export class FighterAI {
       }
     }
 
-    // 7) 破防/硬直黄金输出窗口：毫不留情砸终极奥义 / 必杀技！
+    // 9) 破防/硬直黄金输出窗口：毫不留情砸终极奥义 / 必杀技！
     if (target.state === 'guard_broken' || target.state === 'blind' || target.state === 'time_stopped') {
-      if (self.sparking && dist < 40) {
-        inp.skillSlotPressed = 'ultimate';
-        return inp;
-      }
-      if (self.ki >= 200 && dist < 38) {
-        inp.skillSlotPressed = self.isDeepSeek && self.deepSeekFormId === 'r' ? 'blast2_b' : 'blast2_b';
+      const fin = this.findBestOffenseSlot(self, self.sparking && dist < 40);
+      if (fin && dist < 40) {
+        inp.skillSlotPressed = fin;
         return inp;
       }
       if (dist < 4.8) {
@@ -427,24 +823,37 @@ export class FighterAI {
       return inp;
     }
 
-    // 8) 战术技 & 变身时机管理（仅在安全距离 + Token 富裕时升阶）
+    // 10) 战术技 & 变身时机管理（仅在安全距离 + Token 富裕时升阶）
     if ((self.isClaude || self.isDeepSeek) && self.canTransform('next').ok && dist > 11 && target.state !== 'dash') {
       if (self.blastStock >= 3 || (self.hp < 550 && self.blastStock >= 2)) {
         inp.transformAction = 'next';
         return inp;
       }
     }
-    if ((self.isClaude || self.isDeepSeek) && self.blastStock >= 2 && self.autoDodgeCharges === 0 && self.tidalBarrierCharges === 0 && dist > 7) {
-      if (Math.random() < 0.04) {
-        inp.skillSlotPressed = self.isClaude && self.formId === 'opus' ? 'blast1_a' : 'blast1_a';
+    if ((self.isClaude || self.isDeepSeek) && self.blastStock >= 1 && dist > 7) {
+      const b1 = this.findSafeBlast1Slot(self);
+      if (b1 && Math.random() < 0.04) {
+        inp.skillSlotPressed = b1;
         return inp;
       }
     }
 
-    // 9) 空蓝 / 低气保全：立刻利用地形拉开距离聚气进 Sparking!
+    // 11) 主动争夺废墟掉落物（米饭回血/Token 续航/算力块充 Sparking，不留给玩家白嫖！）
+    if (dist > 8 || target.state === 'knockdown' || target.state === 'knockback') {
+      const pk = this.findBestPickup(self, target, pickups, 28, true);
+      if (pk) {
+        this.steerToward(self, target, pk.pos, destructibles, inp);
+        const pkDist = self.pos.distanceTo(pk.pos);
+        inp.dash = pkDist > 5 && (self.ki > 15 || self.sparking);
+        inp.hyperDash = pkDist > 12 && (self.ki > 100 || self.sparking);
+        return inp;
+      }
+    }
+
+    // 12) 空蓝 / 低气保全：立刻利用地形拉开距离聚气进 Sparking!
     const lowKi = self.ki < 120 && !self.sparking;
     if (lowKi && dist < 18) {
-      const avoid = this.computeObstacleAvoid(self, target, destructibles);
+      const avoid = this.computeObstacleAvoid(self, target.pos, destructibles);
       inp.moveForward = -1;
       inp.moveRight = avoid.blocked ? avoid.avoidRight : this.strafeDir * 0.65;
       inp.moveUp = dy < 0 ? 0.8 : -0.4;
@@ -456,10 +865,11 @@ export class FighterAI {
       return inp;
     }
 
-    // 10) 对付龟防玩家：主动蓄力 J 破防玻璃碎裂！
+    // 13) 对付龟防玩家：主动真实蓄力 J 破防玻璃碎裂！
     if (this.superGuardBias > 0.45 && dist < 4.8 && !target.isBusyLocked()) {
       this.superChargeHold += dt;
       inp.attackHeld = true;
+      inp.attackHoldMs = this.superChargeHold * 1000;
       if (this.superChargeHold >= 0.72) {
         inp.attackReleased = true;
         inp.attackHoldMs = this.superChargeHold * 1000;
@@ -470,8 +880,8 @@ export class FighterAI {
       this.superChargeHold = 0;
     }
 
-    // 11) 高效立体避障追踪压制
-    const avoid = this.computeObstacleAvoid(self, target, destructibles);
+    // 14) 高效立体避障追踪压制
+    const avoid = this.computeObstacleAvoid(self, target.pos, destructibles);
     inp.moveUp = dy > 1.6 ? 0.9 : dy < -1.6 ? -0.9 : 0;
     if (avoid.blocked) {
       inp.moveRight = avoid.avoidRight;
@@ -484,15 +894,27 @@ export class FighterAI {
       inp.dash = true;
       inp.hyperDash = (self.ki > 160 || self.sparking) && (dist > 14 || self.sparking);
 
-      // 远距偶发高精度气弹压制或突进技能抓后摇
-      if (target.state === 'charge' && (self.ki >= 200 || self.sparking) && dist < 38) {
-        inp.skillSlotPressed = 'blast2_b';
-        return inp;
+      // 对手聚气：优先突进技抓后摇，其次任意可打断的必杀技
+      if (target.state === 'charge' && dist < 38) {
+        const punisher = this.findRushSlot(self) ?? this.findBestOffenseSlot(self, false);
+        if (punisher) {
+          inp.skillSlotPressed = punisher;
+          return inp;
+        }
       }
-      if (this.blastTick <= 0 && (self.ki >= 240 || self.sparking) && dist < 36) {
+      // 中远距气弹压制：真实蓄力 0.56~1.05s 发射击飞强气弹，轰倒后顺势追击/拾取
+      if (this.blastTick <= 0 && (self.ki >= 200 || self.sparking) && dist < 36) {
+        if (dist >= 13 && (self.ki >= 220 || self.sparking) && Math.random() < (target.state === 'charge' ? 0.7 : 0.42)) {
+          this.blastChargeHold = dt;
+          this.blastChargeTarget = 0.56 + Math.random() * 0.46;
+          inp.blastPressed = true;
+          inp.blastHeld = true;
+          inp.blastHoldMs = Math.min(1200, this.blastChargeHold * 1000);
+          return inp;
+        }
         inp.blastPressed = true;
         inp.blastReleased = true;
-        inp.blastHoldMs = dist > 18 ? 650 : 0;
+        inp.blastHoldMs = 0;
         this.blastTick = 0.52;
       }
     } else {
@@ -507,15 +929,15 @@ export class FighterAI {
         this.attackTick = 0.13;
       }
       inp.moveForward = dist > 3.0 ? 0.8 : 0.1;
-      // 微绕侧避免与玩家正面互拼
       if (target.state !== 'hitstun') {
         inp.moveRight = this.strafeDir * 0.45 * (toTarget.lengthSq() > 0 ? 1 : 0);
       }
     }
 
-    // 12) Sparking 状态下高价值收割
+    // 15) Sparking 状态下高价值收割
     if (self.sparking && self.sparkingGauge < 28 && dist < 40 && !target.isBusyLocked()) {
-      inp.skillSlotPressed = 'ultimate';
+      const ult = this.getSkillInfo(self, 'ultimate');
+      if (ult.ready) inp.skillSlotPressed = 'ultimate';
     }
 
     return inp;

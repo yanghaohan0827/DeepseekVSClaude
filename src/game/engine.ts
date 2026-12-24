@@ -1179,7 +1179,8 @@ export class SparkingEngine {
         this.mode,
         this.trainingSandbox.aiPreset,
         this.effects.projectiles,
-        this.arena.destructibles
+        this.arena.destructibles,
+        this.arena.pickups
       );
 
       this.stepScheduledEvents(dt);
@@ -1851,10 +1852,12 @@ export class SparkingEngine {
       return;
     }
 
-    // 6) 近战攻击 J：点按高速连击 / 长按 ≥180ms 进入蓄力重击（霸体+高伤+破防！）
-    if (inp.attackHeld && isPlayer && this.lightDownAt > 0 && performance.now() - this.lightDownAt >= 180) {
+    // 6) 近战攻击 J：点按高速连击 / 长按 ≥180ms 进入蓄力重击（霸体+高伤+破防！AI 同样可见真实蓄力前摇）
+    const startChargePlayer = isPlayer && this.lightDownAt > 0 && performance.now() - this.lightDownAt >= 180;
+    const startChargeAi = !isPlayer && inp.attackHeld && self.attackCooldown <= 0;
+    if (inp.attackHeld && (startChargePlayer || startChargeAi)) {
       self.lightCharging = true;
-      self.lightChargeTime = (performance.now() - this.lightDownAt) / 1000;
+      self.lightChargeTime = isPlayer ? (performance.now() - this.lightDownAt) / 1000 : 0;
       this.lightChargeRingTimer = 0;
       self.state = 'idle';
       this.sound.playSuperCharge();
@@ -1866,9 +1869,9 @@ export class SparkingEngine {
       return;
     }
 
-    // 7) 气功弹 I：长按蓄力上限 1.2s（蓄满自动释放！），松手释放（>=0.42s 为击飞强气弹！）
-    if (inp.blastHeld && isPlayer && this.blastDownAt > 0 && !this.blastChargeFired) {
-      const heldMs = performance.now() - this.blastDownAt;
+    // 7) 气功弹 I：长按蓄力上限 1.2s（蓄满自动释放！），松手释放（>=0.42s 为击飞强气弹！AI 同样展示蓄力波纹）
+    if (inp.blastHeld && ((isPlayer && this.blastDownAt > 0 && !this.blastChargeFired) || !isPlayer)) {
+      const heldMs = isPlayer ? performance.now() - this.blastDownAt : inp.blastHoldMs;
       if (heldMs >= 180) {
         this.blastChargeRingTimer -= dt;
         if (this.blastChargeRingTimer <= 0) {
@@ -1883,7 +1886,7 @@ export class SparkingEngine {
           );
         }
       }
-      if (heldMs >= 1200 && self.blastCooldown <= 0) {
+      if (isPlayer && heldMs >= 1200 && self.blastCooldown <= 0) {
         this.blastChargeFired = true;
         this.blastDownAt = 0;
         this.fireKiBlast(self, foe, { ...inp, blastHoldMs: 1200 });
