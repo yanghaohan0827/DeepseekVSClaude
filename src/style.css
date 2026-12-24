@@ -3228,7 +3228,9 @@ input[type='range']::-webkit-slider-thumb {
 
 /* ====== AI vs AI 观战模式样式 ====== */
 .mode-card.spectate {
+  grid-column: 1 / -1;
   border-color: rgba(120, 232, 255, 0.45);
+  background: linear-gradient(135deg, rgba(14, 42, 74, 0.85), rgba(16, 22, 48, 0.88));
 }
 
 .mode-card.spectate .mc-tag {
