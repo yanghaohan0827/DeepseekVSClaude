@@ -1200,18 +1200,16 @@ export class Fighter {
     root.position.copy(this.pos);
     root.rotation.y = this.yaw;
 
-    // 计算目标气焰强度
-    let targetAura = this.sparking ? 0.98 : 0.08;
-    if (this.formId === 'sonnet') targetAura = Math.max(targetAura, 0.38);
-    if (this.formId === 'opus') targetAura = Math.max(targetAura, 0.62);
-    if (this.formId === 'fable') targetAura = Math.max(targetAura, 0.52);
-    if (this.armorBuffTimer > 0) targetAura = Math.max(targetAura, 1.15);
-    if (this.state === 'charge' || this.state === 'transform' || this.lightCharging) targetAura = Math.max(targetAura, 1.15);
-    if (this.state === 'dash' || this.state === 'rush_cinematic') targetAura = 0.85;
-    if (this.state === 'super_charge' || this.state === 'ult_charge' || this.state === 'skill_cast') targetAura = 1.3;
-    if (this.state === 'super_fire' || this.state === 'ult_fire' || this.state === 'clash') targetAura = 1.45;
+    // 目标气焰强度：变身形态不再常驻厚重气焰（背后 AI 标志光盘已足够！）
+    // 平时仅随气力比例极轻柔泛光；仅 Sparking / 主动聚气 / 开大 / 变身瞬间显现明显火焰！
+    const kiRatio = this.ki / this.maxKi;
+    let targetAura = kiRatio * 0.34;
+    if (this.sparking) targetAura = Math.max(targetAura, 0.94);
+    if (this.state === 'charge' || this.state === 'transform') targetAura = Math.max(targetAura, 1.05);
+    if (this.state === 'super_charge' || this.state === 'ult_charge') targetAura = 1.22;
+    if (this.state === 'super_fire' || this.state === 'ult_fire' || this.state === 'clash') targetAura = 1.32;
     if (this.state === 'ko') targetAura = 0;
-    this.auraIntensity = THREE.MathUtils.lerp(this.auraIntensity, targetAura, Math.min(1, dt * 10));
+    this.auraIntensity = THREE.MathUtils.lerp(this.auraIntensity, targetAura, Math.min(1, dt * 9));
 
     // 骨骼动画混合驱动（时停时冻结动画！）
     const hasSkeletalAnim = mixer !== null && Object.keys(actions).length > 0;
@@ -1332,12 +1330,12 @@ export class Fighter {
     celMat.uniforms.uHitFlash.value = this.hitFlash;
     outlineMat.uniforms.uAuraIntensity.value = this.auraIntensity;
 
-    // 气焰外壳
+    // 气焰外壳（收敛透明度，不遮挡角色精致外观！）
     auraMat.uniforms.uTime.value = elapsed;
-    auraMat.uniforms.uOpacity.value = Math.min(1, Math.max(0, (this.auraIntensity - 0.14) * 0.85));
+    auraMat.uniforms.uOpacity.value = Math.min(0.82, Math.max(0, (this.auraIntensity - 0.14) * 0.68));
     auraMesh.visible = auraMat.uniforms.uOpacity.value > 0.02;
-    const auraScale = (this.sparking ? 1.22 : 1.0 + this.auraIntensity * 0.14) * this.auraScaleMul;
-    auraMesh.scale.set(auraScale, auraScale * (0.95 + Math.sin(elapsed * 22) * 0.08), auraScale);
+    const auraScale = (this.sparking ? 1.18 : 1.0 + this.auraIntensity * 0.1) * this.auraScaleMul;
+    auraMesh.scale.set(auraScale, auraScale * (0.95 + Math.sin(elapsed * 22) * 0.07), auraScale);
 
     // 脚下聚气光环
     const ringMat = groundRing.material as THREE.MeshBasicMaterial;
@@ -1590,19 +1588,13 @@ export class Fighter {
     if (this.causalCounterTimer > 0) badges.push('因果回响');
     if (this.armorBuffTimer > 0) badges.push(`巨著霸体 ${this.armorBuffTimer.toFixed(0)}s`);
     if (this.formId === 'sonnet' && this.rhymeStacks > 0) badges.push(`韵×${this.rhymeStacks}`);
-    if (this.markedTimer > 0) badges.push('已标记 +15%');
+    // 精简纯净状态徽标：去掉所有教学/时机提示词（如完美追击、反弹窗、偏转、蓄力百分比等）
+    if (this.markedTimer > 0) badges.push('标记');
     if (this.blindTimer > 0) badges.push('致盲');
     if (this.timeStopTimer > 0) badges.push('时停');
     if (this.opusFatigueTimer > 0) badges.push('疲劳');
-    if (this.overheatedTimer > 0) badges.push(`高温过载 +15%攻`);
-    if (this.state === 'guard_broken') badges.push('破防 +20%伤!');
-    if (this.lightCharging) badges.push(`蓄力 ${Math.min(100, Math.round((this.lightChargeTime / 0.62) * 100))}%`);
-    if (this.guardDeflectTimer > 0) badges.push('偏转!');
-    if (this.guardPerfectTimer > 0) badges.push('反弹窗!');
-    if (this.vanishChaseDelay <= 0 && this.vanishChaseWindow > 0) {
-      badges.push('完美追击 [J] · 1格气!');
-    }
-    if (this.riceEatingTimer > 0) badges.push('干饭中🍚');
+    if (this.overheatedTimer > 0) badges.push('过载');
+    if (this.riceEatingTimer > 0) badges.push('🍚');
 
     const buffBars: Array<{ label: string; pct: number; color: string }> = [];
     if (this.armorBuffTimer > 0) buffBars.push({ label: '霸体', pct: (this.armorBuffTimer / 10) * 100, color: '#ffbe3b' });

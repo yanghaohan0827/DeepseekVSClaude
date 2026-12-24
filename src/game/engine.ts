@@ -149,6 +149,8 @@ export class SparkingEngine {
   private lightChargeRingTimer = 0;
   private heavyDownAt = 0;
   private blastDownAt = 0;
+  private blastChargeFired = false;
+  private blastChargeRingTimer = 0;
   private transformDownAt = 0;
   private lastTransformTapAt = 0;
   private transformRevertFired = false;
@@ -555,10 +557,11 @@ export class SparkingEngine {
       this.virtualHolds.attack = true;
     }
     if (btn === 'heavy') this.queued.heavyPressed = true;
-    if (btn === 'blast') {
-      this.virtualHolds.blast = true;
-      this.lastBlastDownAt = now;
-      this.suppressBlastRelease = false;
+      if (btn === 'blast') {
+        this.virtualHolds.blast = true;
+        this.lastBlastDownAt = now;
+        this.suppressBlastRelease = false;
+        this.blastChargeFired = false;
       // 手机端支持按住 O 再按 I（O+I / ↑+O+I / ↓+O+I）！
       if (this.isChargeHeldNow()) {
         this.fireBlastCombo();
@@ -590,8 +593,9 @@ export class SparkingEngine {
     } else {
       this.virtualHolds.blast = false;
       this.blastDownAt = 0;
-      if (this.suppressBlastRelease) {
+      if (this.suppressBlastRelease || this.blastChargeFired) {
         this.suppressBlastRelease = false;
+        this.blastChargeFired = false;
         return;
       }
       this.queued.blastReleased = true;
@@ -674,7 +678,7 @@ export class SparkingEngine {
 
     this.phase = 'intro';
     this.phaseTimer = 1.65;
-    this.showBanner('READY?', `${p.profile.name} VS ${e.profile.name}`, p.getThemeColors().outer, 1.0);
+    this.showBanner('READY?', '', p.getThemeColors().outer, 0.9);
     this.emitHud();
   }
 
@@ -873,8 +877,9 @@ export class SparkingEngine {
     if (e.code === kb.ki && this.blastDownAt > 0) {
       const holdMs = now - this.blastDownAt;
       this.blastDownAt = 0;
-      if (this.suppressBlastRelease) {
+      if (this.suppressBlastRelease || this.blastChargeFired) {
         this.suppressBlastRelease = false;
+        this.blastChargeFired = false;
       } else {
         this.queued.blastReleased = true;
         this.queued.blastHoldMs = holdMs;
@@ -1092,7 +1097,7 @@ export class SparkingEngine {
         this.phase = 'fight';
         this.effects.spawnShockwaveRing(p.pos, p.profile.auraOuterColor, 0.6, 26, 0.45);
         this.effects.spawnShockwaveRing(e.pos, e.profile.auraOuterColor, 0.6, 26, 0.45);
-        this.showBanner('FIGHT!', '全速突击！', '#ffd85b', 0.9);
+        this.showBanner('FIGHT!', '', '#ffd85b', 0.8);
         this.callbacks.onFlash('#ffffff', 0.35);
         this.sound.playSparkingBurst();
       }
@@ -1386,7 +1391,7 @@ export class SparkingEngine {
       return;
     }
 
-    // 空中受身（Recovery）：被击飞后半段点按 K 或 U 翻滚稳姿，避免无限被动挨追击！
+    // 空中受身（Recovery）：被击飞后半段点按 K 或 U 翻滚稳姿（不弹提示词，纯净动作+音效！）
     if (self.state === 'knockback' && self.stateTimer <= 0.45 && (inp.dashPressed || inp.guardPressed) && self.ki >= 10) {
       self.state = 'recovery';
       self.stateTimer = 0.24;
@@ -1395,7 +1400,6 @@ export class SparkingEngine {
       self.addKi(-10);
       this.sound.playVanish();
       this.effects.spawnShockwaveRing(self.chestPos, colors.core, 0.35, 16, 0.22, true);
-      if (isPlayer) this.showBanner('受身!', '空中稳姿回避！', colors.core, 0.55);
       this.applyPhysics(self, dt);
       return;
     }
@@ -1413,7 +1417,6 @@ export class SparkingEngine {
       foe.vanishChaseWindow = 0;
       foe.vanishChaseDelay = 0;
       this.performVanishChase(self, foe, 0);
-      this.showBanner('Z-VANISH 对拼!', '反瞬移踢飞 (-1格气)', colors.core, 0.9);
       return;
     }
 
@@ -1433,7 +1436,6 @@ export class SparkingEngine {
         if (isPlayer) this.sound.stopCharge();
         this.performVanish(self, foe);
         self.zCounterChain += 1;
-        this.showBanner('Z-COUNTER!', '完美瞬移反击！', colors.core, 0.85);
         return;
       }
     }
@@ -1527,22 +1529,12 @@ export class SparkingEngine {
       return;
     }
 
-    // 击飞后的 Z 瞬移追击完美时间窗（固定消耗 1 格气 = 100 Ki，按 J 瞬移到对方身后直接踢飞！）
+    // 击飞后的 Z 瞬移追击窗口（纯净无提示！凭节奏观察卡点按 J，消耗 1 格气瞬移到身后踢飞！）
     if (self.vanishChaseWindow > 0 && foe.state === 'knockback') {
-      if (self.vanishChaseDelay <= 0 && !self.vanishChaseCueShown) {
-        self.vanishChaseCueShown = true;
-        // 完美时间窗开启：在对手身上刷一圈醒目的金色提示光环 + 轻响
-        this.effects.spawnShockwaveRing(foe.chestPos, '#ffe46b', 2.4, -4.5, 0.36, true);
-        if (isPlayer) {
-          this.sound.playUI();
-          this.showBanner('追击时机!', '按 [J] 消耗 1 格气瞬移踢飞！', '#ffe46b', 0.52);
-        }
-      }
-
       if (self.vanishChaseDelay <= 0) {
         const maxChases = 5;
         if (inp.attackPressed && self.vanishChaseCount < maxChases) {
-          const kiCost = 100; // 统一每次追击消耗 1 格气力
+          const kiCost = 100;
           if (self.sparking) {
             self.sparkingGauge = Math.max(0, self.sparkingGauge - 20);
             if (self.sparkingGauge <= 0) self.sparking = false;
@@ -1552,8 +1544,6 @@ export class SparkingEngine {
             self.addKi(-kiCost);
             this.performVanishChase(self, foe, inp.moveForward);
             return;
-          } else if (isPlayer) {
-            this.showBanner('气力不足', '瞬移追击需要 1 格气力', '#ffaa55', 0.65);
           }
         }
         if (inp.dashPressed) {
@@ -1696,7 +1686,6 @@ export class SparkingEngine {
         );
         if (full && self.lightChargeTime - dt < 0.62) {
           this.sound.playDeflect(true);
-          if (isPlayer) this.showBanner('蓄力满!', '松开释放破防重击！', '#ffe36e', 0.45);
         }
       }
       // 蓄满 0.95s 自动爆裂释放
@@ -1795,7 +1784,30 @@ export class SparkingEngine {
       return;
     }
 
-    // 7) 气功弹 I（点按连射 / 长按 >=500ms 蓄力大气功弹 / 移动滑步弹）
+    // 7) 气功弹 I：长按蓄力上限 1.2s（蓄满自动释放！），松手释放（>=0.42s 为击飞强气弹！）
+    if (inp.blastHeld && isPlayer && this.blastDownAt > 0 && !this.blastChargeFired) {
+      const heldMs = performance.now() - this.blastDownAt;
+      if (heldMs >= 180) {
+        this.blastChargeRingTimer -= dt;
+        if (this.blastChargeRingTimer <= 0) {
+          this.blastChargeRingTimer = 0.16;
+          this.effects.spawnShockwaveRing(
+            self.chestPos,
+            heldMs >= 420 ? colors.core : colors.outer,
+            0.35,
+            heldMs >= 1000 ? 22 : 14,
+            0.18,
+            true
+          );
+        }
+      }
+      if (heldMs >= 1200 && self.blastCooldown <= 0) {
+        this.blastChargeFired = true;
+        this.blastDownAt = 0;
+        this.fireKiBlast(self, foe, { ...inp, blastHoldMs: 1200 });
+        return;
+      }
+    }
     if (inp.blastReleased && self.blastCooldown <= 0) {
       this.fireKiBlast(self, foe, inp);
       return;
@@ -1852,7 +1864,7 @@ export class SparkingEngine {
           this.effects.setSpeedLines(1.0, colors.core);
           this.callbacks.onFlash(colors.core, 0.5);
           this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
-          this.showBanner('SPARKING!', `${self.profile.name} 极限爆发！`, colors.outer, 1.25);
+          this.showBanner('SPARKING!', '', colors.outer, 1.05);
         }
       } else {
         self.sparkingChargeHold = 0;
@@ -2071,11 +2083,10 @@ export class SparkingEngine {
   private triggerGuardBreakFx(pos: THREE.Vector3, colorHex = '#9beaff'): void {
     this.sound.playGlassShatter();
     this.effects.spawnGlassShatter(pos, colorHex);
-    this.callbacks.onFlash('#e6faff', 0.62);
+    this.callbacks.onFlash('#e6faff', 0.55);
     this.hitstop = Math.max(this.hitstop, 0.11);
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.88);
     this.statGuardBreaks += 1;
-    this.showBanner('GUARD BREAK!', '防御碎裂 · 承伤 +20%！', '#8ef0ff', 1.15);
   }
 
   /** 光束结束时施加一次终结击飞（确保光束全段伤害都能打满！） */
@@ -2281,28 +2292,30 @@ export class SparkingEngine {
     this.effects.spawnShockwaveRing(foe.chestPos, colors.outer, 0.6, 30, 0.32, true);
     this.hitstop = 0.1; // 追击微慢动作顿帧增强打击感！
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.62);
-    this.showBanner(`Z 追击 ×${self.vanishChaseCount}!`, '瞬移踢飞 (-1格气)', colors.core, 0.72);
   }
 
   private fireKiBlast(self: Fighter, foe: Fighter, inp: FighterInput): void {
     const formDef = self.getFormDef();
     const colors = self.getThemeColors();
-    const isCharged = inp.blastHoldMs >= 500;
+    // 严格封顶 1.2s（1200ms），避免无限长按无上限！
+    const clampedHold = Math.min(1200, Math.max(0, inp.blastHoldMs));
+    const isCharged = clampedHold >= 420;
+    const chargeRatio = isCharged ? Math.min(1, (clampedHold - 420) / 780) : 0;
     const isMoving = Math.abs(inp.moveForward) > 0.1 || Math.abs(inp.moveRight) > 0.1 || self.state === 'dash';
     const mode = isCharged ? 'charged' : isMoving ? 'moving' : 'tap';
     const spec = formDef?.basics.kiBlasts.find((k) => k.mode === mode);
 
-    const kiCost = spec ? spec.kiCostPerShot * spec.shotsPerInput : isCharged ? 35 : 10;
+    const kiCost = isCharged ? Math.round(32 + chargeRatio * 28) : (spec ? spec.kiCostPerShot * spec.shotsPerInput : 10);
     if (!self.sparking && self.ki < kiCost) return;
-    if (self.sparking) self.sparkingGauge = Math.max(0, self.sparkingGauge - (isCharged ? 5 : 1.5));
+    if (self.sparking) self.sparkingGauge = Math.max(0, self.sparkingGauge - (isCharged ? 5 + chargeRatio * 4 : 1.5));
     else self.addKi(-kiCost);
 
-    self.blastCooldown = isCharged ? 0.42 : self.sparking ? 0.12 : 0.2;
+    self.blastCooldown = isCharged ? 0.48 : self.sparking ? 0.12 : 0.2;
     self.state = 'blast';
-    self.stateTimer = 0.16;
+    self.stateTimer = 0.18;
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
 
-    const count = spec?.shotsPerInput ?? 1;
+    const count = isCharged ? 1 : (spec?.shotsPerInput ?? 1);
     const baseDir = self.blindTimer > 0
       ? self.forward.clone()
       : foe.chestPos.clone().sub(self.chestPos).normalize();
@@ -2313,6 +2326,9 @@ export class SparkingEngine {
       const dir = baseDir.clone().addScaledVector(right, spread).normalize();
       const origin = self.chestPos.clone().addScaledVector(dir, 1.2);
       const delay = self.formId === 'fable' && mode === 'moving' ? 0.15 + i * 0.12 : 0;
+      const dmg = isCharged ? 34 + chargeRatio * 34 : (spec?.damagePerShot ?? 12);
+      const rad = isCharged ? 0.95 + chargeRatio * 0.55 : 0.6;
+      const spd = isCharged ? 52 + chargeRatio * 10 : (spec?.speed ?? 46);
       const fireFn = () => {
         this.effects.spawnKiBlast(
           self.profile.id,
@@ -2320,13 +2336,13 @@ export class SparkingEngine {
           dir,
           colors.outer,
           colors.core,
-          (spec?.damagePerShot ?? (isCharged ? 34 : 12)) * self.getProration(false),
+          dmg * self.getProration(false),
           {
-            speed: spec?.speed ?? (isCharged ? 52 : 46),
-            radius: isCharged ? 1.05 : 0.6,
-            homingDegPerSec: spec?.homingDegPerSec ?? 45,
+            speed: spd,
+            radius: rad,
+            homingDegPerSec: spec?.homingDegPerSec ?? (isCharged ? 65 : 45),
             pierce: spec?.pierce ?? false,
-            causesHitstun: spec?.causesHitstun ?? isCharged,
+            causesHitstun: isCharged || Boolean(spec?.causesHitstun),
           }
         );
       };
@@ -2390,11 +2406,12 @@ export class SparkingEngine {
       f.vel.multiplyScalar(Math.max(0, 1 - dt * 2.8));
     }
 
-    // 地面与飞行高度约束（大地图上限 48m）
-    if (f.pos.y < 0) {
-      f.pos.y = 0;
+    // 地面与飞行高度约束（真实起伏地形接地 + 大地图上限 48m）
+    const groundY = this.arena.getGroundHeight(f.pos.x, f.pos.z);
+    if (f.pos.y < groundY) {
+      f.pos.y = groundY;
       if (f.vel.y < -8) {
-        this.effects.spawnShockwaveRing(new THREE.Vector3(f.pos.x, 0.12, f.pos.z), '#ffe8ba', 0.6, 18, 0.32);
+        this.effects.spawnShockwaveRing(new THREE.Vector3(f.pos.x, groundY + 0.12, f.pos.z), '#ffe8ba', 0.6, 18, 0.32);
         if (f.state === 'knockback') {
           this.arena.spawnCrater(f.pos.x, f.pos.z, 2.8);
           f.state = 'knockdown';
@@ -2446,7 +2463,6 @@ export class SparkingEngine {
           this.effects.spawnShockwaveRing(f.chestPos, '#ffe3a8', 0.6, 26, 0.35, true);
           this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
           this.hitstop = Math.max(this.hitstop, 0.07);
-          this.showBanner('WALL BOUNCE!', '撞墙重创！', '#ffbc66', 0.65);
         }
 
         // 推出碰撞体防止穿墙
@@ -2602,7 +2618,6 @@ export class SparkingEngine {
         this.hitstop = Math.max(this.hitstop, 0.055);
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.42);
         this.callbacks.onFlash('#fff9df', 0.32);
-        this.showBanner('REFLECT!', '极限弹反 · 原路奉还！', tCol, 0.85);
         continue;
       }
 
@@ -2629,7 +2644,6 @@ export class SparkingEngine {
         this.effects.spawnDeflectSpark(proj.pos, target.getThemeColors().outer, false);
         this.sound.playDeflect(false);
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
-        this.showBanner('DEFLECT!', '气弹拍飞！', target.getThemeColors().core, 0.45);
         continue;
       }
 
@@ -2641,10 +2655,13 @@ export class SparkingEngine {
         }
 
         const dir = target.chestPos.clone().sub(proj.pos).normalize();
+        // 蓄力强气弹（causesHitstun）现在会真正把敌方击飞倒地！
         const knock = proj.isEnergyBall
           ? dir.clone().multiplyScalar(38).add(new THREE.Vector3(0, 10, 0))
-          : null;
-        const stun = proj.isEnergyBall ? 1.2 : proj.causesHitstun ? 0.35 : 0.16;
+          : proj.causesHitstun && !proj.isSkill
+            ? dir.clone().multiplyScalar(28).add(new THREE.Vector3(0, 8, 0))
+            : null;
+        const stun = proj.isEnergyBall ? 1.2 : proj.causesHitstun ? 0.8 : 0.16;
         const res = target.takeDamage(proj.damage, stun, knock, {
           guardable: proj.guardable,
           chipRatio: proj.chipRatio,
@@ -2776,7 +2793,7 @@ export class SparkingEngine {
     p.faceTowards(e.pos, 1);
     e.faceTowards(p.pos, 1);
 
-    this.showBanner('BEAM CLASH!', '狂按 J / SPACE / 左键 对波！', '#ffe35c', 1.6);
+    this.showBanner('BEAM CLASH!', '', '#ffe35c', 1.2);
     this.callbacks.onFlash('#ffffff', 0.65);
     this.sound.playSparkingBurst();
     this.emitHud();

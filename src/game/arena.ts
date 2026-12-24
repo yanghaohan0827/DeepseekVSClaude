@@ -55,6 +55,7 @@ export interface ArenaHandles {
   totalBuildings: number;
   destroyedCount: number;
   destructionPct: number;
+  getGroundHeight(x: number, z: number): number;
   update(dt: number, elapsed: number, darken: number, tintHex: string): void;
   damageDestructible(
     b: Destructible,
@@ -221,14 +222,105 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
   const skyMesh = new THREE.Mesh(skyGeo, skyMat);
   group.add(skyMesh);
 
-  // 主战场大平台
+  // 主战场大平台 + 真实立体起伏地形（高分段顶点着色 + 高度查询函数供物理真接地！）
+  const getGroundHeight = (x: number, z: number): number => {
+    const r = Math.hypot(x, z);
+    if (r < 14) return 0; // 中央决斗区保持平整好立回
+    if (mapId === 'cybercity') {
+      // 十字立体高架主干道 + 外围街区基座台
+      const onRoad = (Math.abs(x) < 9.5 || Math.abs(z) < 9.5) && r < radius - 4;
+      if (onRoad && r > 22) return 1.8;
+      if (r > 46 && r < radius - 4) return 2.8;
+      return 0;
+    }
+    if (mapId === 'sanctuary') {
+      // 三层同心阶梯祭坛（平滑斜坡过渡！）
+      const t1 = THREE.MathUtils.clamp((r - 22) / 10, 0, 1);
+      const t2 = THREE.MathUtils.clamp((r - 48) / 12, 0, 1);
+      return t1 * 2.4 + t2 * 3.0;
+    }
+    // 遗迹荒原：自然丘陵起伏 + 环形岩脊
+    const ringBlend = THREE.MathUtils.smoothstep(r, 14, 34);
+    const wave =
+      Math.sin(x * 0.065) * Math.cos(z * 0.055) * 3.8 +
+      Math.sin((x + z) * 0.042) * 2.4 +
+      Math.cos(r * 0.09) * 1.4;
+    const ridge = THREE.MathUtils.smoothstep(r, 56, 78) * 4.5;
+    return Math.max(0, (wave + 2.2) * 0.55 * ringBlend + ridge);
+  };
+
   const floorTex = makeFloorTexture(mapId);
-  const mainGeo = new THREE.CylinderGeometry(radius, radius * 0.94, 6.0, 64);
-  const mainMat = new THREE.MeshToonMaterial({ color: 0xffffff, map: floorTex });
+  const segs = 68;
+  const mainGeo = new THREE.PlaneGeometry(radius * 2, radius * 2, segs, segs);
+  mainGeo.rotateX(-Math.PI / 2);
+  const posAttr = mainGeo.attributes.position as THREE.BufferAttribute;
+  const colArr = new Float32Array(posAttr.count * 3);
+  const lowCol = new THREE.Color(mapId === 'cybercity' ? '#1c2840' : mapId === 'sanctuary' ? '#c8c0ea' : '#c6a57c');
+  const highCol = new THREE.Color(mapId === 'cybercity' ? '#36588c' : mapId === 'sanctuary' ? '#f4f0ff' : '#859c62');
+  const tmpCol = new THREE.Color();
+
+  for (let i = 0; i < posAttr.count; i++) {
+    let x = posAttr.getX(i);
+    let z = posAttr.getZ(i);
+    const r = Math.hypot(x, z);
+    if (r > radius) {
+      const s = radius / r;
+      x *= s;
+      z *= s;
+      posAttr.setX(i, x);
+      posAttr.setZ(i, z);
+    }
+    const y = getGroundHeight(x, z);
+    posAttr.setY(i, y);
+    const t = THREE.MathUtils.clamp(y / 6.5, 0, 1);
+    tmpCol.copy(lowCol).lerp(highCol, t);
+    colArr[i * 3 + 0] = tmpCol.r;
+    colArr[i * 3 + 1] = tmpCol.g;
+    colArr[i * 3 + 2] = tmpCol.b;
+  }
+  mainGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  mainGeo.computeVertexNormals();
+
+  const mainMat = new THREE.MeshToonMaterial({ color: 0xffffff, map: floorTex, vertexColors: true });
   const mainPlatform = new THREE.Mesh(mainGeo, mainMat);
-  mainPlatform.position.y = -3.0;
   mainPlatform.receiveShadow = true;
   group.add(mainPlatform);
+
+  // 地形点缀地貌（非碰撞低矮碎石堆 / 台阶护栏 / 发光街灯 / 遗迹拱门，告别超平坦！）
+  const propCount = 34;
+  for (let i = 0; i < propCount; i++) {
+    const a = (i / propCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.2;
+    const d = 18 + Math.random() * (radius - 26);
+    const px = Math.cos(a) * d;
+    const pz = Math.sin(a) * d;
+    const py = getGroundHeight(px, pz);
+    if (mapId === 'cybercity') {
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 3.6, 0.45),
+        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? '#4be8ff' : '#9f78ff', transparent: true, opacity: 0.78 })
+      );
+      post.position.set(px, py + 1.8, pz);
+      group.add(post);
+    } else if (mapId === 'sanctuary') {
+      const cry = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.85 + Math.random() * 1.1, 0),
+        new THREE.MeshToonMaterial({ color: i % 2 === 0 ? '#c4b4ff' : '#85e4ff' })
+      );
+      cry.scale.set(0.7, 1.8, 0.7);
+      cry.position.set(px, py + 0.9, pz);
+      cry.rotation.z = (Math.random() - 0.5) * 0.4;
+      group.add(cry);
+    } else {
+      const boulder = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(1.1 + Math.random() * 1.8, 0),
+        new THREE.MeshToonMaterial({ color: i % 2 === 0 ? '#9f7f5e' : '#7b6047' })
+      );
+      boulder.scale.set(1.4, 0.65, 1.1);
+      boulder.position.set(px, py + 0.35, pz);
+      boulder.rotation.set(Math.random(), Math.random(), Math.random());
+      group.add(boulder);
+    }
+  }
 
   // 底部岩锥/基座
   const underGeo = new THREE.ConeGeometry(radius * 0.88, 36, 20);
@@ -403,7 +495,8 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
       const g = new THREE.Group();
       const x = Math.cos(sp.angle) * sp.r;
       const z = Math.sin(sp.angle) * sp.r;
-      g.position.set(x, 0, z);
+      const gy = getGroundHeight(x, z);
+      g.position.set(x, gy, z);
 
       let geo: THREE.BufferGeometry;
       let mat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial;
@@ -489,7 +582,7 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
         bodyMat: mat,
         baseColor: new THREE.Color(baseColorHex),
         crackedMesh,
-        pos: new THREE.Vector3(x, 0, z),
+        pos: new THREE.Vector3(x, gy, z),
         radius: sp.w * 0.55,
         height: sp.h,
         hp: sp.hp,
@@ -554,7 +647,7 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
       depthWrite: false,
     });
     const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, 0.06, z);
+    m.position.set(x, getGroundHeight(x, z) + 0.08, z);
     craterGroup.add(m);
     craters.push(m);
     if (craters.length > 26) {
@@ -595,7 +688,7 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
       );
       g.add(orb);
     }
-    const pPos = new THREE.Vector3(pos.x, 3.2, pos.z);
+    const pPos = new THREE.Vector3(pos.x, getGroundHeight(pos.x, pos.z) + 3.2, pos.z);
     g.position.copy(pPos);
     pickupGroup.add(g);
     const p: ArenaPickup = {
@@ -622,8 +715,8 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
     // 普通小刮擦打不倒高耐久建筑；强击/爆气/密集小弹/大招才有效造成重创
     const effectiveDmg = isHeavyBreak ? amount : Math.min(amount, 26);
     b.hp = Math.max(0, b.hp - effectiveDmg);
-    b.shakeTimer = isHeavyBreak ? 0.35 : 0.16;
-    b.hitFlash = 1.0;
+    b.shakeTimer = isHeavyBreak ? 0.32 : 0.14;
+    // 取消建筑受击闪白！只用震颤 + 碎屑 + 裂纹呈现真实质感
 
     if (b.hp > 0 && b.hp <= b.maxHp * 0.58 && b.state === 'intact') {
       b.state = 'cracked';
@@ -665,6 +758,7 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
     totalBuildings: destructibles.length,
     destroyedCount: 0,
     destructionPct: 0,
+    getGroundHeight,
 
     update(dt: number, elapsed: number, darken: number, tintHex: string) {
       // 统计摧毁率并联动动态天气（>40% / >75% 天空压暗风暴！）
@@ -677,16 +771,11 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
           const amp = b.shakeTimer * 0.65;
           b.group.position.set(
             b.pos.x + (Math.random() - 0.5) * amp,
-            0,
+            b.pos.y,
             b.pos.z + (Math.random() - 0.5) * amp
           );
         } else if (b.state === 'intact' || b.state === 'cracked') {
           b.group.position.copy(b.pos);
-        }
-
-        if (b.hitFlash > 0) {
-          b.hitFlash = Math.max(0, b.hitFlash - dt * 5);
-          b.bodyMat.color.copy(b.baseColor).lerp(new THREE.Color('#ffffff'), b.hitFlash * 0.55);
         }
 
         if (b.state === 'falling') {
@@ -737,8 +826,9 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
         }
         c.vel.y -= 28 * dt;
         c.mesh.position.addScaledVector(c.vel, dt);
-        if (c.mesh.position.y < c.radius) {
-          c.mesh.position.y = c.radius;
+        const cgY = getGroundHeight(c.mesh.position.x, c.mesh.position.z) + c.radius;
+        if (c.mesh.position.y < cgY) {
+          c.mesh.position.y = cgY;
           if (Math.abs(c.vel.y) > 2.5) {
             c.vel.y = -c.vel.y * 0.36;
           } else {

@@ -230,7 +230,7 @@ export class HudView {
         const pct = Math.round(snap.clashProgress * 100);
         clashWrap.innerHTML = `
           <div class="clash-overlay">
-            <div class="clash-title">⚡ 狂按 [${formatKeyCode(snap.keyBindings.light)}] / [${formatKeyCode(snap.keyBindings.ki)}] / 触控键顶开光束！ (${snap.clashMashCount})</div>
+            <div class="clash-title">⚡ BEAM CLASH (${snap.clashMashCount})</div>
             <div class="clash-bar-shell" style="background:linear-gradient(90deg, ${snap.enemy.primaryColor}, #102040);">
               <div class="clash-bar-player" style="width:${pct}%;background:linear-gradient(90deg, ${snap.player.primaryColor}, #fff5a8);"></div>
               <div class="clash-divider" style="left:${pct}%;"></div>
