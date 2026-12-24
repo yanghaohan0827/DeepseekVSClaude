@@ -17,6 +17,27 @@ document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: 
 
 // 手机端首次点击时自动尝试进入全屏 + 锁定横屏（符合浏览器安全策略的最大化全屏）
 const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+function syncForceLandscape(): void {
+  const shouldRotate = isTouchDevice && window.innerHeight > window.innerWidth;
+  document.documentElement.classList.toggle('force-landscape', shouldRotate);
+}
+syncForceLandscape();
+window.addEventListener('resize', syncForceLandscape);
+window.addEventListener('orientationchange', () => {
+  syncForceLandscape();
+  window.setTimeout(() => {
+    syncForceLandscape();
+    window.dispatchEvent(new Event('resize'));
+  }, 150);
+});
+document.addEventListener('fullscreenchange', () => {
+  syncForceLandscape();
+  window.setTimeout(() => {
+    syncForceLandscape();
+    window.dispatchEvent(new Event('resize'));
+  }, 120);
+});
+
 if (isTouchDevice) {
   const autoFs = () => {
     enterMobileFullscreen(true);

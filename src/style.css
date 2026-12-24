@@ -2128,3 +2128,366 @@ textarea {
     grid-template-columns: 108px 1fr;
   }
 }
+
+/* ====== CSS 强制横屏（兼容 iOS Safari 等不支持 orientation.lock 的浏览器） ====== */
+html.force-landscape,
+html.force-landscape body {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: #0a1428;
+}
+
+html.force-landscape #app {
+  position: fixed !important;
+  top: 0 !important;
+  left: 100vw !important;
+  width: 100vh !important;
+  width: 100dvh !important;
+  height: 100vw !important;
+  transform-origin: top left !important;
+  transform: rotate(90deg) !important;
+  overflow: hidden;
+}
+
+/* 强制横屏下，所有视口相对 UI 改为基于旋转后的容器百分比 */
+html.force-landscape .sub-panel {
+  max-height: 92% !important;
+  max-width: 94% !important;
+}
+
+html.force-landscape .mc-skills {
+  max-width: 58% !important;
+}
+
+/* ====== 设置页分组 Tab 栏 & 全站 Tab 横向滑动优化 ====== */
+.set-tabs {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  padding-bottom: 8px;
+  flex-shrink: 0;
+}
+
+.set-tab {
+  flex: 1;
+  min-width: 92px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: #cfe0ff;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.set-tab.active {
+  border-color: #67e7ff;
+  background: linear-gradient(180deg, rgba(65, 175, 255, 0.34), rgba(30, 95, 185, 0.36));
+  color: #ffffff;
+  box-shadow: 0 0 12px rgba(70, 195, 255, 0.35);
+}
+
+.ml-tabs,
+.ml-forms,
+.set-tabs,
+.sc-forms,
+.roster-row {
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+}
+
+.ml-tabs::-webkit-scrollbar,
+.ml-forms::-webkit-scrollbar,
+.set-tabs::-webkit-scrollbar,
+.sc-forms::-webkit-scrollbar,
+.roster-row::-webkit-scrollbar {
+  display: none;
+}
+
+.ml-tab,
+.ml-form-btn,
+.form-tab,
+.roster-pill {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ====== 手机端横屏矮屏适配（如 844×390、667×375、以及 force-landscape） ====== */
+@media (max-height: 520px), (max-width: 960px) and (orientation: landscape) {
+  .page-overlay {
+    padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+  }
+
+  .home-left {
+    width: min(320px, 52%);
+    gap: 8px;
+  }
+
+  .home-logo {
+    font-size: 24px;
+  }
+
+  .bt3-menu-list {
+    gap: 6px;
+  }
+
+  .bt3-menu-item {
+    padding: 8px 14px;
+    gap: 10px;
+  }
+
+  .mi-text strong {
+    font-size: 14px;
+  }
+
+  .mi-text small {
+    font-size: 10px;
+  }
+
+  .sel-card {
+    padding: 8px 12px;
+    width: min(230px, 38%);
+  }
+
+  .sc-name {
+    font-size: 18px;
+  }
+
+  .sc-title {
+    margin-bottom: 5px;
+    font-size: 10px;
+  }
+
+  .roster-row {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 94%;
+    justify-content: flex-start;
+    padding-bottom: 2px;
+  }
+
+  .roster-pill {
+    padding: 6px 14px;
+    font-size: 12px;
+  }
+
+  .start-big {
+    padding: 8px 34px;
+    font-size: 15px;
+  }
+
+  .sub-panel {
+    max-height: 94dvh;
+    padding: 12px 14px;
+    gap: 10px;
+    border-radius: 10px;
+  }
+
+  .sub-header h2 {
+    font-size: 16px;
+  }
+
+  .ml-tabs,
+  .ml-forms,
+  .set-tabs,
+  .sc-forms {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+  }
+
+  .ml-tab,
+  .ml-form-btn,
+  .set-tab {
+    padding: 6px 11px;
+    font-size: 12px;
+  }
+
+  .ml-basics {
+    font-size: 10px;
+    gap: 5px;
+    padding: 6px 8px;
+  }
+
+  .ml-grid {
+    grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+    gap: 7px;
+  }
+
+  .setting-row,
+  .setting-card {
+    padding: 9px 11px;
+  }
+
+  .kb-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 10px;
+  }
+
+  .kb-label {
+    font-size: 11px;
+  }
+
+  .kb-btn {
+    min-width: 68px;
+    padding: 4px 8px;
+    font-size: 11px;
+  }
+
+  .mc-left {
+    left: max(12px, env(safe-area-inset-left));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    gap: 7px;
+  }
+
+  .mc-right {
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(10px, env(safe-area-inset-bottom));
+    gap: 6px;
+  }
+
+  .mc-joystick {
+    width: 100px;
+    height: 100px;
+  }
+
+  .mc-pad {
+    grid-template-columns: repeat(3, 50px);
+    grid-template-rows: repeat(2, 50px);
+    gap: 6px;
+  }
+
+  .mc-btn {
+    width: 50px;
+    height: 50px;
+    font-size: 15px;
+  }
+
+  .mc-skills {
+    gap: 4px;
+    max-width: 56%;
+  }
+
+  .mc-skill {
+    padding: 3px 6px;
+    min-width: 48px;
+  }
+}
+
+/* ====== force-landscape 专用：直接应用与手机横屏一致的紧凑排版 ====== */
+html.force-landscape .desktop-only {
+  display: none !important;
+}
+
+html.force-landscape .home-left {
+  width: 46%;
+  gap: 8px;
+}
+
+html.force-landscape .home-logo {
+  font-size: 24px;
+}
+
+html.force-landscape .bt3-menu-item {
+  padding: 8px 14px;
+}
+
+html.force-landscape .ml-tabs,
+html.force-landscape .ml-forms,
+html.force-landscape .set-tabs,
+html.force-landscape .sc-forms,
+html.force-landscape .roster-row {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+
+html.force-landscape .kb-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+html.force-landscape .hud-top {
+  top: 6px;
+  left: 10px;
+  right: 10px;
+  gap: 8px;
+}
+
+html.force-landscape .fighter-name {
+  font-size: 14px !important;
+}
+
+html.force-landscape .hp-shell {
+  height: 14px !important;
+}
+
+html.force-landscape .hud-actions {
+  top: 60px !important;
+  bottom: auto !important;
+  right: 12px !important;
+}
+
+html.force-landscape .mc-left {
+  left: max(14px, env(safe-area-inset-top));
+  bottom: max(10px, env(safe-area-inset-left));
+}
+
+html.force-landscape .mc-right {
+  right: max(14px, env(safe-area-inset-bottom));
+  bottom: max(10px, env(safe-area-inset-left));
+}
+
+html.force-landscape .mc-joystick {
+  width: 98px;
+  height: 98px;
+}
+
+html.force-landscape .mc-pad {
+  grid-template-columns: repeat(3, 50px);
+  grid-template-rows: repeat(2, 50px);
+  gap: 6px;
+}
+
+html.force-landscape .mc-btn {
+  width: 50px;
+  height: 50px;
+  font-size: 15px;
+}
+
+/* ====== 平板（Tablet：641px ~ 1180px）专项适配 ====== */
+@media (min-width: 641px) and (max-width: 1180px) {
+  .sub-panel.wide {
+    width: min(820px, 92vw);
+    max-height: 88dvh;
+  }
+
+  .ml-grid {
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  }
+
+  .kb-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .mc-joystick {
+    width: 124px;
+    height: 124px;
+  }
+
+  .mc-pad {
+    grid-template-columns: repeat(3, 60px);
+    grid-template-rows: repeat(2, 60px);
+    gap: 10px;
+  }
+
+  .mc-btn {
+    width: 60px;
+    height: 60px;
+    font-size: 19px;
+  }
+}

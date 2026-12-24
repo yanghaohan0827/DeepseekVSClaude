@@ -58,6 +58,7 @@ export class HudView {
   private lastKiPopupKey = -1;
   private movelistChar: FighterId = 'deepseek';
   private movelistForm: AnyFormId = 'flash';
+  private settingsTab: 'basic' | 'display' | 'keys' = 'basic';
   private returnToPause = false;
   private pausedOverlayOpen = false;
   private titleKeyHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -634,7 +635,7 @@ export class HudView {
     });
   }
 
-  /** 6) 游戏设置页（音效 / 鲸鱼娘皮肤 / 全屏 / 按键自定义 / 手机触控外观） */
+  /** 6) 游戏设置页（分组 Tab：基础与皮肤 / 全屏与触控 / 按键自定义） */
   private renderSettingsPage(snap: HudSnapshot): void {
     const kb = snap.keyBindings;
     const keyRows = BINDABLE_ACTIONS.map((action) => {
@@ -649,79 +650,103 @@ export class HudView {
       `;
     }).join('');
 
+    const tab = this.settingsTab;
+    let bodyHtml = '';
+
+    if (tab === 'basic') {
+      bodyHtml = `
+        <div class="setting-row">
+          <div>
+            <div class="st-label">战斗音效</div>
+            <div class="st-desc">打击、光束、蓄气、弹反与破防玻璃碎裂音效</div>
+          </div>
+          <button class="toggle-btn ${!snap.muted ? 'on' : ''}" id="set-mute">${!snap.muted ? '开启' : '静音'}</button>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="st-label">🍚 白米饭鲸鱼娘皮肤（DeepSeek）</div>
+            <div class="st-desc">独立白米饭碗挂件、饭团气珠图标、干饭弹字与语音字幕（不影响战斗数值）</div>
+          </div>
+          <button class="toggle-btn ${snap.ricePersonaEnabled ? 'on' : ''}" id="set-rice">${snap.ricePersonaEnabled ? '开启' : '关闭'}</button>
+        </div>
+      `;
+    } else if (tab === 'display') {
+      bodyHtml = `
+        <div class="setting-row">
+          <div>
+            <div class="st-label">全屏与强制横屏</div>
+            <div class="st-desc">手机竖屏打开会自动强制横屏；添加到主屏幕可享真·无地址栏全屏</div>
+          </div>
+          <button class="toggle-btn on" id="set-fullscreen">⛶ 进入全屏</button>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="st-label">手机端虚拟摇杆与按键</div>
+            <div class="st-desc">“自动”在触屏或窄屏设备显示；也可在桌面强开预览</div>
+          </div>
+          <div class="seg-btns">
+            <button class="seg-btn ${snap.mobileControlsMode === 'auto' ? 'active' : ''}" data-mc="auto">自动</button>
+            <button class="seg-btn ${snap.mobileControlsMode === 'on' ? 'active' : ''}" data-mc="on">显示</button>
+            <button class="seg-btn ${snap.mobileControlsMode === 'off' ? 'active' : ''}" data-mc="off">隐藏</button>
+          </div>
+        </div>
+
+        <div class="setting-card">
+          <div class="sc-head">
+            <span class="st-label">手机触控外观（实时生效）</span>
+            <button class="mini-reset" id="set-touch-reset">重置外观</button>
+          </div>
+          <div class="slider-row">
+            <span>按键大小：<b id="val-touch-scale">${Math.round(snap.touchLayout.scale * 100)}%</b></span>
+            <input type="range" id="range-touch-scale" min="0.75" max="1.35" step="0.05" value="${snap.touchLayout.scale}" />
+          </div>
+          <div class="slider-row">
+            <span>透明度：<b id="val-touch-opacity">${Math.round(snap.touchLayout.opacity * 100)}%</b></span>
+            <input type="range" id="range-touch-opacity" min="0.4" max="1.0" step="0.05" value="${snap.touchLayout.opacity}" />
+          </div>
+        </div>
+      `;
+    } else {
+      bodyHtml = `
+        <div class="setting-card">
+          <div class="sc-head">
+            <span class="st-label">自定义按键映射（同步 PC 键盘与手机按键标签，冲突自动互换）</span>
+            <button class="mini-reset" id="set-kb-reset">恢复默认键位</button>
+          </div>
+          <div class="kb-grid">${keyRows}</div>
+        </div>
+      `;
+    }
+
     this.root.innerHTML = `
       <div class="page-overlay page-sub">
         <div class="sub-panel wide">
           <div class="sub-header">
             <button class="back-chip" id="set-back">‹ 返回</button>
-            <h2>游戏设置 & 按键自定义</h2>
+            <h2>游戏设置</h2>
           </div>
 
-          <div class="settings-list">
-            <div class="setting-row">
-              <div>
-                <div class="st-label">战斗音效</div>
-                <div class="st-desc">打击、光束、蓄气与爆发音效</div>
-              </div>
-              <button class="toggle-btn ${!snap.muted ? 'on' : ''}" id="set-mute">${!snap.muted ? '开启' : '静音'}</button>
-            </div>
-
-            <div class="setting-row">
-              <div>
-                <div class="st-label">🍚 白米饭鲸鱼娘皮肤（DeepSeek）</div>
-                <div class="st-desc">独立白米饭碗挂件、饭团气珠图标、干饭弹字与语音字幕（不影响战斗数值）</div>
-              </div>
-              <button class="toggle-btn ${snap.ricePersonaEnabled ? 'on' : ''}" id="set-rice">${snap.ricePersonaEnabled ? '开启' : '关闭'}</button>
-            </div>
-
-            <div class="setting-row">
-              <div>
-                <div class="st-label">全屏与横屏锁定</div>
-                <div class="st-desc">手机浏览器首次点击自动尝试全屏；添加到主屏幕可享真·无地址栏全屏</div>
-              </div>
-              <button class="toggle-btn on" id="set-fullscreen">⛶ 进入全屏</button>
-            </div>
-
-            <div class="setting-row">
-              <div>
-                <div class="st-label">手机端虚拟摇杆与按键</div>
-                <div class="st-desc">“自动”在触屏或窄屏设备显示；也可在桌面强开预览</div>
-              </div>
-              <div class="seg-btns">
-                <button class="seg-btn ${snap.mobileControlsMode === 'auto' ? 'active' : ''}" data-mc="auto">自动</button>
-                <button class="seg-btn ${snap.mobileControlsMode === 'on' ? 'active' : ''}" data-mc="on">显示</button>
-                <button class="seg-btn ${snap.mobileControlsMode === 'off' ? 'active' : ''}" data-mc="off">隐藏</button>
-              </div>
-            </div>
-
-            <div class="setting-card">
-              <div class="sc-head">
-                <span class="st-label">手机触控外观（实时生效）</span>
-                <button class="mini-reset" id="set-touch-reset">重置外观</button>
-              </div>
-              <div class="slider-row">
-                <span>按键大小：<b id="val-touch-scale">${Math.round(snap.touchLayout.scale * 100)}%</b></span>
-                <input type="range" id="range-touch-scale" min="0.75" max="1.35" step="0.05" value="${snap.touchLayout.scale}" />
-              </div>
-              <div class="slider-row">
-                <span>透明度：<b id="val-touch-opacity">${Math.round(snap.touchLayout.opacity * 100)}%</b></span>
-                <input type="range" id="range-touch-opacity" min="0.4" max="1.0" step="0.05" value="${snap.touchLayout.opacity}" />
-              </div>
-            </div>
-
-            <div class="setting-card">
-              <div class="sc-head">
-                <span class="st-label">自定义按键映射（同步PC键盘与手机按键标签，冲突自动互换）</span>
-                <button class="mini-reset" id="set-kb-reset">恢复默认键位</button>
-              </div>
-              <div class="kb-grid">${keyRows}</div>
-            </div>
+          <div class="set-tabs">
+            <button class="set-tab ${tab === 'basic' ? 'active' : ''}" data-tab="basic">基础与皮肤</button>
+            <button class="set-tab ${tab === 'display' ? 'active' : ''}" data-tab="display">全屏与触控</button>
+            <button class="set-tab ${tab === 'keys' ? 'active' : ''}" data-tab="keys">按键自定义</button>
           </div>
+
+          <div class="settings-list">${bodyHtml}</div>
         </div>
       </div>
     `;
 
     this.root.querySelector('#set-back')?.addEventListener('click', () => this.goPage('home'));
+    this.root.querySelectorAll('.set-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.detachRebindKey();
+        this.settingsTab = (btn as HTMLElement).dataset.tab as 'basic' | 'display' | 'keys';
+        this.renderSettingsPage(this.latestSnap!);
+      });
+    });
     this.root.querySelector('#set-mute')?.addEventListener('click', () => this.actions.onToggleMute());
     this.root.querySelector('#set-fullscreen')?.addEventListener('click', () => this.actions.onToggleFullscreen());
     this.root.querySelector('#set-rice')?.addEventListener('click', () => {

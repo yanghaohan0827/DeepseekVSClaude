@@ -583,8 +583,11 @@ export class SparkingEngine {
   }
 
   private handleResize = (): void => {
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    const rotated = isTouch && window.innerHeight > window.innerWidth;
+    document.documentElement.classList.toggle('force-landscape', rotated);
+    const w = rotated ? window.innerHeight : window.innerWidth;
+    const h = rotated ? window.innerWidth : window.innerHeight;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);

@@ -137,10 +137,11 @@ export class MobileControlsView {
       txBtn.classList.toggle('ready', txChip.ready);
     }
 
-    // 竖屏柔和提示
+    // 强制横屏模式下不再弹出竖屏提示
     const rotHint = this.root.querySelector('#mc-rotate-hint') as HTMLElement | null;
     if (rotHint) {
-      rotHint.style.display = window.innerHeight > window.innerWidth * 1.15 ? 'block' : 'none';
+      const forced = document.documentElement.classList.contains('force-landscape');
+      rotHint.style.display = !forced && window.innerHeight > window.innerWidth * 1.15 ? 'block' : 'none';
     }
   }
 
@@ -223,8 +224,12 @@ export class MobileControlsView {
   }
 
   private updateStick(clientX: number, clientY: number, knob: HTMLElement, maxR: number): void {
-    let dx = clientX - this.stickOrigin.x;
-    let dy = clientY - this.stickOrigin.y;
+    const rawDx = clientX - this.stickOrigin.x;
+    const rawDy = clientY - this.stickOrigin.y;
+    // 若 #app 被 CSS 顺时针旋转 90deg 强制横屏，将物理触控偏移逆变换回横屏逻辑坐标
+    const isRotated = document.documentElement.classList.contains('force-landscape');
+    let dx = isRotated ? rawDy : rawDx;
+    let dy = isRotated ? -rawDx : rawDy;
     const dist = Math.hypot(dx, dy);
     if (dist > maxR) {
       dx = (dx / dist) * maxR;
