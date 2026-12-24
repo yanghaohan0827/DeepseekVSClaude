@@ -55,7 +55,7 @@ if (isTouchDevice) {
       if (!document.documentElement.classList.contains('force-landscape')) return;
       const target = e.target as HTMLElement | null;
       if (!target || target.closest('input, textarea, select, .mc-layer, .mc-editor')) return;
-      const candidate = target.closest('.settings-list, .ml-grid, .rec-history, .sub-panel') as HTMLElement | null;
+      const candidate = target.closest('.settings-list, .ml-grid, .ml-basics, .mode-cards, .rec-history, .pause-menu') as HTMLElement | null;
       if (candidate && candidate.scrollHeight > candidate.clientHeight + 2) {
         scrollEl = candidate;
         lastClientX = e.touches[0].clientX;

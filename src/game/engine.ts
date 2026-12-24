@@ -57,6 +57,8 @@ interface ScheduledEvent {
   fn: () => void;
 }
 
+const GLOBAL_GAME_SPEED = 0.8;
+
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onLoadProgress: (pct: number, label: string) => void;
@@ -430,6 +432,7 @@ export class SparkingEngine {
   }
 
   public setAiPersonality(p: AiPersonality): void {
+    if (!p) return;
     this.aiPersonality = p;
     saveAiPersonality(p);
     this.sound.playUI();
@@ -1204,20 +1207,21 @@ export class SparkingEngine {
     this.lastTime = now;
     const baseDt = Math.min(0.05, Math.max(0.001, rawDt));
     const spdMul =
-      this.mode === 'ai_vs_ai' && (this.phase === 'fight' || this.phase === 'clash') && !this.paused
+      GLOBAL_GAME_SPEED *
+      (this.mode === 'ai_vs_ai' && (this.phase === 'fight' || this.phase === 'clash') && !this.paused
         ? this.spectatorSpeed
-        : 1.0;
+        : 1.0);
     const dt = Math.min(0.06, baseDt * spdMul);
     this.elapsed += dt;
 
     if (this.fighters) {
-      this.step(dt);
+      this.step(dt, baseDt);
     }
 
     this.renderer.render(this.scene, this.camera);
   };
 
-  private step(dt: number): void {
+  private step(dt: number, bgmDt = dt): void {
     if (this.paused && this.phase !== 'menu') {
       return;
     }
@@ -1246,7 +1250,7 @@ export class SparkingEngine {
     const p = this.player;
     const e = this.enemy;
 
-    this.sound.updateBgm(dt, !this.paused && (this.phase === 'fight' || this.phase === 'clash'), p.sparking || e.sparking);
+    this.sound.updateBgm(bgmDt, !this.paused && (this.phase === 'fight' || this.phase === 'clash'), p.sparking || e.sparking);
 
     this.skyDarkenTarget = p.sparking || e.sparking ? 0.55 : 0;
     if (p.sparking) this.skyTintHex = p.profile.auraOuterColor;

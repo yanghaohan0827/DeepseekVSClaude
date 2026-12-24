@@ -1184,6 +1184,7 @@ html, body, #app {
   display: flex;
   align-items: center;
   gap: 12px;
+  flex-shrink: 0;
 }
 
 .sub-header h2 {
@@ -1197,6 +1198,7 @@ html, body, #app {
 .sub-footer {
   display: flex;
   justify-content: flex-end;
+  flex-shrink: 0;
 }
 
 .bt3-primary-btn {
@@ -1520,6 +1522,7 @@ html, body, #app {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
 .ml-tab, .ml-form-btn {
@@ -1548,6 +1551,7 @@ html, body, #app {
   background: rgba(255, 255, 255, 0.05);
   font-size: 12px;
   color: #d8e7ff;
+  flex-shrink: 0;
 }
 
 .ml-basics kbd, .ml-sk-top kbd {
@@ -1630,6 +1634,7 @@ html, body, #app {
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x pan-y;
   overscroll-behavior: contain;
+  flex: 1 1 auto;
   min-height: 0;
 }
 
@@ -2294,17 +2299,17 @@ html.force-landscape #app {
   overflow: hidden;
 }
 
-/* 强制横屏下，所有视口相对 UI 改为基于旋转后的容器百分比，且彻底解锁横竖滚动 */
+/* 强制横屏下，所有视口相对 UI 改为基于旋转后的容器百分比，外层固定不滚动、内层列表独立滚动 */
 html.force-landscape .sub-panel,
 html.force-landscape .sub-panel.wide,
 html.force-landscape .sub-panel.narrow {
-  max-height: 92% !important;
-  width: 94% !important;
-  max-width: 94% !important;
-  padding: 12px 14px !important;
-  touch-action: pan-x pan-y !important;
-  overflow-y: auto !important;
-  -webkit-overflow-scrolling: touch !important;
+  max-height: 94% !important;
+  width: 95% !important;
+  max-width: 95% !important;
+  padding: 10px 12px !important;
+  gap: 6px !important;
+  border-radius: 10px !important;
+  overflow: hidden !important;
 }
 
 html.force-landscape input[type='range'] {
@@ -2314,15 +2319,25 @@ html.force-landscape input[type='range'] {
 html.force-landscape .settings-list,
 html.force-landscape .ml-grid,
 html.force-landscape .rec-history,
+html.force-landscape .mode-cards,
 html.force-landscape .pause-menu {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto !important;
   touch-action: pan-x pan-y !important;
   -webkit-overflow-scrolling: touch !important;
   overscroll-behavior: contain !important;
 }
 
-html.force-landscape .sub-header {
-  flex-shrink: 0;
+html.force-landscape .sub-header,
+html.force-landscape .set-tabs,
+html.force-landscape .ml-tabs,
+html.force-landscape .ml-forms,
+html.force-landscape .ml-basics,
+html.force-landscape .sub-footer,
+html.force-landscape .rec-summary,
+html.force-landscape .rec-modes {
+  flex-shrink: 0 !important;
 }
 
 html.force-landscape .mc-skills {
@@ -2387,79 +2402,176 @@ html.force-landscape .mc-skills {
   flex-shrink: 0;
 }
 
-/* ====== 手机端横屏矮屏适配（如 844×390、667×375、以及 force-landscape） ====== */
+/* ====== 手机端横屏矮屏适配（如 844×390、667×375） ====== */
 @media (max-height: 520px), (max-width: 960px) and (orientation: landscape) {
   .page-overlay {
-    padding: max(10px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+    padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  }
+
+  .page-home {
+    justify-content: flex-start;
+    overflow-y: auto;
   }
 
   .home-left {
-    width: min(320px, 52%);
-    gap: 8px;
+    width: min(300px, 50%);
+    max-height: 100%;
+    gap: 5px;
+    justify-content: center;
+  }
+
+  .home-brand .title-kicker {
+    font-size: 9px;
+    margin-bottom: 0;
   }
 
   .home-logo {
-    font-size: 24px;
+    font-size: 20px;
+    line-height: 1.05;
   }
 
   .bt3-menu-list {
-    gap: 6px;
+    gap: 4px;
   }
 
   .bt3-menu-item {
-    padding: 8px 14px;
-    gap: 10px;
+    padding: 5px 12px;
+    gap: 8px;
   }
 
   .mi-text strong {
-    font-size: 14px;
+    font-size: 13px;
   }
 
   .mi-text small {
-    font-size: 10px;
+    font-size: 9px;
+    line-height: 1.15;
+  }
+
+  .mi-arrow {
+    font-size: 16px;
+  }
+
+  .page-select {
+    gap: 4px;
+    overflow: hidden;
+  }
+
+  .sel-topbar {
+    flex-shrink: 0;
+  }
+
+  .sel-topbar .back-chip {
+    padding: 4px 10px;
+    font-size: 11px;
+  }
+
+  .sel-mode-tag {
+    padding: 3px 10px;
+    font-size: 11px;
+  }
+
+  .sel-sides {
+    align-items: flex-start;
+    flex-shrink: 0;
   }
 
   .sel-card {
-    padding: 8px 12px;
-    width: min(230px, 38%);
+    padding: 5px 9px;
+    width: min(270px, 43%);
   }
 
   .sc-name {
-    font-size: 18px;
+    font-size: 16px;
   }
 
   .sc-title {
-    margin-bottom: 5px;
+    margin-bottom: 3px;
+    font-size: 9.5px;
+  }
+
+  .form-tab {
+    padding: 3px 6px;
+    font-size: 9.5px;
+  }
+
+  .sel-bottom {
+    gap: 4px;
+    flex-shrink: 0;
+    width: 100%;
+  }
+
+  .sel-ai-bar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 98%;
+    scrollbar-width: none;
+    touch-action: pan-x;
+  }
+
+  .sel-ai-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .personality-row {
+    flex-wrap: nowrap;
+    flex-shrink: 0;
+    margin-bottom: 0;
+    gap: 3px;
+  }
+
+  .pers-label {
     font-size: 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .pers-pill,
+  .tier-pill {
+    padding: 3px 8px;
+    font-size: 10px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .map-row {
+    gap: 5px;
+    max-width: 98%;
   }
 
   .roster-row {
     flex-wrap: nowrap;
     overflow-x: auto;
-    max-width: 94%;
-    justify-content: flex-start;
-    padding-bottom: 2px;
+    max-width: 98%;
+    justify-content: center;
+    gap: 6px;
+    padding-bottom: 1px;
   }
 
   .roster-pill {
-    padding: 6px 14px;
-    font-size: 12px;
+    padding: 4px 11px;
+    font-size: 11px;
   }
 
   .start-big {
-    padding: 8px 34px;
-    font-size: 15px;
+    padding: 6px 28px;
+    font-size: 13px;
   }
 
   .sub-panel {
     max-height: 94dvh;
-    padding: 12px 14px;
-    gap: 10px;
+    padding: 10px 12px;
+    gap: 6px;
     border-radius: 10px;
   }
 
   .sub-header h2 {
-    font-size: 16px;
+    font-size: 15px;
   }
 
   .ml-tabs,
@@ -2468,19 +2580,35 @@ html.force-landscape .mc-skills {
   .sc-forms {
     flex-wrap: nowrap;
     overflow-x: auto;
+    gap: 5px;
   }
 
   .ml-tab,
   .ml-form-btn,
   .set-tab {
-    padding: 6px 11px;
-    font-size: 12px;
+    padding: 5px 10px;
+    font-size: 11px;
   }
 
   .ml-basics {
     font-size: 10px;
-    gap: 5px;
-    padding: 6px 8px;
+    line-height: 1.25;
+    gap: 3px 8px;
+    padding: 4px 8px;
+    max-height: 44px;
+    overflow-y: auto;
+    touch-action: pan-x pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .ml-skill-card {
+    padding: 7px 10px;
+    gap: 3px;
+  }
+
+  .ml-sk-meta {
+    font-size: 10px;
+    line-height: 1.25;
   }
 
   .ml-grid {
@@ -2553,17 +2681,205 @@ html.force-landscape .desktop-only {
   display: none !important;
 }
 
+html.force-landscape .page-overlay {
+  padding: 8px 12px;
+}
+
+html.force-landscape .page-home {
+  justify-content: flex-start;
+  overflow-y: auto;
+}
+
 html.force-landscape .home-left {
-  width: 46%;
-  gap: 8px;
+  width: min(300px, 50%);
+  max-height: 100%;
+  gap: 5px;
+  justify-content: center;
+}
+
+html.force-landscape .home-brand .title-kicker {
+  font-size: 9px;
+  margin-bottom: 0;
 }
 
 html.force-landscape .home-logo {
-  font-size: 24px;
+  font-size: 20px;
+  line-height: 1.05;
+}
+
+html.force-landscape .bt3-menu-list {
+  gap: 4px;
 }
 
 html.force-landscape .bt3-menu-item {
-  padding: 8px 14px;
+  padding: 5px 12px;
+  gap: 8px;
+}
+
+html.force-landscape .mi-text strong {
+  font-size: 13px;
+}
+
+html.force-landscape .mi-text small {
+  font-size: 9px;
+  line-height: 1.15;
+}
+
+html.force-landscape .mi-arrow {
+  font-size: 16px;
+}
+
+html.force-landscape #nav-back-title {
+  padding: 4px 12px;
+  font-size: 11px;
+}
+
+html.force-landscape .page-select {
+  gap: 4px;
+  overflow: hidden;
+}
+
+html.force-landscape .sel-topbar {
+  flex-shrink: 0;
+}
+
+html.force-landscape .sel-topbar .back-chip {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+
+html.force-landscape .sel-mode-tag {
+  padding: 3px 10px;
+  font-size: 11px;
+}
+
+html.force-landscape .sel-sides {
+  align-items: flex-start;
+  flex-shrink: 0;
+}
+
+html.force-landscape .sel-card {
+  padding: 5px 9px;
+  width: min(270px, 43%);
+}
+
+html.force-landscape .sc-name {
+  font-size: 16px;
+}
+
+html.force-landscape .sc-title {
+  margin-bottom: 3px;
+  font-size: 9.5px;
+}
+
+html.force-landscape .form-tab {
+  padding: 3px 6px;
+  font-size: 9.5px;
+}
+
+html.force-landscape .sel-bottom {
+  gap: 4px;
+  flex-shrink: 0;
+  width: 100%;
+}
+
+html.force-landscape .sel-ai-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  max-width: 98%;
+  scrollbar-width: none;
+  touch-action: pan-x;
+}
+
+html.force-landscape .sel-ai-bar::-webkit-scrollbar {
+  display: none;
+}
+
+html.force-landscape .personality-row {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  margin-bottom: 0;
+  gap: 3px;
+}
+
+html.force-landscape .pers-label {
+  font-size: 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+html.force-landscape .pers-pill,
+html.force-landscape .tier-pill {
+  padding: 3px 8px;
+  font-size: 10px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+html.force-landscape .map-row {
+  gap: 5px;
+  max-width: 98%;
+}
+
+html.force-landscape .map-pill {
+  padding: 3px 10px;
+}
+
+html.force-landscape .map-pill strong {
+  font-size: 11px;
+}
+
+html.force-landscape .roster-row {
+  gap: 6px;
+  max-width: 98%;
+  justify-content: center;
+}
+
+html.force-landscape .roster-pill {
+  padding: 4px 11px;
+  font-size: 11px;
+}
+
+html.force-landscape .start-big {
+  padding: 6px 28px;
+  font-size: 13px;
+}
+
+html.force-landscape .sub-header h2 {
+  font-size: 15px;
+}
+
+html.force-landscape .ml-tab,
+html.force-landscape .ml-form-btn,
+html.force-landscape .set-tab {
+  padding: 5px 10px;
+  font-size: 11px;
+}
+
+html.force-landscape .ml-basics {
+  font-size: 10px;
+  line-height: 1.25;
+  gap: 3px 8px;
+  padding: 4px 8px;
+  max-height: 44px;
+  overflow-y: auto;
+  touch-action: pan-x pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
+html.force-landscape .ml-skill-card {
+  padding: 7px 10px;
+  gap: 3px;
+}
+
+html.force-landscape .ml-sk-meta {
+  font-size: 10px;
+  line-height: 1.25;
 }
 
 html.force-landscape .ml-tabs,
@@ -2573,6 +2889,7 @@ html.force-landscape .sc-forms,
 html.force-landscape .roster-row {
   flex-wrap: nowrap;
   overflow-x: auto;
+  gap: 5px;
 }
 
 html.force-landscape .kb-grid {
@@ -2920,6 +3237,13 @@ html.force-landscape .mc-btn {
 }
 
 /* AI 性格预设胶囊行 */
+.sel-ai-bar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
 .personality-row {
   display: flex;
   flex-wrap: wrap;
@@ -2937,7 +3261,8 @@ html.force-landscape .mc-btn {
   margin-right: 4px;
 }
 
-.pers-pill {
+.pers-pill,
+.tier-pill {
   padding: 4px 10px;
   border-radius: 999px;
   border: 1px solid rgba(130, 175, 255, 0.35);
@@ -2949,7 +3274,8 @@ html.force-landscape .mc-btn {
   transition: all 0.16s ease;
 }
 
-.pers-pill.active {
+.pers-pill.active,
+.tier-pill.active {
   border-color: #ffd85b;
   background: linear-gradient(135deg, rgba(255, 196, 61, 0.3), rgba(255, 122, 43, 0.25));
   color: #fff6c9;
@@ -2962,6 +3288,7 @@ html.force-landscape .mc-btn {
   grid-template-columns: repeat(auto-fit, minmax(98px, 1fr));
   gap: 8px;
   margin-bottom: 12px;
+  flex-shrink: 0;
 }
 
 .rec-stat {
@@ -2991,6 +3318,7 @@ html.force-landscape .mc-btn {
   grid-template-columns: repeat(4, minmax(70px, 1fr));
   gap: 6px;
   margin-bottom: 12px;
+  flex-shrink: 0;
 }
 
 .rec-mode-card {
@@ -3204,7 +3532,11 @@ input[type='range']::-webkit-slider-thumb {
   .sub-panel .sub-header,
   .sub-panel .set-tabs,
   .sub-panel .ml-tabs,
-  .sub-panel .ml-forms {
+  .sub-panel .ml-forms,
+  .sub-panel .ml-basics,
+  .sub-panel .sub-footer,
+  .sub-panel .rec-summary,
+  .sub-panel .rec-modes {
     flex-shrink: 0;
   }
 

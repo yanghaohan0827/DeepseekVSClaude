@@ -82,6 +82,7 @@ export class HudView {
   private movelistForm: AnyFormId = 'flash';
   private settingsTab: 'basic' | 'display' | 'keys' = 'basic';
   private spectatePickSlot: 'p1' | 'p2' = 'p1';
+  private selectReturnPage: 'home' | 'mode' = 'mode';
   private returnToPause = false;
   private pausedOverlayOpen = false;
   private titleKeyHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -459,11 +460,13 @@ export class HudView {
       this.goPage('mode');
     });
     this.root.querySelector('#nav-training')?.addEventListener('click', () => {
+      this.selectReturnPage = 'home';
       this.actions.onSelectMode('training');
       this.goPage('select');
     });
     this.root.querySelector('#nav-spectate')?.addEventListener('click', () => {
       this.spectatePickSlot = 'p1';
+      this.selectReturnPage = 'home';
       this.actions.onSelectMode('ai_vs_ai');
       this.goPage('select');
     });
@@ -529,7 +532,10 @@ export class HudView {
         this.root.querySelectorAll('.mode-card').forEach((c) => c.classList.toggle('active', c === card));
       });
     });
-    this.root.querySelector('#mode-next')?.addEventListener('click', () => this.goPage('select'));
+    this.root.querySelector('#mode-next')?.addEventListener('click', () => {
+      this.selectReturnPage = 'mode';
+      this.goPage('select');
+    });
   }
 
   /** 4) 角色选择页（左右精简，中央 3D 展示无遮挡，支持实时形态预览！） */
@@ -576,7 +582,7 @@ export class HudView {
             <button class="roster-pill ${id} ${is1P ? 'is-p1' : ''} ${isCpu ? 'is-cpu' : ''}" id="pick-${id}">
               <span class="rp-dot" style="background:${p.primaryColor}"></span>
               <span class="rp-name">${p.name}</span>
-              <span class="rp-badge">${is1P ? '1P' : isCpu ? 'CPU' : ''}</span>
+              <span class="rp-badge">${is1P ? '1P' : isCpu ? (snap.mode === 'ai_vs_ai' ? '2P' : 'CPU') : ''}</span>
             </button>
           `;
         })
@@ -614,31 +620,34 @@ export class HudView {
             <div class="sc-tag">${snap.mode === 'training' ? '木桩 · DUMMY' : snap.mode === 'ai_vs_ai' ? '2P · AI（点击切换选择）' : '2P · CPU'}</div>
             <div class="sc-name">${eProf.name}</div>
             <div class="sc-title">${eProf.title}</div>
+            ${snap.mode === 'ai_vs_ai' ? `<div class="sc-forms">${formTabs(snap.enemyId)}</div>` : ''}
           </div>
         </div>
 
         <div class="sel-bottom">
           ${
-            snap.mode === 'ai_vs_ai'
-              ? `<div class="personality-row">
-                  <span class="pers-label">双方 AI 强度</span>
-                  ${(['easy', 'pve', 'hard', 'super_ai'] as AiTier[])
-                    .map((t) => {
-                      const lbl = t === 'easy' ? '新兵' : t === 'pve' ? '标准' : t === 'hard' ? '宗师' : '🔥 超级AI';
-                      return `<button class="pers-pill tier-pill ${snap.aiVsAiTier === t ? 'active' : ''}" data-tier="${t}">${lbl}</button>`;
-                    })
-                    .join('')}
-                </div>`
-              : ''
-          }
-          ${
             snap.mode !== 'training'
-              ? `<div class="personality-row">
-                  <span class="pers-label">AI 风格</span>
-                  ${AI_PERSONALITIES.map(
-                    (ap) =>
-                      `<button class="pers-pill ${snap.aiPersonality === ap.id ? 'active' : ''}" data-pers="${ap.id}" title="${ap.desc}">${ap.label}</button>`
-                  ).join('')}
+              ? `<div class="sel-ai-bar">
+                  ${
+                    snap.mode === 'ai_vs_ai'
+                      ? `<div class="personality-row">
+                          <span class="pers-label">AI强度</span>
+                          ${(['easy', 'pve', 'hard', 'super_ai'] as AiTier[])
+                            .map((t) => {
+                              const lbl = t === 'easy' ? '新兵' : t === 'pve' ? '标准' : t === 'hard' ? '宗师' : '🔥 超级AI';
+                              return `<button class="tier-pill ${snap.aiVsAiTier === t ? 'active' : ''}" data-tier="${t}">${lbl}</button>`;
+                            })
+                            .join('')}
+                        </div>`
+                      : ''
+                  }
+                  <div class="personality-row">
+                    <span class="pers-label">AI风格</span>
+                    ${AI_PERSONALITIES.map(
+                      (ap) =>
+                        `<button class="pers-pill ${snap.aiPersonality === ap.id ? 'active' : ''}" data-pers="${ap.id}" title="${ap.desc}">${ap.label}</button>`
+                    ).join('')}
+                  </div>
                 </div>`
               : ''
           }
@@ -659,37 +668,42 @@ export class HudView {
     `;
 
     this.root.querySelector('#sel-back')?.addEventListener('click', () => {
-      this.goPage(snap.mode === 'training' ? 'home' : 'mode');
+      this.goPage(this.selectReturnPage);
     });
     this.root.querySelector('#sel-movelist')?.addEventListener('click', () => {
-      this.movelistChar = snap.playerId;
-      this.movelistForm = snap.playerId === 'deepseek' ? (snap.previewForms.deepseek ?? 'flash') : (snap.previewForms.claude ?? 'haiku');
+      const cur = this.latestSnap ?? snap;
+      this.movelistChar = cur.playerId;
+      this.movelistForm = cur.playerId === 'deepseek' ? (cur.previewForms.deepseek ?? 'flash') : (cur.previewForms.claude ?? 'haiku');
       this.goPage('movelist');
     });
     this.root.querySelector('#sel-p1-card')?.addEventListener('click', () => {
-      if (snap.mode === 'ai_vs_ai') {
+      const cur = this.latestSnap ?? snap;
+      if (cur.mode === 'ai_vs_ai') {
         this.spectatePickSlot = 'p1';
         this.lastRenderedPage = '';
-        if (this.latestSnap) this.render(this.latestSnap);
+        this.render(cur);
       }
     });
     this.root.querySelector('#sel-cpu-card')?.addEventListener('click', () => {
-      if (snap.mode === 'ai_vs_ai') {
+      const cur = this.latestSnap ?? snap;
+      if (cur.mode === 'ai_vs_ai') {
         this.spectatePickSlot = 'p2';
         this.lastRenderedPage = '';
-        if (this.latestSnap) this.render(this.latestSnap);
+        this.render(cur);
       }
     });
     this.root.querySelectorAll('.tier-pill').forEach((btn) => {
       btn.addEventListener('click', () => {
         const t = (btn as HTMLElement).dataset.tier as AiTier;
+        if (!t) return;
         this.actions.onSetAiVsAiTier(t);
         this.root.querySelectorAll('.tier-pill').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
     for (const id of ids) {
       this.root.querySelector(`#pick-${id}`)?.addEventListener('click', () => {
-        if (snap.mode === 'ai_vs_ai' && this.spectatePickSlot === 'p2') {
+        const cur = this.latestSnap ?? snap;
+        if (cur.mode === 'ai_vs_ai' && this.spectatePickSlot === 'p2') {
           this.actions.onSelectEnemy(id);
         } else {
           this.actions.onSelectPlayer(id);
@@ -703,22 +717,25 @@ export class HudView {
         const el = btn as HTMLElement;
         const cid = el.dataset.char as FighterId;
         const fid = el.dataset.form as AnyFormId;
+        if (!cid || !fid) return;
         this.actions.onPreviewForm(cid, fid);
-        this.root.querySelectorAll('.form-tab').forEach((b) => b.classList.toggle('active', b === btn));
+        this.root.querySelectorAll(`.form-tab[data-char="${cid}"]`).forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
     this.root.querySelectorAll('.map-pill').forEach((btn) => {
       btn.addEventListener('click', () => {
         const mid = (btn as HTMLElement).dataset.map as MapId;
+        if (!mid) return;
         this.actions.onSelectMap(mid);
         this.root.querySelectorAll('.map-pill').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
-    this.root.querySelectorAll('.pers-pill').forEach((btn) => {
+    this.root.querySelectorAll('.pers-pill[data-pers]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const pid = (btn as HTMLElement).dataset.pers as AiPersonality;
+        if (!pid) return;
         this.actions.onSetAiPersonality(pid);
-        this.root.querySelectorAll('.pers-pill').forEach((b) => b.classList.toggle('active', b === btn));
+        this.root.querySelectorAll('.pers-pill[data-pers]').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
     this.root.querySelector('#btn-start')?.addEventListener('click', () => this.actions.onStart());
@@ -731,10 +748,22 @@ export class HudView {
       if (!el) continue;
       el.classList.toggle('is-p1', snap.playerId === id);
       el.classList.toggle('is-cpu', snap.enemyId === id);
-      el.querySelector('.rp-badge')!.textContent = snap.playerId === id ? '1P' : snap.enemyId === id ? 'CPU' : '';
+      el.querySelector('.rp-badge')!.textContent =
+        snap.playerId === id ? '1P' : snap.enemyId === id ? (snap.mode === 'ai_vs_ai' ? '2P' : 'CPU') : '';
     }
-    this.root.querySelectorAll('.pers-pill').forEach((b) => {
+    this.root.querySelectorAll('.tier-pill').forEach((b) => {
+      b.classList.toggle('active', (b as HTMLElement).dataset.tier === snap.aiVsAiTier);
+    });
+    this.root.querySelectorAll('.pers-pill[data-pers]').forEach((b) => {
       b.classList.toggle('active', (b as HTMLElement).dataset.pers === snap.aiPersonality);
+    });
+    this.root.querySelectorAll('.map-pill').forEach((b) => {
+      b.classList.toggle('active', (b as HTMLElement).dataset.map === snap.mapId);
+    });
+    this.root.querySelectorAll('.form-tab').forEach((b) => {
+      const el = b as HTMLElement;
+      const cid = el.dataset.char as FighterId;
+      el.classList.toggle('active', el.dataset.form === snap.previewForms[cid]);
     });
   }
 
@@ -1027,7 +1056,8 @@ export class HudView {
     });
     this.root.querySelector('#set-mute')?.addEventListener('click', () => this.actions.onToggleMute());
     this.root.querySelector('#set-bgm')?.addEventListener('click', () => {
-      this.actions.onSetAudioSettings({ bgmEnabled: !snap.audioSettings.bgmEnabled });
+      const cur = this.latestSnap ?? snap;
+      this.actions.onSetAudioSettings({ bgmEnabled: !cur.audioSettings.bgmEnabled });
     });
     const bgmInput = this.root.querySelector('#range-bgm-vol') as HTMLInputElement | null;
     if (bgmInput) {
@@ -1054,10 +1084,12 @@ export class HudView {
       this.actions.onOpenTouchEditor();
     });
     this.root.querySelector('#set-mc-skills')?.addEventListener('click', () => {
-      this.actions.onToggleMobileSkillShortcuts(!snap.showMobileSkillShortcuts);
+      const cur = this.latestSnap ?? snap;
+      this.actions.onToggleMobileSkillShortcuts(!cur.showMobileSkillShortcuts);
     });
     this.root.querySelector('#set-rice')?.addEventListener('click', () => {
-      this.actions.onToggleRicePersona(!snap.ricePersonaEnabled);
+      const cur = this.latestSnap ?? snap;
+      this.actions.onToggleRicePersona(!cur.ricePersonaEnabled);
     });
     this.root.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1158,6 +1190,11 @@ export class HudView {
     if (riceBtn) {
       riceBtn.textContent = snap.ricePersonaEnabled ? '开启' : '关闭';
       riceBtn.classList.toggle('on', snap.ricePersonaEnabled);
+    }
+    const mcSkillsBtn = this.root.querySelector('#set-mc-skills');
+    if (mcSkillsBtn) {
+      mcSkillsBtn.textContent = snap.showMobileSkillShortcuts ? '显示' : '隐藏';
+      mcSkillsBtn.classList.toggle('on', snap.showMobileSkillShortcuts);
     }
     this.root.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.classList.toggle('active', (btn as HTMLElement).dataset.mc === snap.mobileControlsMode);
@@ -1402,8 +1439,9 @@ export class HudView {
     `;
     wrap.querySelector('#pz-resume')?.addEventListener('click', () => this.closePauseOverlay());
     wrap.querySelector('#pz-movelist')?.addEventListener('click', () => {
-      this.movelistChar = snap.playerId;
-      this.movelistForm = snap.player.formId ?? (snap.playerId === 'deepseek' ? 'flash' : 'haiku');
+      const cur = this.latestSnap ?? snap;
+      this.movelistChar = cur.playerId;
+      this.movelistForm = cur.player.formId ?? (cur.playerId === 'deepseek' ? 'flash' : 'haiku');
       this.renderMovelistPage(true);
     });
     wrap.querySelector('#pz-touch')?.addEventListener('click', () => {
@@ -1416,7 +1454,8 @@ export class HudView {
       this.renderPauseOverlay();
     });
     wrap.querySelector('#pz-rice')?.addEventListener('click', () => {
-      this.actions.onToggleRicePersona(!snap.ricePersonaEnabled);
+      const cur = this.latestSnap ?? snap;
+      this.actions.onToggleRicePersona(!cur.ricePersonaEnabled);
       this.renderPauseOverlay();
     });
     wrap.querySelector('#pz-restart')?.addEventListener('click', () => {
