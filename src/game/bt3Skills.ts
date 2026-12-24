@@ -69,7 +69,7 @@ export function tryCastClaudeSkill(
       self.addKi(-skill.cost.ki);
     } else {
       if (host.isPlayer(self)) {
-        host.showBanner('气力不足', `${skill.nameZh} 需要 ${Math.round(skill.cost.ki / 100)} 格气`, '#ffbe55', 0.85);
+        host.showBanner('Token不足', `${skill.nameZh} 需要 ${Math.round(skill.cost.ki / 100)} 格 Token`, '#ffbe55', 0.85);
       }
       return false;
     }
@@ -568,7 +568,7 @@ export function startTransformation(
   host.sound.playSuperCharge();
   host.showBanner(
     isRevert ? (mode === 'revert_all' ? `解除变身 → ${formDef.nameZh}` : `降阶 → ${formDef.nameZh}`) : `TRANSFORM! ${formDef.id.toUpperCase()}`,
-    isRevert ? '气力回复 +50' : `${formDef.nameZh} · ${formDef.archetype}`,
+    isRevert ? 'Token 回复 +50' : `${formDef.nameZh} · ${formDef.archetype}`,
     formDef.visual.aura.outer,
     1.4
   );

@@ -757,7 +757,7 @@ export class Fighter {
   }
 
   public get tokenUnit(): string {
-    return this.isDeepSeek && this.ricePersonaEnabled ? '饭团' : 'Token';
+    return this.isDeepSeek && this.ricePersonaEnabled ? '饭团' : '算力';
   }
 
   public isTransformed(): boolean {
@@ -980,7 +980,7 @@ export class Fighter {
       const nextForm = step?.to ?? DEEPSEEK_FORM_ORDER[idx + 1];
       const cost = step?.blastStockCost ?? (nextForm === 'pro' ? 1 : 2);
       if (this.blastStock < cost) {
-        return { ok: false, target: nextForm, cost, reason: `需要 ${cost} 颗气珠` };
+        return { ok: false, target: nextForm, cost, reason: `需要 ${cost} ${this.tokenUnit}` };
       }
       return { ok: true, target: nextForm, cost };
     }
@@ -1017,7 +1017,7 @@ export class Fighter {
       return { ok: false, target: nextForm, cost: 2, reason: '需 HP≤50% 或 Sparking' };
     }
     if (this.blastStock < 2) {
-      return { ok: false, target: nextForm, cost: 2, reason: '需要 2 颗气珠' };
+      return { ok: false, target: nextForm, cost: 2, reason: `需要 2 ${this.tokenUnit}` };
     }
     return { ok: true, target: nextForm, cost: 2 };
   }
@@ -1193,7 +1193,7 @@ export class Fighter {
           this.setForm('sonnet');
           this.opusFatigueTimer = 2.0;
           autoRevertTo = 'sonnet';
-          reason = '气力耗尽 · 退回十四行诗';
+          reason = 'Token 耗尽 · 退回十四行诗';
         }
       } else {
         this.opusZeroKiTimer = 0;
@@ -1715,7 +1715,7 @@ export class Fighter {
           ready = ready && this.blastStock >= s.cost.blastStock && !(s.requirement.notWhileSparking && this.sparking);
         } else if (s.cost.ki) {
           const bars = Math.round(s.cost.ki / 100);
-          cost = this.sparking ? `SP` : `${bars}气`;
+          cost = this.sparking ? `SP` : `${bars}T`;
           ready = ready && (this.sparking || this.ki >= s.cost.ki);
         }
         return {
@@ -1774,7 +1774,7 @@ export class Fighter {
             ready = ready && this.ki >= s.instantSparking.minKiBeforeCast;
           }
         } else {
-          cost = `${s.cost.kiBars}气`;
+          cost = `${s.cost.kiBars}T`;
           ready = ready && this.ki >= s.cost.kiPoints;
         }
         return {
@@ -1801,8 +1801,8 @@ export class Fighter {
     }
 
     return [
-      { key: 'O+I', name: this.profile.superName, cost: '2气', ready: this.sparking || this.ki >= 200, slot: 'blast2_a' },
-      { key: '↑+O+I', name: `${this.profile.vanishName}·乱舞`, cost: '2气', ready: this.sparking || this.ki >= 200, slot: 'blast2_b' },
+      { key: 'O+I', name: this.profile.superName, cost: '2T', ready: this.sparking || this.ki >= 200, slot: 'blast2_a' },
+      { key: '↑+O+I', name: `${this.profile.vanishName}·乱舞`, cost: '2T', ready: this.sparking || this.ki >= 200, slot: 'blast2_b' },
       { key: '↓+O+I', name: this.profile.ultName, cost: 'SP', ready: this.sparking, highlight: this.sparking, slot: 'ultimate' },
     ];
   }

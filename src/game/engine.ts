@@ -284,7 +284,7 @@ export class SparkingEngine {
   private dragonReady = false;
 
   public async init(): Promise<void> {
-    this.callbacks.onLoadProgress(5, '正在连接星芒与深海模型...');
+    this.callbacks.onLoadProgress(5, '正在连接角色模型...');
 
     const progressMap = { claude: 0, deepseek: 0 };
     const totalMap = { claude: 3.1 * 1024 * 1024, deepseek: 2.75 * 1024 * 1024 };
@@ -365,21 +365,9 @@ export class SparkingEngine {
   public selectPlayer(id: FighterId): void {
     this.sound.unlock();
     this.sound.playUI();
-    if (id === 'dragon' && !this.dragonReady) {
-      this.showBanner('正在加载 SILVERIA...', '请稍候 1~2 秒', '#c884ff', 1.4);
-      this.ensureDragonLoaded().then(() => {
-        if (!this.dragonReady) return;
-        this.playerId = 'dragon';
-        this.enemyId = 'claude';
-        this.positionForMenu();
-        this.emitHud();
-      });
-      return;
-    }
+    if (id === 'dragon') return;
     this.playerId = id;
-    if (id === 'dragon') this.enemyId = 'claude';
-    else if (id === 'claude') this.enemyId = 'deepseek';
-    else this.enemyId = this.dragonReady ? 'dragon' : 'claude';
+    this.enemyId = id === 'claude' ? 'deepseek' : 'claude';
     this.positionForMenu();
     this.emitHud();
   }
@@ -387,17 +375,7 @@ export class SparkingEngine {
   public selectEnemy(id: FighterId): void {
     this.sound.unlock();
     this.sound.playUI();
-    if (id === 'dragon' && !this.dragonReady) {
-      this.showBanner('正在加载 SILVERIA...', '请稍候 1~2 秒', '#c884ff', 1.4);
-      this.ensureDragonLoaded().then(() => {
-        if (!this.dragonReady) return;
-        this.enemyId = 'dragon';
-        if (this.playerId === 'dragon') this.playerId = 'claude';
-        this.positionForMenu();
-        this.emitHud();
-      });
-      return;
-    }
+    if (id === 'dragon') return;
     this.enemyId = id;
     if (this.enemyId === this.playerId) {
       this.playerId = id === 'claude' ? 'deepseek' : 'claude';
@@ -1582,7 +1560,7 @@ export class SparkingEngine {
       this.effects.spawnAfterimage(defender.rig.ghostGeometry, defender.pos, defender.yaw, '#9ff3ff', 0.45);
       this.effects.spawnShockwaveRing(attacker.chestPos, '#b9a8ff', 0.6, 28, 0.35, true);
       this.callbacks.onFlash('#d8ccff', 0.45);
-      this.showBanner('故事改写!', '反制成功 · 返还气珠 + 标记', '#9ff3ff', 1.1);
+      this.showBanner('故事改写!', `反制成功 · 返还${defender.tokenUnit} + 标记`, '#9ff3ff', 1.1);
       return true;
     }
 
@@ -1933,7 +1911,7 @@ export class SparkingEngine {
             if (!res.guarded) {
               self.addTokenProgress(0.055);
               if (res.emptyKiDevolved) {
-                this.showBanner('算力见底!', `${foe.profile.name} 空蓝受击，退回常态！`, '#ff8855', 1.2);
+                this.showBanner('Token 耗尽!', `${foe.profile.name} Token 见底受击，退回常态！`, '#ff8855', 1.2);
               }
             }
             const kiGainBase = isFinisher ? 18 : 10;
@@ -2999,7 +2977,7 @@ export class SparkingEngine {
     }
   }
 
-  /** 拾取废墟掉落物（黄金 Token / 气力 / 大碗米饭） */
+  /** 拾取废墟掉落物（黄金算力 / Token 块 / 大碗米饭） */
   private updatePickups(p: Fighter, e: Fighter): void {
     for (let i = this.arena.pickups.length - 1; i >= 0; i--) {
       const pk = this.arena.pickups[i];
@@ -3008,14 +2986,14 @@ export class SparkingEngine {
         if (f.pos.distanceTo(pk.pos) <= 3.6) {
           if (pk.kind === 'token') {
             f.addBlastStock(1);
-            if (f === p) this.showBanner('+1 TOKEN', '拾取黄金 Token！', '#ffd85b', 0.75);
+            if (f === p) this.showBanner(`+1 ${f.tokenUnit}`, `拾取黄金${f.tokenUnit}！`, '#ffd85b', 0.75);
           } else if (pk.kind === 'rice') {
             f.addKi(120);
             f.hp = Math.min(f.profile.maxHp, f.hp + 45);
-            if (f === p) this.showBanner('干饭回血!', '+120 气力 / +45 HP', '#67e7ff', 0.75);
+            if (f === p) this.showBanner('干饭回血!', '+120 Token / +45 HP', '#67e7ff', 0.75);
           } else {
             f.addKi(100);
-            if (f === p) this.showBanner('+1 格气力', '拾取开源算力块！', '#58e2ff', 0.7);
+            if (f === p) this.showBanner('+1 格 Token', '拾取开源 Token 块！', '#58e2ff', 0.7);
           }
           this.sound.playUI();
           this.effects.spawnShockwaveRing(pk.pos, '#ffe89c', 0.5, 20, 0.3, true);

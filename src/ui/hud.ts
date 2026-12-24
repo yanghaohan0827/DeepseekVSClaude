@@ -386,7 +386,7 @@ export class HudView {
         <div class="title-hero">
           <div class="title-kicker">3D ARENA FIGHTER · AI BRAWL</div>
           <h1 class="game-title">AI 大乱斗</h1>
-          <div class="title-sub-line">星芒 × 深海 × 银翼</div>
+          <div class="title-sub-line">3D 模型自由格斗竞技场</div>
         </div>
         <div class="press-start-wrap">
           <button class="press-start-btn" id="btn-enter-menu">点击进入 · PRESS ANY KEY</button>
@@ -534,7 +534,7 @@ export class HudView {
 
   /** 4) 角色选择页（左右精简，中央 3D 展示无遮挡，支持实时形态预览！） */
   private renderSelectPage(snap: HudSnapshot): void {
-    const ids: FighterId[] = ['deepseek', 'claude', 'dragon'];
+    const ids: FighterId[] = ['deepseek', 'claude'];
     const pProf = FIGHTER_PROFILES[snap.playerId];
     const eProf = FIGHTER_PROFILES[snap.enemyId];
     const modeLabel =
@@ -582,6 +582,11 @@ export class HudView {
         })
         .join('') +
       `
+        <button class="roster-pill dragon locked" disabled title="GPT 暂未开放">
+          <span class="rp-dot" style="background:linear-gradient(135deg,#a86cff,#e0b3ff)"></span>
+          <span class="rp-name">GPT</span>
+          <span class="rp-badge">SOON</span>
+        </button>
         <button class="roster-pill gemini locked" disabled title="Gemini 敬请期待">
           <span class="rp-dot" style="background:linear-gradient(135deg,#4285f4,#9b72cb,#d96570)"></span>
           <span class="rp-name">GEMINI</span>
@@ -720,7 +725,7 @@ export class HudView {
   }
 
   private updateSelectHighlight(snap: HudSnapshot): void {
-    const ids: FighterId[] = ['deepseek', 'claude', 'dragon'];
+    const ids: FighterId[] = ['deepseek', 'claude'];
     for (const id of ids) {
       const el = this.root.querySelector(`#pick-${id}`);
       if (!el) continue;
@@ -760,10 +765,10 @@ export class HudView {
       skillsHtml = DEEPSEEK_SLOT_ORDER.map((slot) => {
         const s = df.skills[slot];
         const costText = s.isUltimate
-          ? `Sparking + ${s.cost.kiBars}格气`
+          ? `Sparking + ${s.cost.kiBars}格Token`
           : s.cost.blastStocks > 0
-          ? `${s.cost.blastStocks}颗气珠`
-          : `${s.cost.kiBars}格气`;
+          ? `${s.cost.blastStocks}${this.latestSnap?.ricePersonaEnabled ? '饭团' : '算力'}`
+          : `${s.cost.kiBars}格Token`;
         return `
           <div class="ml-skill-card ${s.isUltimate ? 'ult' : ''}">
             <div class="ml-sk-top"><kbd>${formatSlotKey(dsSlotToSkill[slot], kb)}</kbd><span class="ml-sk-cost">${costText}</span></div>
@@ -780,7 +785,7 @@ export class HudView {
       const cf = CLAUDE_MOVESET.forms[fid];
       skillsHtml = cf.skills
         .map((s) => {
-          const costText = s.slot === 'ultimate' ? 'Sparking' : s.cost.blastStock ? `${s.cost.blastStock}颗气珠` : `${Math.round((s.cost.ki ?? 0) / 100)}格气`;
+          const costText = s.slot === 'ultimate' ? 'Sparking' : s.cost.blastStock ? `${s.cost.blastStock}算力` : `${Math.round((s.cost.ki ?? 0) / 100)}格Token`;
           return `
             <div class="ml-skill-card ${s.slot === 'ultimate' ? 'ult' : ''}">
               <div class="ml-sk-top"><kbd>${formatSlotKey(s.slot, kb)}</kbd><span class="ml-sk-cost">${costText}</span></div>
@@ -816,12 +821,12 @@ export class HudView {
 
           <div class="ml-basics">
             <span><kbd>${kJ}</kbd> 普攻5段(末段打飞不可追击) / 长按<kbd>${kJ}</kbd> 重击(可防/击飞可追击；每段普攻长按可接重击)</span>
-            <span><kbd>${kK}</kbd> 小冲刺 / 双击<kbd>${kK}</kbd> 扑抓蒸馏 / 连段中<kbd>${kK}</kbd> 耗半格气冲刺取消</span>
+            <span><kbd>${kK}</kbd> 小冲刺 / 双击<kbd>${kK}</kbd> 扑抓蒸馏 / 连段中<kbd>${kK}</kbd> 耗半格Token冲刺取消</span>
             <span><kbd>${kO}+${kK}</kbd> 超高速3D移动</span>
             <span><kbd>${kI}</kbd> 气弹 / 长按大气功弹</span>
             <span><kbd>${kU}</kbd> 防御(拍飞/极限反弹气弹/被抓瞬间甩开)</span>
             <span><kbd>${kU}+${kI}</kbd> 识破弹反</span>
-            <span><kbd>${kO}</kbd> 聚气(满气进Sparking)</span>
+            <span><kbd>${kO}</kbd> 充Token(满槽进Sparking)</span>
             <span>追击派生：↑<kbd>${kJ}</kbd>抽飞 / ↓<kbd>${kJ}</kbd>下砸 / ←→<kbd>${kJ}</kbd>横踢</span>
             <span><kbd>${kM}/${kN}</kbd> 上升/下降</span>
             <span><kbd>${kP}</kbd> 变身(<kbd>↓+${kP}</kbd> 降阶 / 长按${kP} 解除)</span>
@@ -915,7 +920,7 @@ export class HudView {
         <div class="setting-row">
           <div>
             <div class="st-label">🍚 白米饭鲸鱼娘皮肤（DeepSeek）</div>
-            <div class="st-desc">独立白米饭碗挂件、饭团气珠图标、干饭弹字与语音字幕（不影响战斗数值）</div>
+            <div class="st-desc">独立白米饭碗挂件、饭团算力图标、干饭弹字与语音字幕（不影响战斗数值）</div>
           </div>
           <button class="toggle-btn ${snap.ricePersonaEnabled ? 'on' : ''}" id="set-rice">${snap.ricePersonaEnabled ? '开启' : '关闭'}</button>
         </div>
@@ -1258,7 +1263,7 @@ export class HudView {
           <div class="ki-segments">
             ${[0, 1, 2, 3, 4].map((i) => `<div class="ki-seg"><div class="ki-seg-fill" id="${prefix}-ki-${i}"></div></div>`).join('')}
           </div>
-          <span class="ki-label" id="${prefix}-ki-label">KI 1.0</span>
+          <span class="ki-label" id="${prefix}-ki-label">TOKEN 1.0</span>
         </div>
         <div class="stock-row">
           <div class="stock-orbs" id="${prefix}-stock-orbs">
@@ -1305,7 +1310,7 @@ export class HudView {
 
       ${snap.mode === 'training' ? `
         <div class="sandbox-bar" id="sandbox-wrap">
-          <button class="sb-btn" id="sb-tok">∞Token</button>
+          <button class="sb-btn" id="sb-tok">∞算力</button>
           <button class="sb-btn" id="sb-sp">∞SP</button>
           <button class="sb-btn" id="sb-rst">重置建筑</button>
           <button class="sb-btn sb-ai-btn" data-ai="dummy">木桩</button>
@@ -1487,11 +1492,11 @@ export class HudView {
 
     const kiLabel = this.root.querySelector(`#${prefix}-ki-label`);
     if (kiLabel) {
-      const tag = st.id === 'deepseek' && riceEnabled ? '饭力' : 'KI';
+      const tag = st.id === 'deepseek' && riceEnabled ? '饭力' : 'TOKEN';
       kiLabel.textContent = st.sparking ? `SP ${st.sparkingGauge}%` : `${tag} ${(st.ki / 100).toFixed(1)}`;
     }
 
-    // Token / 饭团槽（DeepSeek 开启白米饭皮肤为饭团；其余 AI 角色为科技感 Token 芯片！）
+    // 算力 / 饭团槽（DeepSeek 开启白米饭皮肤为饭团；其余 AI 角色为科技感算力芯片！）
     const useRiceOrb = st.id === 'deepseek' && riceEnabled;
     for (let i = 0; i < 5; i++) {
       const orb = this.root.querySelector(`#${prefix}-orb-${i}`);

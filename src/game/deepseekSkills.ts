@@ -33,23 +33,23 @@ export function tryCastDeepSeekSkill(
     return false;
   }
 
-  // 资源检查
-  const stockUnit = self.ricePersonaEnabled ? '饭团' : '气珠';
+  // 资源检查（DeepSeek 白米饭皮肤为「饭团」，其余为「算力」；气条为「Token」）
+  const stockUnit = self.ricePersonaEnabled ? '饭团' : '算力';
   if (skill.cost.blastStocks > 0 && self.blastStock < skill.cost.blastStocks) {
     if (host.isPlayer(self)) {
-      host.showBanner(`${stockUnit}不足`, `${skill.nameZh} 需要 ${skill.cost.blastStocks} 颗${stockUnit}`, '#67e7ff', 0.9);
+      host.showBanner(`${stockUnit}不足`, `${skill.nameZh} 需要 ${skill.cost.blastStocks} ${stockUnit}`, '#67e7ff', 0.9);
     }
     return false;
   }
   if (skill.instantSparking && self.ki < skill.instantSparking.minKiBeforeCast) {
     if (host.isPlayer(self)) {
-      host.showBanner('气力不足', `${skill.nameZh} 需要至少 1 格气`, '#67e7ff', 0.9);
+      host.showBanner('Token不足', `${skill.nameZh} 需要至少 1 格 Token`, '#67e7ff', 0.9);
     }
     return false;
   }
   if (skill.cost.kiPoints > 0 && self.ki < skill.cost.kiPoints) {
     if (host.isPlayer(self)) {
-      host.showBanner('气力不足', `${skill.nameZh} 需要 ${skill.cost.kiBars} 格气`, '#67e7ff', 0.9);
+      host.showBanner('Token不足', `${skill.nameZh} 需要 ${skill.cost.kiBars} 格 Token`, '#67e7ff', 0.9);
     }
     return false;
   }
@@ -463,7 +463,7 @@ export function startDeepSeekTransformation(
   host.sound.playSuperCharge();
   host.showBanner(
     isRevert ? (mode === 'revert_all' ? `解除变身 → ${df.nameZh}` : `降阶 → ${df.nameZh}`) : `TRANSFORM! ${df.nameZh}`,
-    isRevert ? '气力回复 +40' : `${df.tierLabelZh} · ${df.roleZh}`,
+    isRevert ? 'Token 回复 +40' : `${df.tierLabelZh} · ${df.roleZh}`,
     pal.sonarRingPrimary,
     1.35
   );

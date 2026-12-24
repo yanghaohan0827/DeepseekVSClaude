@@ -37,10 +37,10 @@ export interface TouchLayout {
 
 export const ACTION_LABELS: Record<BindableAction, string> = {
   light: '攻击（长按蓄力破防）',
-  dash: '小冲刺（聚气+冲刺=超高速）',
+  dash: '小冲刺（充T+冲刺=超高速）',
   guard: '防御（摇杆拍飞 / 极限反弹）',
   ki: '气功弹（长按大气功弹）',
-  charge: '聚气 / 必杀组合修饰',
+  charge: '充 Token / 必杀组合修饰',
   up: '垂直上升',
   down: '垂直下降',
   transform: '变身（↓+变身 / 长按解除）',

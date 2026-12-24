@@ -89,7 +89,7 @@ export class MobileControlsView {
       { id: 'skills', label: '快捷技能栏', cls: 'ed-skills' },
       { id: 'u', label: `${formatKeyCode(kb.guard)}\n防/反`, cls: 'ed-btn' },
       { id: 'i', label: `${formatKeyCode(kb.ki)}\n气弹`, cls: 'ed-btn' },
-      { id: 'o', label: `${formatKeyCode(kb.charge)}\n聚气`, cls: 'ed-btn' },
+      { id: 'o', label: `${formatKeyCode(kb.charge)}\n充T`, cls: 'ed-btn' },
       { id: 'j', label: `${formatKeyCode(kb.light)}\n普攻`, cls: 'ed-btn ed-j' },
       { id: 'k', label: `${formatKeyCode(kb.dash)}\n冲刺`, cls: 'ed-btn ed-k' },
       { id: 'l', label: `${formatKeyCode(kb.transform)}\n变身`, cls: 'ed-btn ed-l' },
@@ -264,7 +264,7 @@ export class MobileControlsView {
     };
     setBtnLabel('#mc-btn-u', kb.guard, '防/反');
     setBtnLabel('#mc-btn-i', kb.ki, '气弹');
-    setBtnLabel('#mc-btn-o', kb.charge, '聚气');
+    setBtnLabel('#mc-btn-o', kb.charge, '充T');
     setBtnLabel('#mc-btn-j', kb.light, '普/重攻');
     setBtnLabel('#mc-btn-k', kb.dash, '冲/抓');
     setBtnLabel('#mc-btn-l', kb.transform, '变身');
@@ -341,7 +341,7 @@ export class MobileControlsView {
           <div class="mc-pad">
             <button class="mc-btn mc-o" id="mc-btn-u">U<small>防/反</small></button>
             <button class="mc-btn mc-i" id="mc-btn-i">I<small>气弹</small></button>
-            <button class="mc-btn mc-l" id="mc-btn-o">O<small>聚气</small></button>
+            <button class="mc-btn mc-l" id="mc-btn-o">O<small>充T</small></button>
             <button class="mc-btn mc-j" id="mc-btn-j">J<small>普/重攻</small></button>
             <button class="mc-btn mc-k" id="mc-btn-k">K<small>冲/抓</small></button>
             <button class="mc-btn mc-t" id="mc-btn-l">L<small>变身</small></button>
