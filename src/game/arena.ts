@@ -272,11 +272,11 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
     const r = Math.hypot(x, z);
     if (r < 14) return 0; // 中央决斗区保持平整好立回
     if (mapId === 'cybercity') {
-      // 十字立体高架主干道 + 外围街区基座台
-      const onRoad = (Math.abs(x) < 9.5 || Math.abs(z) < 9.5) && r < radius - 4;
-      if (onRoad && r > 22) return 1.8;
-      if (r > 46 && r < radius - 4) return 2.8;
-      return 0;
+      // 十字立体高架主干道 + 外围街区基座台（平滑斜坡过渡，与 68x68 网格高度完全一致！）
+      const roadW = 1 - THREE.MathUtils.smoothstep(Math.min(Math.abs(x), Math.abs(z)), 8.0, 12.5);
+      const roadR = THREE.MathUtils.smoothstep(r, 18, 25) * (1 - THREE.MathUtils.smoothstep(r, radius - 8, radius - 2));
+      const outer = THREE.MathUtils.smoothstep(r, 42, 50) * (1 - THREE.MathUtils.smoothstep(r, radius - 8, radius - 2));
+      return Math.max(roadW * roadR * 1.8, outer * 2.8);
     }
     if (mapId === 'sanctuary') {
       // 三层同心阶梯祭坛（平滑斜坡过渡！）

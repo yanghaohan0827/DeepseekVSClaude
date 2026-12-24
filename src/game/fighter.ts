@@ -193,6 +193,13 @@ export class Fighter {
   public currentGroundY = 0; // 当前位置下方真实地形高度（供接触软阴影与脚底环精确接地）
   public currentGroundNormal = new THREE.Vector3(0, 1, 0); // 当前位置地形法线（倒地贴合坡面零穿模）
   public groundBounceCount = 0; // 击飞落地弹跳次数（限制单次阻尼回弹）
+  public terrainHeightFn: ((x: number, z: number) => number) | null = null; // 实时多点地形查询函数（防任意肢体穿模）
+  private fallStateElapsed = 0;
+  private lastPoseState: FighterState = 'idle';
+  private smoothedBodyRx = 0;
+  private smoothedBodyRz = 0;
+  private smoothedGroundLift = 0;
+  private knockdownAsymSign = 1;
 
   private auraIntensity = 0;
   private activeClipName = '';
@@ -587,6 +594,11 @@ export class Fighter {
     this.vanishChaseFreeFirst = false;
     this.groundBounceCount = 0;
     this.currentGroundNormal.set(0, 1, 0);
+    this.fallStateElapsed = 0;
+    this.lastPoseState = 'idle';
+    this.smoothedBodyRx = 0;
+    this.smoothedBodyRz = 0;
+    this.smoothedGroundLift = 0;
     this.zCounterWindow = 0;
     this.zCounterChain = 0;
     this.guardPerfectTimer = 0;
@@ -885,6 +897,7 @@ export class Fighter {
           this.vel.copy(knockVel).multiplyScalar(stats.knockbackTakenMul);
           this.state = 'knockback';
           this.groundBounceCount = 0;
+          this.knockdownAsymSign = Math.random() < 0.5 ? 1 : -1;
           // 面朝受力反方向（即朝向攻击者），配合双手双脚朝前向后高速倒飞！
           if (Math.hypot(knockVel.x, knockVel.z) > 1.5) {
             this.yaw = Math.atan2(-knockVel.x, -knockVel.z);
@@ -1256,15 +1269,15 @@ export class Fighter {
       case 'blind':
         return { name: 'hitstun', fade: 0.04, speed: 1.15, forceRestart: false };
       case 'knockback':
-        return { name: 'knockback', fade: 0.06, speed: 1.0, forceRestart: false };
+        return { name: 'idle', fade: 0.08, speed: 0.4, forceRestart: false };
       case 'knockdown':
-        return { name: 'ko', fade: 0.08, speed: 1.85, forceRestart: false };
+        return { name: 'idle', fade: 0.08, speed: 0.35, forceRestart: false };
       case 'getup':
-        return { name: 'idle', fade: 0.3, speed: 1.15, forceRestart: false };
+        return { name: 'idle', fade: 0.14, speed: 0.9, forceRestart: false };
       case 'recovery':
         return { name: 'dash', fade: 0.05, speed: 1.8, forceRestart: false };
       case 'ko':
-        return { name: 'ko', fade: 0.08, speed: 1.0, forceRestart: false };
+        return { name: 'idle', fade: 0.08, speed: 0.25, forceRestart: false };
       case 'win':
         return { name: 'win', fade: 0.2, speed: 1.0, forceRestart: false };
       default:
@@ -1317,10 +1330,18 @@ export class Fighter {
       mixer.update(dt);
     }
 
-    // 扑抓 -> 掐脖举起蒸馏 -> 狠狠扔下、清晰打击挥拳/踢腿 与 物理倒飞姿态 的无扭曲欧拉骨骼覆盖！
+    // 记录击飞/倒地/KO/起身的独立演化时间，消除跳帧感
+    if (this.state !== this.lastPoseState) {
+      this.lastPoseState = this.state;
+      this.fallStateElapsed = 0;
+    } else {
+      this.fallStateElapsed += dt;
+    }
+
+    // 扑抓 -> 掐脖举起蒸馏 -> 狠狠扔下、清晰打击挥拳/踢腿 与 关节化物理倒飞/倒地/起身 的无扭曲欧拉骨骼覆盖！
     this.applyGrabBonePose(elapsed);
     this.applyCombatBonePose();
-    this.applyKnockbackBonePose(elapsed);
+    this.applyRagdollFallPose(elapsed);
 
     // 轻量程序化打击感增强 + 形态姿态偏移
     let rx = 0, ry = 0, rz = 0;
@@ -1400,34 +1421,40 @@ export class Fighter {
           oz = -0.08;
           break;
         case 'knockback': {
-          // 抛物线物理后仰倒飞：依据垂直速度动态俯仰（绝不立正转圈！）
+          // 抛物线物理后仰倒飞：依据垂直速度动态俯仰（平滑过渡，绝不立正转圈！）
           const hSpd = Math.max(4, Math.hypot(this.vel.x, this.vel.z));
-          const pitchBias = THREE.MathUtils.clamp(this.vel.y / (hSpd * 1.6), -0.45, 0.38);
-          rx = -0.92 - pitchBias + Math.sin(elapsed * 14) * 0.045;
-          rz = Math.sin(elapsed * 9) * 0.08;
-          // 依据后仰角自动抬高重心，确保低空贴地飞行时后脑与裙摆绝不穿模地下！
-          oy = Math.max(0.06, Math.abs(Math.sin(rx)) * 0.56);
+          const pitchBias = THREE.MathUtils.clamp(this.vel.y / (hSpd * 1.55), -0.45, 0.35);
+          const targetRx = -0.82 - pitchBias + Math.sin(elapsed * 14) * 0.04;
+          const targetRz = Math.sin(elapsed * 9) * 0.06 * this.knockdownAsymSign;
+          this.smoothedBodyRx = THREE.MathUtils.lerp(this.smoothedBodyRx, targetRx, Math.min(1, dt * 13));
+          this.smoothedBodyRz = THREE.MathUtils.lerp(this.smoothedBodyRz, targetRz, Math.min(1, dt * 12));
+          rx = this.smoothedBodyRx;
+          rz = this.smoothedBodyRz;
           break;
         }
         case 'knockdown':
         case 'ko': {
-          // ko 剪辑自带 -85° 平躺，不再叠加 -90° 双重翻转！改为贴合真实地形坡面法线 + 抬高防穿模！
+          // 全关节化软着陆：不再叠加 stiff ko 剪辑，仅平滑贴合真实地形坡面法线！
           const n = this.currentGroundNormal;
           const sinY = Math.sin(this.yaw);
           const cosY = Math.cos(this.yaw);
           const slopeFwd = n.x * sinY + n.z * cosY;
           const slopeSide = n.x * cosY - n.z * sinY;
-          rx = THREE.MathUtils.clamp(slopeFwd * 0.85, -0.45, 0.45);
-          rz = THREE.MathUtils.clamp(-slopeSide * 0.85, -0.45, 0.45);
-          // 实测 claude/deepseek 后背厚度约 0.48~0.54m、ko Hips.y=0.32 => +0.26 精准平躺在地表上方！
-          oy = 0.26;
+          const targetRx = THREE.MathUtils.clamp(slopeFwd * 0.85, -0.42, 0.42);
+          const targetRz = THREE.MathUtils.clamp(-slopeSide * 0.85, -0.42, 0.42);
+          this.smoothedBodyRx = THREE.MathUtils.lerp(this.smoothedBodyRx, targetRx, Math.min(1, dt * 10));
+          this.smoothedBodyRz = THREE.MathUtils.lerp(this.smoothedBodyRz, targetRz, Math.min(1, dt * 10));
+          rx = this.smoothedBodyRx;
+          rz = this.smoothedBodyRz;
           break;
         }
         case 'getup': {
-          // 0.42s 顺滑撑地起身，从地表抬升平稳过渡回站姿（无穿模！）
           const p = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.42));
-          rx = Math.sin(p * Math.PI) * 0.2;
-          oy = 0.26 * (1 - p);
+          const targetRx = Math.sin(p * Math.PI) * 0.16;
+          this.smoothedBodyRx = THREE.MathUtils.lerp(this.smoothedBodyRx, targetRx, Math.min(1, dt * 12));
+          this.smoothedBodyRz = THREE.MathUtils.lerp(this.smoothedBodyRz, 0, Math.min(1, dt * 12));
+          rx = this.smoothedBodyRx;
+          rz = this.smoothedBodyRz;
           break;
         }
         case 'recovery':
@@ -1465,9 +1492,55 @@ export class Fighter {
       rz = THREE.MathUtils.clamp(-sideVel * 0.015, -0.34, 0.34);
     }
 
+    if (this.state !== 'knockback' && this.state !== 'knockdown' && this.state !== 'ko' && this.state !== 'getup') {
+      this.smoothedBodyRx = THREE.MathUtils.lerp(this.smoothedBodyRx, 0, Math.min(1, dt * 16));
+      this.smoothedBodyRz = THREE.MathUtils.lerp(this.smoothedBodyRz, 0, Math.min(1, dt * 16));
+    }
+
     body.position.set(ox, oy, oz);
     body.rotation.set(rx, ry, rz);
     body.scale.set(sx, sy, sz);
+
+    // 多点真地形防穿模实时解算（直接采样头、胸、髋、双腿、双肘的世界坐标 vs 该点下方真实地形高度！）
+    const isFallingPose =
+      this.state === 'knockback' || this.state === 'knockdown' || this.state === 'getup' || this.state === 'ko';
+    if (isFallingPose) {
+      root.updateMatrixWorld(true);
+      const b = this.rig.bones;
+      const samplePts: Array<{ obj: THREE.Object3D | undefined; rad: number }> = [
+        { obj: b.Head, rad: 0.72 },      // Q 版大头与后脑长发厚度（全顶点零穿模实测校准）
+        { obj: b.Chest, rad: 0.64 },     // 后背发梢与肩袖厚度
+        { obj: b.Hips, rad: 0.62 },      // 含长发后摆/裙摆/鲸尾/龙尾最深顶点厚度
+        { obj: b.LegL, rad: 0.28 },
+        { obj: b.LegR, rad: 0.28 },
+        { obj: b.UpperArmL, rad: 0.38 },
+        { obj: b.UpperArmR, rad: 0.38 },
+        { obj: b.ForeArmL, rad: 0.3 },
+        { obj: b.ForeArmR, rad: 0.3 },
+      ];
+      const wp = new THREE.Vector3();
+      let maxPen = 0;
+      const queryY = this.terrainHeightFn;
+      for (const sp of samplePts) {
+        if (!sp.obj) continue;
+        sp.obj.getWorldPosition(wp);
+        const surfY = queryY ? queryY(wp.x, wp.z) : this.currentGroundY;
+        const pen = surfY + sp.rad - wp.y;
+        if (pen > maxPen) maxPen = pen;
+      }
+      // 只要有任何肢体贴破地表立刻瞬时托起（绝对零穿模！）；下降时温和阻尼落回（不抖动！）
+      if (maxPen > this.smoothedGroundLift) {
+        this.smoothedGroundLift = maxPen;
+      } else {
+        this.smoothedGroundLift = THREE.MathUtils.lerp(this.smoothedGroundLift, maxPen, Math.min(1, dt * 12));
+      }
+      if (this.smoothedGroundLift > 0.002) {
+        body.position.y += this.smoothedGroundLift;
+      }
+    } else if (this.smoothedGroundLift > 0.001) {
+      this.smoothedGroundLift = THREE.MathUtils.lerp(this.smoothedGroundLift, 0, Math.min(1, dt * 16));
+      body.position.y += this.smoothedGroundLift;
+    }
 
     // 材质 uniform 更新
     celMat.uniforms.uTime.value = elapsed;
@@ -1810,27 +1883,114 @@ export class Fighter {
   }
 
   /**
-   * 击飞倒飞姿态：双手双脚朝前（+Z）抵御冲击、腰腹微曲成弓形、身体向后高速飞出（绝非刚体立正转圈！）
+   * 真实关节化物理击飞 / 软着陆倒地 / 撑地起身 / KO 全套程序化骨骼驱动
+   * 彻底告别刚体木板旋转与 stiff ko 剪辑！所有手臂均采用 XYZ 零扭曲欧拉角！
    */
-  private applyKnockbackBonePose(elapsed: number): void {
-    if (this.state !== 'knockback') return;
+  private applyRagdollFallPose(elapsed: number): void {
+    const s = this.state;
+    if (s !== 'knockback' && s !== 'knockdown' && s !== 'getup' && s !== 'ko') return;
     const b = this.rig.bones;
-    const flutter = Math.sin(elapsed * 20) * 0.09;
-    const legFlail = Math.sin(elapsed * 16) * 0.14;
-    if (b.Hips) b.Hips.rotation.set(-0.14, 0, 0);
-    if (b.Spine) b.Spine.rotation.set(0.22, 0, 0);
-    if (b.Chest) b.Chest.rotation.set(0.18, 0, 0);
-    if (b.Head) b.Head.rotation.set(0.24, Math.sin(elapsed * 12) * 0.08, 0);
-    // 双手朝前张开（XYZ 零扭曲欧拉：Rz 落肩后 Rx 前甩）
-    if (b.UpperArmR) b.UpperArmR.rotation.set(-1.38 + flutter, 0, 0.56);
-    if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, 0.28);
-    if (b.UpperArmL) b.UpperArmL.rotation.set(-1.38 - flutter, 0, -0.56);
-    if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, -0.28);
-    // 双脚朝前抬起抵风后飞
-    if (b.UpLegR) b.UpLegR.rotation.set(-0.78 + legFlail, 0, 0.08);
-    if (b.LegR) b.LegR.rotation.set(0.34, 0, 0);
-    if (b.UpLegL) b.UpLegL.rotation.set(-0.62 - legFlail, 0, -0.08);
-    if (b.LegL) b.LegL.rotation.set(0.28, 0, 0);
+    const sign = this.knockdownAsymSign;
+    const t = this.fallStateElapsed;
+
+    if (s === 'knockback') {
+      // 双手双脚朝前（+Z）抵御冲击、腰腹弓曲向后高速倒飞，弹跳后增加明显四肢甩动！
+      const bounced = this.groundBounceCount > 0;
+      const flutter = Math.sin(elapsed * (bounced ? 26 : 19)) * (bounced ? 0.16 : 0.09);
+      const legFlail = Math.sin(elapsed * (bounced ? 24 : 15)) * (bounced ? 0.22 : 0.13);
+      if (b.Hips) {
+        b.Hips.position.set(0, 0.62, 0);
+        b.Hips.rotation.set(-0.18, 0.08 * sign, 0.05 * sign);
+      }
+      if (b.Spine) b.Spine.rotation.set(0.24, 0, 0);
+      if (b.Chest) b.Chest.rotation.set(0.2, 0, 0);
+      if (b.Head) b.Head.rotation.set(0.22, Math.sin(elapsed * 12) * 0.1, 0);
+      if (b.UpperArmR) b.UpperArmR.rotation.set(-1.32 + flutter, 0, 0.56);
+      if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, 0.28 + flutter * 0.4);
+      if (b.UpperArmL) b.UpperArmL.rotation.set(-1.32 - flutter, 0, -0.56);
+      if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, -0.28 - flutter * 0.4);
+      if (b.UpLegR) b.UpLegR.rotation.set(-0.84 + legFlail, 0, 0.12);
+      if (b.LegR) b.LegR.rotation.set(0.42 + Math.max(0, -legFlail), 0, 0);
+      if (b.UpLegL) b.UpLegL.rotation.set(-0.66 - legFlail, 0, -0.12);
+      if (b.LegL) b.LegL.rotation.set(0.36 + Math.max(0, legFlail), 0, 0);
+      return;
+    }
+
+    if (s === 'knockdown' || s === 'ko') {
+      // 两阶段软着陆：0~0.16s 砸地卸力反弹微弓 -> 0.16~0.42s 四肢不对称瘫软放松 + 轻微呼吸起伏！
+      const slam = Math.min(1, t / 0.16);
+      const settle = Math.min(1, Math.max(0, (t - 0.12) / 0.3));
+      const bounceBump = Math.sin(slam * Math.PI) * (s === 'ko' ? 0.18 : 0.12) * (1 - settle);
+      const breath = s === 'ko' ? 0 : Math.sin(elapsed * 5.2) * 0.025;
+      const easeS = 1 - Math.pow(1 - settle, 2);
+
+      // 髋部平滑放平（-86°）同时保持腰背自然微弯，绝非死板直棍！
+      if (b.Hips) {
+        b.Hips.position.set(0, THREE.MathUtils.lerp(0.56, 0.36, slam) + bounceBump * 0.25, 0);
+        b.Hips.rotation.set(THREE.MathUtils.lerp(-0.92, -1.48, slam), 0.1 * sign * easeS, 0.06 * sign * easeS);
+      }
+      if (b.Spine) b.Spine.rotation.set(0.16 * (1 - easeS * 0.55) + breath, 0.08 * sign, 0);
+      if (b.Chest) b.Chest.rotation.set(0.12 * (1 - easeS * 0.5) + breath, 0.08 * sign, 0);
+      // 头部砸地后轻偏一侧放松（不再朝天僵直！）
+      if (b.Head) {
+        b.Head.rotation.set(
+          THREE.MathUtils.lerp(0.24, -0.04, easeS) - bounceBump * 0.4,
+          0.34 * sign * easeS,
+          0.14 * sign * easeS
+        );
+      }
+      // 双臂不对称甩开卸力（保持在身体两侧及微前侧，绝不向后穿进地板！）
+      if (b.UpperArmR) b.UpperArmR.rotation.set(THREE.MathUtils.lerp(-1.1, -0.55, easeS), 0, THREE.MathUtils.lerp(0.52, 0.36, easeS));
+      if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, THREE.MathUtils.lerp(0.32, 0.48, easeS));
+      if (b.UpperArmL) b.UpperArmL.rotation.set(THREE.MathUtils.lerp(-1.25, -0.78, easeS), 0, THREE.MathUtils.lerp(-0.52, -0.32, easeS));
+      if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, THREE.MathUtils.lerp(-0.32, -0.52, easeS));
+      // 双腿不对称屈膝着地（绝不直挺挺两根棍！）
+      const kneeR = sign > 0 ? 0.88 : 0.34;
+      const kneeL = sign > 0 ? 0.32 : 0.84;
+      const hipR = sign > 0 ? -0.46 : -0.14;
+      const hipL = sign > 0 ? -0.14 : -0.44;
+      if (b.UpLegR) b.UpLegR.rotation.set(THREE.MathUtils.lerp(-0.7, hipR, easeS), 0, 0.14);
+      if (b.LegR) b.LegR.rotation.set(THREE.MathUtils.lerp(0.42, kneeR, easeS), 0, 0);
+      if (b.UpLegL) b.UpLegL.rotation.set(THREE.MathUtils.lerp(-0.6, hipL, easeS), 0, -0.14);
+      if (b.LegL) b.LegL.rotation.set(THREE.MathUtils.lerp(0.38, kneeL, easeS), 0, 0);
+      return;
+    }
+
+    // s === 'getup'：两阶段真实撑地起身（0~0.45 屈膝卷腹手撑地 -> 0.45~1.0 蹬腿站稳！）
+    const p = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.42));
+    if (p < 0.45) {
+      const w = p / 0.45;
+      const e = w * w * (3 - 2 * w);
+      if (b.Hips) {
+        b.Hips.position.set(0, THREE.MathUtils.lerp(0.36, 0.54, e), 0);
+        b.Hips.rotation.set(THREE.MathUtils.lerp(-1.48, -0.42, e), 0, 0);
+      }
+      if (b.Spine) b.Spine.rotation.set(THREE.MathUtils.lerp(0.08, 0.42, e), 0, 0);
+      if (b.Chest) b.Chest.rotation.set(THREE.MathUtils.lerp(0.06, 0.28, e), 0, 0);
+      if (b.Head) b.Head.rotation.set(THREE.MathUtils.lerp(-0.04, -0.22, e), 0, 0);
+      if (b.UpperArmR) b.UpperArmR.rotation.set(THREE.MathUtils.lerp(-0.35, -0.78, e), 0, 0.35);
+      if (b.UpperArmL) b.UpperArmL.rotation.set(THREE.MathUtils.lerp(-0.65, -0.78, e), 0, -0.35);
+      if (b.UpLegL) b.UpLegL.rotation.set(THREE.MathUtils.lerp(-0.2, -1.05, e), 0, -0.1);
+      if (b.LegL) b.LegL.rotation.set(THREE.MathUtils.lerp(0.4, 1.32, e), 0, 0);
+      if (b.UpLegR) b.UpLegR.rotation.set(THREE.MathUtils.lerp(-0.4, -0.32, e), 0, 0.1);
+      if (b.LegR) b.LegR.rotation.set(THREE.MathUtils.lerp(0.8, 0.45, e), 0, 0);
+    } else {
+      const w = (p - 0.45) / 0.55;
+      const e = 1 - Math.pow(1 - w, 2);
+      if (b.Hips) {
+        b.Hips.position.set(0, THREE.MathUtils.lerp(0.54, 0.68, e), 0);
+        b.Hips.rotation.set(THREE.MathUtils.lerp(-0.42, 0, e), 0, 0);
+      }
+      if (b.Spine) b.Spine.rotation.set(THREE.MathUtils.lerp(0.42, 0, e), 0, 0);
+      if (b.Chest) b.Chest.rotation.set(THREE.MathUtils.lerp(0.28, 0, e), 0, 0);
+      if (b.Head) b.Head.rotation.set(THREE.MathUtils.lerp(-0.22, 0, e), 0, 0);
+      if (b.UpperArmR) b.UpperArmR.rotation.set(THREE.MathUtils.lerp(-0.78, 0, e), 0, THREE.MathUtils.lerp(0.35, 0, e));
+      if (b.UpperArmL) b.UpperArmL.rotation.set(THREE.MathUtils.lerp(-0.78, 0, e), 0, THREE.MathUtils.lerp(-0.35, 0, e));
+      if (b.UpLegL) b.UpLegL.rotation.set(THREE.MathUtils.lerp(-1.05, 0, e), 0, 0);
+      if (b.LegL) b.LegL.rotation.set(THREE.MathUtils.lerp(1.32, 0, e), 0, 0);
+      if (b.UpLegR) b.UpLegR.rotation.set(THREE.MathUtils.lerp(-0.32, 0, e), 0, 0);
+      if (b.LegR) b.LegR.rotation.set(THREE.MathUtils.lerp(0.45, 0, e), 0, 0);
+    }
   }
 
   /**

@@ -2763,6 +2763,7 @@ export class SparkingEngine {
   }
 
   private applyPhysics(f: Fighter, dt: number): void {
+    f.terrainHeightFn = (x, z) => this.arena.getGroundHeight(x, z);
     const groundY = this.arena.getGroundHeight(f.pos.x, f.pos.z);
     f.currentGroundY = groundY;
 
@@ -2860,7 +2861,9 @@ export class SparkingEngine {
       const dx = f.pos.x - b.pos.x;
       const dz = f.pos.z - b.pos.z;
       const dist = Math.hypot(dx, dz);
-      const minD = b.radius + 1.05;
+      // 倒地/KO 身体平躺展开时增大建筑排斥半径，避免后脑穿入墙体！
+      const isLying = f.state === 'knockdown' || f.state === 'ko';
+      const minD = b.radius + (isLying ? 1.75 : 1.15);
       if (dist < minD && dist > 0.001) {
         const nx = dx / dist;
         const nz = dz / dist;
@@ -3242,7 +3245,10 @@ export class SparkingEngine {
     const diff = b.pos.clone().sub(a.pos);
     diff.y = 0;
     const d = diff.length();
-    const minDist = 1.9;
+    const minDist =
+      a.state === 'knockdown' || b.state === 'knockdown' || a.state === 'ko' || b.state === 'ko'
+        ? 2.25
+        : 1.95;
     if (d < minDist && d > 0.001) {
       const push = diff.normalize().multiplyScalar((minDist - d) * 0.5);
       a.pos.sub(push);
