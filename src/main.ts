@@ -43,6 +43,53 @@ if (isTouchDevice) {
     enterMobileFullscreen(true);
   };
   document.addEventListener('pointerup', autoFs, { once: true });
+
+  // 竖屏 CSS force-landscape 旋转 90° 后，部分移动端浏览器无法自动把物理横划映射为面板竖滚。
+  // 此处仅在 force-landscape 激活时提供零抖动的旋转滚动兜底（放过滑块/按钮/触控摇杆！）。
+  let scrollEl: HTMLElement | null = null;
+  let lastClientX = 0;
+  let lastClientY = 0;
+  document.addEventListener(
+    'touchstart',
+    (e) => {
+      if (!document.documentElement.classList.contains('force-landscape')) return;
+      const target = e.target as HTMLElement | null;
+      if (!target || target.closest('input, textarea, select, .mc-layer, .mc-editor')) return;
+      const candidate = target.closest('.settings-list, .ml-grid, .rec-history, .sub-panel') as HTMLElement | null;
+      if (candidate && candidate.scrollHeight > candidate.clientHeight + 2) {
+        scrollEl = candidate;
+        lastClientX = e.touches[0].clientX;
+        lastClientY = e.touches[0].clientY;
+      } else {
+        scrollEl = null;
+      }
+    },
+    { passive: true }
+  );
+  document.addEventListener(
+    'touchmove',
+    (e) => {
+      if (!scrollEl || !document.documentElement.classList.contains('force-landscape')) return;
+      const curX = e.touches[0].clientX;
+      const curY = e.touches[0].clientY;
+      // 旋转 90° 顺时针后：逻辑向下滑 = 物理向左滑（curX 减小）！
+      const logicalDeltaY = -(curX - lastClientX);
+      const logicalDeltaX = curY - lastClientY;
+      if (Math.abs(logicalDeltaY) >= Math.abs(logicalDeltaX) * 0.7 && Math.abs(logicalDeltaY) > 0.5) {
+        scrollEl.scrollTop -= logicalDeltaY;
+        lastClientX = curX;
+        lastClientY = curY;
+      }
+    },
+    { passive: true }
+  );
+  document.addEventListener(
+    'touchend',
+    () => {
+      scrollEl = null;
+    },
+    { passive: true }
+  );
 }
 
 const gameCanvas = document.getElementById('game-canvas') as HTMLCanvasElement;
@@ -88,6 +135,15 @@ const hud = new HudView(uiRoot, {
   onSetAiPersonality: (p) => engine.setAiPersonality(p),
   onSetAudioSettings: (patch) => engine.setAudioSettings(patch),
   onReplayKo: () => engine.replayKoMoment(),
+  onOpenTouchEditor: () => {
+    const cfg = engine.getTouchEditorConfig();
+    mobile.openEditor(
+      cfg.touchLayout,
+      cfg.keyBindings,
+      (patch) => engine.setTouchLayout(patch),
+      () => hud.closeTouchEditor()
+    );
+  },
 });
 
 const mobile = new MobileControlsView(mobileRoot, {

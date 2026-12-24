@@ -10,9 +10,29 @@ export type BindableAction =
 
 export type KeyBindings = Record<BindableAction, string>;
 
+export type TouchButtonId =
+  | 'stick'
+  | 'up'
+  | 'down'
+  | 'skills'
+  | 'u'
+  | 'i'
+  | 'o'
+  | 'j'
+  | 'k'
+  | 'l';
+
+export interface TouchButtonPos {
+  xPct: number; // 0..100（相对横屏逻辑容器宽度的中心百分比）
+  yPct: number; // 0..100（相对横屏逻辑容器高度的中心百分比）
+}
+
 export interface TouchLayout {
   scale: number; // 0.75 .. 1.35
   opacity: number; // 0.4 .. 1.0
+  gap: number; // 2 .. 18 px（右侧按键间距）
+  deadzone: number; // 0.05 .. 0.30（摇杆死区）
+  positions: Partial<Record<TouchButtonId, TouchButtonPos>>;
 }
 
 export const ACTION_LABELS: Record<BindableAction, string> = {
@@ -52,11 +72,14 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
 export const DEFAULT_TOUCH_LAYOUT: TouchLayout = {
   scale: 1.0,
   opacity: 0.85,
+  gap: 8,
+  deadzone: 0.14,
+  positions: {},
 };
 
 // 升级 key 版本为 v3，避免旧缓存的 KeyP 覆盖新的默认变身键 KeyL
 const STORAGE_KEYS_KEY = 'sparking_ai_key_bindings_v3';
-const STORAGE_TOUCH_KEY = 'sparking_ai_touch_layout_v1';
+const STORAGE_TOUCH_KEY = 'sparking_ai_touch_layout_v2';
 
 export function loadKeyBindings(): KeyBindings {
   try {
@@ -85,15 +108,29 @@ export function saveKeyBindings(kb: KeyBindings): void {
 
 export function loadTouchLayout(): TouchLayout {
   try {
-    const raw = localStorage.getItem(STORAGE_TOUCH_KEY);
-    if (!raw) return { ...DEFAULT_TOUCH_LAYOUT };
+    const raw = localStorage.getItem(STORAGE_TOUCH_KEY) ?? localStorage.getItem('sparking_ai_touch_layout_v1');
+    if (!raw) return { ...DEFAULT_TOUCH_LAYOUT, positions: {} };
     const parsed = JSON.parse(raw) as Partial<TouchLayout>;
+    const positions: Partial<Record<TouchButtonId, TouchButtonPos>> = {};
+    if (parsed.positions && typeof parsed.positions === 'object') {
+      for (const [k, v] of Object.entries(parsed.positions)) {
+        if (v && typeof v.xPct === 'number' && typeof v.yPct === 'number') {
+          positions[k as TouchButtonId] = {
+            xPct: Math.max(4, Math.min(96, v.xPct)),
+            yPct: Math.max(6, Math.min(94, v.yPct)),
+          };
+        }
+      }
+    }
     return {
       scale: Math.max(0.75, Math.min(1.35, Number(parsed.scale ?? 1.0))),
       opacity: Math.max(0.4, Math.min(1.0, Number(parsed.opacity ?? 0.85))),
+      gap: Math.max(2, Math.min(18, Number(parsed.gap ?? 8))),
+      deadzone: Math.max(0.05, Math.min(0.3, Number(parsed.deadzone ?? 0.14))),
+      positions,
     };
   } catch {
-    return { ...DEFAULT_TOUCH_LAYOUT };
+    return { ...DEFAULT_TOUCH_LAYOUT, positions: {} };
   }
 }
 

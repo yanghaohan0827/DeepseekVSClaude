@@ -58,6 +58,7 @@ export interface HudActions {
   onSetAiPersonality: (p: AiPersonality) => void;
   onSetAudioSettings: (patch: Partial<AudioSettings>) => void;
   onReplayKo: () => void;
+  onOpenTouchEditor: () => void;
 }
 
 const CLAUDE_FORM_ORDER: FormId[] = ['haiku', 'sonnet', 'opus', 'fable'];
@@ -84,6 +85,19 @@ export class HudView {
   constructor(root: HTMLElement, actions: HudActions) {
     this.root = root;
     this.actions = actions;
+  }
+
+  public closeTouchEditor(): void {
+    this.root.style.visibility = '';
+    this.root.style.pointerEvents = '';
+    this.lastRenderedPage = '';
+    if (this.latestSnap) {
+      if (this.latestSnap.phase === 'menu') {
+        this.render(this.latestSnap);
+      } else if (this.pausedOverlayOpen) {
+        this.renderPauseOverlay();
+      }
+    }
   }
 
   public showLoading(pct: number, label: string, canRetry = false): void {
@@ -863,10 +877,18 @@ export class HudView {
           <button class="toggle-btn ${snap.showMobileSkillShortcuts ? 'on' : ''}" id="set-mc-skills">${snap.showMobileSkillShortcuts ? '显示' : '隐藏'}</button>
         </div>
 
+        <div class="setting-row">
+          <div>
+            <div class="st-label">✋ 自定义按键位置</div>
+            <div class="st-desc">打开全屏拖拽编辑器，自由移动摇杆、U/I/O/J/K/L、M/N 及技能栏（自动保存）</div>
+          </div>
+          <button class="toggle-btn on" id="set-touch-editor">打开编辑器</button>
+        </div>
+
         <div class="setting-card">
           <div class="sc-head">
-            <span class="st-label">手机触控外观（实时生效）</span>
-            <button class="mini-reset" id="set-touch-reset">重置外观</button>
+            <span class="st-label">手机触控参数（实时生效）</span>
+            <button class="mini-reset" id="set-touch-reset">重置全部</button>
           </div>
           <div class="slider-row">
             <span>按键大小：<b id="val-touch-scale">${Math.round(snap.touchLayout.scale * 100)}%</b></span>
@@ -875,6 +897,14 @@ export class HudView {
           <div class="slider-row">
             <span>透明度：<b id="val-touch-opacity">${Math.round(snap.touchLayout.opacity * 100)}%</b></span>
             <input type="range" id="range-touch-opacity" min="0.4" max="1.0" step="0.05" value="${snap.touchLayout.opacity}" />
+          </div>
+          <div class="slider-row">
+            <span>按键间距：<b id="val-touch-gap">${Math.round(snap.touchLayout.gap ?? 8)}px</b></span>
+            <input type="range" id="range-touch-gap" min="2" max="18" step="1" value="${snap.touchLayout.gap ?? 8}" />
+          </div>
+          <div class="slider-row">
+            <span>摇杆死区：<b id="val-touch-dead">${Math.round((snap.touchLayout.deadzone ?? 0.14) * 100)}%</b></span>
+            <input type="range" id="range-touch-dead" min="0.05" max="0.3" step="0.01" value="${snap.touchLayout.deadzone ?? 0.14}" />
           </div>
         </div>
       `;
@@ -940,6 +970,11 @@ export class HudView {
       });
     }
     this.root.querySelector('#set-fullscreen')?.addEventListener('click', () => this.actions.onToggleFullscreen());
+    this.root.querySelector('#set-touch-editor')?.addEventListener('click', () => {
+      this.root.style.visibility = 'hidden';
+      this.root.style.pointerEvents = 'none';
+      this.actions.onOpenTouchEditor();
+    });
     this.root.querySelector('#set-mc-skills')?.addEventListener('click', () => {
       this.actions.onToggleMobileSkillShortcuts(!snap.showMobileSkillShortcuts);
     });
@@ -968,6 +1003,24 @@ export class HudView {
         const label = this.root.querySelector('#val-touch-opacity');
         if (label) label.textContent = `${Math.round(val * 100)}%`;
         this.actions.onSetTouchLayout({ opacity: val });
+      });
+    }
+    const gapInput = this.root.querySelector('#range-touch-gap') as HTMLInputElement | null;
+    if (gapInput) {
+      gapInput.addEventListener('input', () => {
+        const val = parseInt(gapInput.value, 10);
+        const label = this.root.querySelector('#val-touch-gap');
+        if (label) label.textContent = `${val}px`;
+        this.actions.onSetTouchLayout({ gap: val });
+      });
+    }
+    const deadInput = this.root.querySelector('#range-touch-dead') as HTMLInputElement | null;
+    if (deadInput) {
+      deadInput.addEventListener('input', () => {
+        const val = parseFloat(deadInput.value);
+        const label = this.root.querySelector('#val-touch-dead');
+        if (label) label.textContent = `${Math.round(val * 100)}%`;
+        this.actions.onSetTouchLayout({ deadzone: val });
       });
     }
     this.root.querySelector('#set-touch-reset')?.addEventListener('click', () => {
@@ -1235,6 +1288,7 @@ export class HudView {
           <div class="pause-menu">
             <button class="bt3-primary-btn" id="pz-resume">继续战斗</button>
             <button class="bt3-ghost-btn" id="pz-movelist">查看招式图鉴</button>
+            <button class="bt3-ghost-btn" id="pz-touch">自定义按键位置</button>
             <button class="bt3-ghost-btn" id="pz-mute">${snap.muted ? '取消静音' : '静音音效'}</button>
             <button class="bt3-ghost-btn" id="pz-rice">${snap.ricePersonaEnabled ? '关闭白米饭皮肤' : '开启白米饭皮肤'}</button>
             <button class="bt3-ghost-btn" id="pz-restart">重新开始本局</button>
@@ -1248,6 +1302,11 @@ export class HudView {
       this.movelistChar = snap.playerId;
       this.movelistForm = snap.player.formId ?? (snap.playerId === 'deepseek' ? 'flash' : 'haiku');
       this.renderMovelistPage(true);
+    });
+    wrap.querySelector('#pz-touch')?.addEventListener('click', () => {
+      this.root.style.visibility = 'hidden';
+      this.root.style.pointerEvents = 'none';
+      this.actions.onOpenTouchEditor();
     });
     wrap.querySelector('#pz-mute')?.addEventListener('click', () => {
       this.actions.onToggleMute();

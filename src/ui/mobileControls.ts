@@ -1,5 +1,11 @@
 import type { SkillSlot } from '../game/data/movesetTypes';
-import { formatKeyCode } from '../game/keyBindings';
+import {
+  formatKeyCode,
+  type KeyBindings,
+  type TouchButtonId,
+  type TouchButtonPos,
+  type TouchLayout,
+} from '../game/keyBindings';
 import type { HudSnapshot } from '../game/types';
 
 export interface MobileControlActions {
@@ -12,16 +18,30 @@ export interface MobileControlActions {
   onTransform: (mode: 'next' | 'skip' | 'revert' | 'revert_all') => void;
 }
 
+const DEFAULT_EDITOR_POSITIONS: Record<TouchButtonId, TouchButtonPos> = {
+  stick: { xPct: 14, yPct: 74 },
+  up: { xPct: 8, yPct: 48 },
+  down: { xPct: 18, yPct: 48 },
+  skills: { xPct: 74, yPct: 50 },
+  u: { xPct: 72, yPct: 68 },
+  i: { xPct: 82, yPct: 68 },
+  o: { xPct: 92, yPct: 68 },
+  j: { xPct: 72, yPct: 84 },
+  k: { xPct: 82, yPct: 84 },
+  l: { xPct: 92, yPct: 84 },
+};
+
 /**
- * 手机端 / 触屏端多点触控虚拟控制器
+ * 手机端 / 触屏端多点触控虚拟控制器 + 全屏拖拽按键定位编辑器
  * - 每个摇杆/按键使用独立 pointerId 追踪，支持同时移动 + 蓄气 + 出拳/防御
- * - 提供可一键点击的 BT3 技能快捷槽（L+O / ↑L+O / L+I / ↑L+I / ↓L+I），解决手机端多指搓键痛点
+ * - 支持自定义每个按键独立屏幕位置（百分比存储跨机型自适应，完美兼容 force-landscape 90° 旋转！）
  */
 export class MobileControlsView {
   private root: HTMLElement;
   private actions: MobileControlActions;
   private mounted = false;
   private active = false;
+  private editing = false;
   private stickPointerId: number | null = null;
   private stickOrigin = { x: 0, y: 0 };
   private attackDownAt = 0;
@@ -30,6 +50,7 @@ export class MobileControlsView {
   private transformLongFired = false;
   private transformTimer: number | undefined;
   private lastSkillSignature = '';
+  private currentDeadzone = 0.14;
 
   constructor(root: HTMLElement, actions: MobileControlActions) {
     this.root = root;
@@ -37,6 +58,7 @@ export class MobileControlsView {
   }
 
   private shouldShow(snap: HudSnapshot): boolean {
+    if (this.editing) return false;
     if (snap.phase !== 'fight' && snap.phase !== 'clash' && snap.phase !== 'intro') {
       return false;
     }
@@ -47,7 +69,128 @@ export class MobileControlsView {
     return isTouch || isNarrow;
   }
 
+  /** 打开全屏可视化按键位置拖拽编辑器（兼容鼠标与触控、竖屏强制横屏 90° 坐标逆变换！） */
+  public openEditor(
+    layout: TouchLayout,
+    kb: KeyBindings,
+    onSave: (patch: Partial<TouchLayout>) => void,
+    onClose: () => void
+  ): void {
+    this.editing = true;
+    this.mounted = false;
+    this.active = false;
+    const draftPos: Partial<Record<TouchButtonId, TouchButtonPos>> = { ...(layout.positions ?? {}) };
+
+    const getPos = (id: TouchButtonId): TouchButtonPos => draftPos[id] ?? { ...DEFAULT_EDITOR_POSITIONS[id] };
+    const items: Array<{ id: TouchButtonId; label: string; cls: string }> = [
+      { id: 'stick', label: '摇杆', cls: 'ed-stick' },
+      { id: 'up', label: `${formatKeyCode(kb.up)}▲`, cls: 'ed-mini' },
+      { id: 'down', label: `${formatKeyCode(kb.down)}▼`, cls: 'ed-mini' },
+      { id: 'skills', label: '快捷技能栏', cls: 'ed-skills' },
+      { id: 'u', label: `${formatKeyCode(kb.guard)}\n防/反`, cls: 'ed-btn' },
+      { id: 'i', label: `${formatKeyCode(kb.ki)}\n气弹`, cls: 'ed-btn' },
+      { id: 'o', label: `${formatKeyCode(kb.charge)}\n聚气`, cls: 'ed-btn' },
+      { id: 'j', label: `${formatKeyCode(kb.light)}\n普攻`, cls: 'ed-btn ed-j' },
+      { id: 'k', label: `${formatKeyCode(kb.dash)}\n冲刺`, cls: 'ed-btn ed-k' },
+      { id: 'l', label: `${formatKeyCode(kb.transform)}\n变身`, cls: 'ed-btn ed-l' },
+    ];
+
+    this.root.innerHTML = `
+      <div class="mc-editor" id="mc-editor">
+        <div class="mc-ed-toolbar">
+          <span class="mc-ed-title">✋ 拖动任意按键调整位置</span>
+          <button class="mc-ed-btn" id="mc-ed-reset">恢复默认</button>
+          <button class="mc-ed-btn primary" id="mc-ed-save">✓ 保存并退出</button>
+        </div>
+        ${items
+          .map((it) => {
+            const p = getPos(it.id);
+            return `<div class="mc-ed-item ${it.cls}" data-id="${it.id}" style="left:${p.xPct}%;top:${p.yPct}%;">${it.label.replace('\n', '<br>')}</div>`;
+          })
+          .join('')}
+      </div>
+    `;
+
+    const editor = this.root.querySelector('#mc-editor') as HTMLElement;
+    const applyItemScale = () => {
+      editor.style.setProperty('--ed-scale', String(layout.scale));
+      editor.style.setProperty('--ed-opacity', String(Math.max(0.65, layout.opacity)));
+    };
+    applyItemScale();
+
+    editor.querySelectorAll('.mc-ed-item').forEach((node) => {
+      const el = node as HTMLElement;
+      const id = el.dataset.id as TouchButtonId;
+      let ptrId: number | null = null;
+      let startClientX = 0;
+      let startClientY = 0;
+      let startPct = { xPct: 50, yPct: 50 };
+
+      el.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (ptrId !== null) return;
+        ptrId = e.pointerId;
+        try {
+          el.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        el.classList.add('dragging');
+        startClientX = e.clientX;
+        startClientY = e.clientY;
+        startPct = { ...getPos(id) };
+      });
+
+      el.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== ptrId) return;
+        e.preventDefault();
+        const isRot = document.documentElement.classList.contains('force-landscape');
+        const rawDx = e.clientX - startClientX;
+        const rawDy = e.clientY - startClientY;
+        const dx = isRot ? rawDy : rawDx;
+        const dy = isRot ? -rawDx : rawDy;
+        const cw = Math.max(1, editor.clientWidth);
+        const ch = Math.max(1, editor.clientHeight);
+        const nx = Math.max(5, Math.min(95, startPct.xPct + (dx / cw) * 100));
+        const ny = Math.max(10, Math.min(93, startPct.yPct + (dy / ch) * 100));
+        draftPos[id] = { xPct: Number(nx.toFixed(1)), yPct: Number(ny.toFixed(1)) };
+        el.style.left = `${draftPos[id]!.xPct}%`;
+        el.style.top = `${draftPos[id]!.yPct}%`;
+      });
+
+      const end = (e: PointerEvent) => {
+        if (e.pointerId !== ptrId) return;
+        ptrId = null;
+        el.classList.remove('dragging');
+      };
+      el.addEventListener('pointerup', end);
+      el.addEventListener('pointercancel', end);
+    });
+
+    editor.querySelector('#mc-ed-reset')?.addEventListener('click', () => {
+      for (const k of Object.keys(draftPos) as TouchButtonId[]) {
+        delete draftPos[k];
+      }
+      editor.querySelectorAll('.mc-ed-item').forEach((node) => {
+        const el = node as HTMLElement;
+        const id = el.dataset.id as TouchButtonId;
+        const p = DEFAULT_EDITOR_POSITIONS[id];
+        el.style.left = `${p.xPct}%`;
+        el.style.top = `${p.yPct}%`;
+      });
+    });
+
+    editor.querySelector('#mc-ed-save')?.addEventListener('click', () => {
+      onSave({ positions: { ...draftPos } });
+      this.editing = false;
+      this.root.innerHTML = '';
+      onClose();
+    });
+  }
+
   public sync(snap: HudSnapshot): void {
+    if (this.editing) return;
     const show = this.shouldShow(snap);
     if (!show) {
       if (this.active) {
@@ -69,12 +212,49 @@ export class MobileControlsView {
       this.active = true;
     }
 
-    // 实时应用自定义触控大小与透明度
+    // 实时应用自定义触控大小、透明度、间距与摇杆死区
+    const tl = snap.touchLayout;
+    this.currentDeadzone = tl.deadzone ?? 0.14;
     const layer = this.root.querySelector('.mc-layer') as HTMLElement | null;
     if (layer) {
-      layer.style.setProperty('--mc-scale', String(snap.touchLayout.scale));
-      layer.style.setProperty('--mc-opacity', String(snap.touchLayout.opacity));
+      layer.style.setProperty('--mc-scale', String(tl.scale));
+      layer.style.setProperty('--mc-opacity', String(tl.opacity));
+      layer.style.setProperty('--mc-gap', `${tl.gap ?? 8}px`);
     }
+
+    // 应用独立自定义按键位置（如果有保存坐标则精确定位，否则维持默认舒适布局）
+    const applyPos = (selector: string, id: TouchButtonId, isScaledBtn = true) => {
+      const el = this.root.querySelector(selector) as HTMLElement | null;
+      if (!el) return;
+      const custom = tl.positions?.[id];
+      if (custom) {
+        el.classList.add('custom-pos');
+        el.style.left = `${custom.xPct}%`;
+        el.style.top = `${custom.yPct}%`;
+        el.style.right = 'auto';
+        el.style.bottom = 'auto';
+        el.style.transform = isScaledBtn
+          ? `translate(-50%, -50%) scale(${tl.scale})`
+          : 'translate(-50%, -50%)';
+      } else {
+        el.classList.remove('custom-pos');
+        el.style.left = '';
+        el.style.top = '';
+        el.style.right = '';
+        el.style.bottom = '';
+        if (id !== 'stick') el.style.transform = '';
+      }
+    };
+    applyPos('#mc-stick', 'stick', false);
+    applyPos('#mc-up', 'up', true);
+    applyPos('#mc-down', 'down', true);
+    applyPos('#mc-skills', 'skills', false);
+    applyPos('#mc-btn-u', 'u', true);
+    applyPos('#mc-btn-i', 'i', true);
+    applyPos('#mc-btn-o', 'o', true);
+    applyPos('#mc-btn-j', 'j', true);
+    applyPos('#mc-btn-k', 'k', true);
+    applyPos('#mc-btn-l', 'l', true);
 
     // 动态更新按钮上的按键文字（与自定义 8 键 上行 U/I/O、下行 J/K/L 实时同步！）
     const kb = snap.keyBindings;
@@ -85,8 +265,8 @@ export class MobileControlsView {
     setBtnLabel('#mc-btn-u', kb.guard, '防/反');
     setBtnLabel('#mc-btn-i', kb.ki, '气弹');
     setBtnLabel('#mc-btn-o', kb.charge, '聚气');
-    setBtnLabel('#mc-btn-j', kb.light, '蓄力攻');
-    setBtnLabel('#mc-btn-k', kb.dash, '冲刺');
+    setBtnLabel('#mc-btn-j', kb.light, '普/重攻');
+    setBtnLabel('#mc-btn-k', kb.dash, '冲/抓');
     setBtnLabel('#mc-btn-l', kb.transform, '变身');
     const upEl = this.root.querySelector('#mc-up');
     if (upEl) upEl.textContent = `${formatKeyCode(kb.up)}▲`;
@@ -162,8 +342,8 @@ export class MobileControlsView {
             <button class="mc-btn mc-o" id="mc-btn-u">U<small>防/反</small></button>
             <button class="mc-btn mc-i" id="mc-btn-i">I<small>气弹</small></button>
             <button class="mc-btn mc-l" id="mc-btn-o">O<small>聚气</small></button>
-            <button class="mc-btn mc-j" id="mc-btn-j">J<small>蓄力攻</small></button>
-            <button class="mc-btn mc-k" id="mc-btn-k">K<small>冲刺</small></button>
+            <button class="mc-btn mc-j" id="mc-btn-j">J<small>普/重攻</small></button>
+            <button class="mc-btn mc-k" id="mc-btn-k">K<small>冲/抓</small></button>
             <button class="mc-btn mc-t" id="mc-btn-l">L<small>变身</small></button>
           </div>
         </div>
@@ -171,14 +351,17 @@ export class MobileControlsView {
     `;
 
     this.lastSkillSignature = '';
-    // 禁止整个触控层触发浏览器长按菜单/复制气泡
     const layer = this.root.querySelector('.mc-layer') as HTMLElement | null;
     if (layer) {
       layer.addEventListener('contextmenu', (e) => e.preventDefault());
       layer.addEventListener('selectstart', (e) => e.preventDefault());
-      layer.addEventListener('touchstart', (e) => {
-        if ((e.target as HTMLElement).closest('button, .mc-joystick')) e.preventDefault();
-      }, { passive: false });
+      layer.addEventListener(
+        'touchstart',
+        (e) => {
+          if ((e.target as HTMLElement).closest('button, .mc-joystick')) e.preventDefault();
+        },
+        { passive: false }
+      );
     }
     this.bindJoystick();
     this.bindButtons();
@@ -202,9 +385,8 @@ export class MobileControlsView {
       } catch {
         // ignore
       }
-      if (reposition && zone) {
+      if (reposition && zone && !stick.classList.contains('custom-pos')) {
         const isRot = document.documentElement.classList.contains('force-landscape');
-        const zr = zone.getBoundingClientRect();
         const sr = stick.getBoundingClientRect();
         const baseCx = sr.left + sr.width / 2;
         const baseCy = sr.top + sr.height / 2;
@@ -212,8 +394,10 @@ export class MobileControlsView {
         const rawDy = e.clientY - baseCy;
         const lx = isRot ? rawDy : rawDx;
         const ly = isRot ? -rawDx : rawDy;
-        const clampX = Math.max(-42, Math.min(zr.width * 0.48, lx));
-        const clampY = Math.max(-zr.height * 0.46, Math.min(28, ly));
+        const zw = zone.clientWidth;
+        const zh = zone.clientHeight;
+        const clampX = Math.max(-42, Math.min(zw * 0.48, lx));
+        const clampY = Math.max(-zh * 0.46, Math.min(28, ly));
         stick.style.transform = `translate(${clampX}px, ${clampY}px)`;
         this.stickOrigin = { x: e.clientX, y: e.clientY };
       } else {
@@ -234,12 +418,11 @@ export class MobileControlsView {
       if (e.pointerId !== this.stickPointerId) return;
       this.stickPointerId = null;
       stick.classList.remove('active');
-      stick.style.transform = '';
+      if (!stick.classList.contains('custom-pos')) stick.style.transform = '';
       knob.style.transform = 'translate(0px, 0px)';
       this.actions.onMove(0, 0);
     };
 
-    // 直接拖摇杆 或 点左半屏空白区域自动跟随浮现摇杆！
     stick.addEventListener('pointerdown', (e) => startStick(e, false));
     stick.addEventListener('pointermove', moveStick);
     stick.addEventListener('pointerup', endStick);
@@ -256,7 +439,6 @@ export class MobileControlsView {
   private updateStick(clientX: number, clientY: number, knob: HTMLElement, maxR: number): void {
     const rawDx = clientX - this.stickOrigin.x;
     const rawDy = clientY - this.stickOrigin.y;
-    // 若 #app 被 CSS 顺时针旋转 90deg 强制横屏，将物理触控偏移逆变换回横屏逻辑坐标
     const isRotated = document.documentElement.classList.contains('force-landscape');
     let dx = isRotated ? rawDy : rawDx;
     let dy = isRotated ? -rawDx : rawDy;
@@ -267,8 +449,8 @@ export class MobileControlsView {
     }
     knob.style.transform = `translate(${dx}px, ${dy}px)`;
     const nx = dx / maxR;
-    const ny = -dy / maxR; // 向上推为前进 +1
-    const dead = 0.14;
+    const ny = -dy / maxR;
+    const dead = this.currentDeadzone;
     this.actions.onMove(Math.abs(ny) < dead ? 0 : ny, Math.abs(nx) < dead ? 0 : nx);
   }
 

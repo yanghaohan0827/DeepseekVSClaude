@@ -1143,7 +1143,7 @@ html, body, #app {
   max-height: 90dvh;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  touch-action: pan-y;
+  touch-action: pan-x pan-y;
   overscroll-behavior: contain;
   padding: 20px 22px;
   background: rgba(10, 18, 36, 0.92);
@@ -1152,7 +1152,24 @@ html, body, #app {
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7);
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(103, 231, 255, 0.55) transparent;
+}
+
+.sub-panel::-webkit-scrollbar,
+.settings-list::-webkit-scrollbar,
+.rec-history::-webkit-scrollbar,
+.ml-grid::-webkit-scrollbar {
+  width: 5px;
+}
+
+.sub-panel::-webkit-scrollbar-thumb,
+.settings-list::-webkit-scrollbar-thumb,
+.rec-history::-webkit-scrollbar-thumb,
+.ml-grid::-webkit-scrollbar-thumb {
+  background: rgba(103, 231, 255, 0.5);
+  border-radius: 99px;
 }
 
 .sub-panel.narrow {
@@ -1599,13 +1616,29 @@ html, body, #app {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  overscroll-behavior: contain;
+  padding-right: 2px;
+}
+
+.ml-grid {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  overscroll-behavior: contain;
+  min-height: 0;
 }
 
 .setting-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 10px 14px;
   padding: 12px 14px;
   border-radius: 10px;
   background: rgba(16, 28, 56, 0.68);
@@ -1898,7 +1931,7 @@ html, body, #app {
   display: grid;
   grid-template-columns: repeat(3, 56px);
   grid-template-rows: repeat(2, 56px);
-  gap: 8px;
+  gap: var(--mc-gap, 8px);
   pointer-events: auto;
 }
 
@@ -1944,6 +1977,20 @@ html, body, #app {
 .mc-btn.pressed {
   transform: scale(0.9);
   filter: brightness(1.3);
+}
+
+.mc-btn.custom-pos,
+.mc-mini.custom-pos,
+.mc-joystick.custom-pos,
+.mc-skills.custom-pos {
+  position: fixed !important;
+  margin: 0 !important;
+  z-index: 38;
+}
+
+.mc-btn.custom-pos.pressed,
+.mc-mini.custom-pos.pressed {
+  transform: translate(-50%, -50%) scale(calc(var(--mc-scale, 1) * 0.9)) !important;
 }
 
 /* ====== 移动端与窄屏响应式适配 ====== */
@@ -2222,10 +2269,35 @@ html.force-landscape #app {
   overflow: hidden;
 }
 
-/* 强制横屏下，所有视口相对 UI 改为基于旋转后的容器百分比 */
-html.force-landscape .sub-panel {
+/* 强制横屏下，所有视口相对 UI 改为基于旋转后的容器百分比，且彻底解锁横竖滚动 */
+html.force-landscape .sub-panel,
+html.force-landscape .sub-panel.wide,
+html.force-landscape .sub-panel.narrow {
   max-height: 92% !important;
+  width: 94% !important;
   max-width: 94% !important;
+  padding: 12px 14px !important;
+  touch-action: pan-x pan-y !important;
+  overflow-y: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+
+html.force-landscape input[type='range'] {
+  touch-action: auto;
+}
+
+html.force-landscape .settings-list,
+html.force-landscape .ml-grid,
+html.force-landscape .rec-history,
+html.force-landscape .pause-menu {
+  overflow-y: auto !important;
+  touch-action: pan-x pan-y !important;
+  -webkit-overflow-scrolling: touch !important;
+  overscroll-behavior: contain !important;
+}
+
+html.force-landscape .sub-header {
+  flex-shrink: 0;
 }
 
 html.force-landscape .mc-skills {
@@ -2962,5 +3034,170 @@ html.force-landscape .mc-btn {
   letter-spacing: 0.14em;
   pointer-events: none;
   z-index: 40;
+}
+
+/* ====== 手机滑块大拇指易拖优化 ====== */
+input[type='range'] {
+  min-height: 28px;
+  touch-action: pan-x;
+  cursor: pointer;
+}
+
+input[type='range']::-webkit-slider-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #67e7ff;
+  border: 2px solid #fff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+}
+
+/* ====== 全屏拖拽自定义按键位置编辑器 ====== */
+.mc-editor {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 10, 24, 0.62);
+  backdrop-filter: blur(3px);
+  pointer-events: auto;
+  z-index: 80;
+  touch-action: none;
+  background-image:
+    linear-gradient(rgba(130, 195, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(130, 195, 255, 0.08) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.mc-ed-toolbar {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(10, 20, 44, 0.92);
+  border: 1.5px solid rgba(103, 231, 255, 0.6);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.6);
+  white-space: nowrap;
+  z-index: 85;
+}
+
+.mc-ed-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: #e6f3ff;
+  margin-right: 4px;
+}
+
+.mc-ed-btn {
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.1);
+  color: #e6f2ff;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.mc-ed-btn.primary {
+  border-color: #ffd85b;
+  background: linear-gradient(135deg, #ffb43a, #ff7a2b);
+  color: #1c0c00;
+}
+
+.mc-ed-item {
+  position: fixed;
+  transform: translate(-50%, -50%) scale(var(--ed-scale, 1));
+  opacity: var(--ed-opacity, 0.9);
+  border: 2px dashed #ffd85b;
+  background: rgba(16, 36, 76, 0.78);
+  color: #fff;
+  font-weight: 900;
+  font-size: 11px;
+  line-height: 1.15;
+  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  touch-action: none;
+  box-shadow: 0 0 14px rgba(255, 216, 91, 0.35);
+}
+
+.mc-ed-item.dragging {
+  cursor: grabbing;
+  border-style: solid;
+  border-color: #67e7ff;
+  background: rgba(28, 86, 152, 0.9);
+  box-shadow: 0 0 22px rgba(103, 231, 255, 0.8);
+  z-index: 90;
+}
+
+.mc-ed-item.ed-stick {
+  width: 108px;
+  height: 108px;
+  border-radius: 50%;
+  font-size: 13px;
+}
+
+.mc-ed-item.ed-btn {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+}
+
+.mc-ed-item.ed-btn.ed-j { border-color: #67e7ff; }
+.mc-ed-item.ed-btn.ed-k { border-color: #ff9c3b; }
+.mc-ed-item.ed-btn.ed-l { border-color: #ffd85b; }
+
+.mc-ed-item.ed-mini {
+  min-width: 52px;
+  height: 36px;
+  padding: 0 8px;
+  border-radius: 10px;
+}
+
+.mc-ed-item.ed-skills {
+  width: 210px;
+  height: 44px;
+  border-radius: 10px;
+  font-size: 12px;
+}
+
+/* 保证手机矮横屏设置页同样可流畅滚到底部 */
+@media (max-height: 520px), (max-width: 960px) and (orientation: landscape) {
+  .sub-panel {
+    max-height: 92dvh;
+    padding: 12px 14px;
+    gap: 10px;
+    overflow: hidden;
+  }
+
+  .sub-panel .sub-header,
+  .sub-panel .set-tabs,
+  .sub-panel .ml-tabs,
+  .sub-panel .ml-forms {
+    flex-shrink: 0;
+  }
+
+  .sub-panel .mode-cards,
+  .sub-panel .rec-summary,
+  .sub-panel .rec-history {
+    overflow-y: auto;
+    min-height: 0;
+    touch-action: pan-x pan-y;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .sub-panel .rec-history {
+    max-height: 150px;
+  }
+
+  .mc-pad {
+    gap: var(--mc-gap, 6px);
+  }
 }
 

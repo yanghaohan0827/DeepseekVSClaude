@@ -478,13 +478,17 @@ export class SparkingEngine {
   }
 
   public setTouchLayout(patch: Partial<TouchLayout>): void {
-    this.touchLayout = { ...this.touchLayout, ...patch };
+    this.touchLayout = {
+      ...this.touchLayout,
+      ...patch,
+      positions: patch.positions ? { ...patch.positions } : { ...this.touchLayout.positions },
+    };
     saveTouchLayout(this.touchLayout);
     this.emitHud();
   }
 
   public resetTouchLayout(): void {
-    this.touchLayout = { ...DEFAULT_TOUCH_LAYOUT };
+    this.touchLayout = { ...DEFAULT_TOUCH_LAYOUT, positions: {} };
     saveTouchLayout(this.touchLayout);
     this.sound.playUI();
     this.emitHud();
@@ -3944,6 +3948,13 @@ export class SparkingEngine {
     };
   }
 
+  public getTouchEditorConfig(): { touchLayout: TouchLayout; keyBindings: KeyBindings } {
+    return {
+      touchLayout: { ...this.touchLayout, positions: { ...this.touchLayout.positions } },
+      keyBindings: { ...this.keyBindings },
+    };
+  }
+
   private emitHud(): void {
     if (!this.fighters) return;
     const p = this.player;
@@ -3985,7 +3996,7 @@ export class SparkingEngine {
       kiPopupKey: this.kiPopupKey,
       previewForms: { ...this.previewForms },
       keyBindings: { ...this.keyBindings },
-      touchLayout: { ...this.touchLayout },
+      touchLayout: { ...this.touchLayout, positions: { ...this.touchLayout.positions } },
       mapId: this.mapId,
       destructionPct: Math.round(this.arena.destructionPct * 100),
       battleStats: this.finalBattleStats,
