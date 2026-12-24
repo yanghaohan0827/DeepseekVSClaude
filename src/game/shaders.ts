@@ -550,7 +550,7 @@ export function createOutlineMaterial(profile: FighterProfile, thickness = 0.016
 }
 
 /**
- * 燃烧能量气焰 Shader（龙珠标志性火焰状包身气场！）
+ * 燃烧能量气焰 Shader（火焰状包身气场！）
  */
 export function createAuraShellMaterial(profile: FighterProfile): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({

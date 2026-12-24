@@ -122,7 +122,7 @@ const haikuSkills: SkillDef[] = [
       ],
       sfx: ['whoosh_light', 'chime_short'],
     },
-    designNote: '对应 BT3「残像拳」：10s 内自动闪避 5 次非终极攻击，每次扣 15 Ki，Ki 不足则不触发。',
+    designNote: '残影闪避战术：10s 内自动闪避 5 次非终极攻击，每次扣 15 Ki，Ki 不足则不触发。',
   },
   {
     id: 'HAIKU_B1_FLASH',
@@ -147,7 +147,7 @@ const haikuSkills: SkillDef[] = [
       ],
       sfx: ['flash_white', 'voice_kireji'],
     },
-    designNote: '对应 BT3「太阳拳」：前方 70° 锥形 25m 致盲 2.5s——丢失锁定、屏幕白化、光束直线射出无法追瞄。背对/瞬移中可规避。',
+    designNote: '强光致盲战术：前方 70° 锥形 25m 致盲 2.5s——丢失锁定、屏幕白化、光束直线射出无法追瞄。背对/瞬移中可规避。',
   },
   {
     id: 'HAIKU_B2_RAY',
@@ -276,7 +276,7 @@ const sonnetSkills: SkillDef[] = [
       ],
       sfx: ['metronome_tick', 'counter_flash'],
     },
-    designNote: '对应 BT3「野性直觉」：1.6s 内自动反制下一次近战或突进乱舞起手；对气功弹 / 光束无效。',
+    designNote: '自动反制战术：1.6s 内自动反制下一次近战或突进乱舞起手；对气功弹 / 光束无效。',
   },
   {
     id: 'SONNET_B1_VOLTA',
@@ -306,7 +306,7 @@ const sonnetSkills: SkillDef[] = [
       ],
       sfx: ['power_up_burst', 'voice_volta'],
     },
-    designNote: '对应 BT3「Max Power」：瞬间 Ki 满 5 格并直接进入 Sparking。与「再变身 opus（2 珠）」构成气珠二选一博弈。',
+    designNote: '瞬时满气爆气：瞬间 Ki 满 5 格并直接进入 Sparking。与「再变身 opus（2 珠）」构成气珠二选一博弈。',
   },
   {
     id: 'SONNET_B2_LANCE',
@@ -451,7 +451,7 @@ const opusSkills: SkillDef[] = [
       ],
       sfx: ['explosive_wave'],
     },
-    designNote: '对应 BT3「爆裂冲击波」：7m 球形，推开效果无视防御（伤害可防）。可在防御中发动作为破连/脱困手段，不可在受击硬直中使用。',
+    designNote: '范围爆裂震飞：7m 球形，推开效果无视防御（伤害可防）。可在防御中发动作为破连/脱困手段，不可在受击硬直中使用。',
   },
   {
     id: 'OPUS_B2_CANNON',
@@ -570,7 +570,7 @@ const fableSkills: SkillDef[] = [
       ],
       sfx: ['page_turn', 'clock_stop'],
     },
-    designNote: '对应 BT3 古尔多「时间停止」：18m 内冻结敌人与其飞行物 1.8s；冻结中所受伤害 ×0.7，累计 120 伤害提前解冻；20s 内置冷却防锁死。',
+    designNote: '时间停止战术：18m 内冻结敌人与其飞行物 1.8s；冻结中所受伤害 ×0.7，累计 120 伤害提前解冻；20s 内置冷却防锁死。',
   },
   {
     id: 'FABLE_B1_RETCON',

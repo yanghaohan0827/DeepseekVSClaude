@@ -4060,7 +4060,7 @@ export class SparkingEngine {
       return;
     }
 
-    // 经典《龙珠 Z：电光火石 3》过肩追尾锁定镜头！（大地图远距适度拉远 + 追击瞬移微拉镜）
+    // 经典 3D 过肩追尾锁定镜头！（大地图远距适度拉远 + 追击瞬移微拉镜）
     const toEnemy = e.pos.clone().sub(p.pos).setY(0);
     const dist = Math.max(2, toEnemy.length());
     toEnemy.normalize();

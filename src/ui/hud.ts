@@ -110,8 +110,8 @@ export class HudView {
   public showLoading(pct: number, label: string, canRetry = false): void {
     this.root.innerHTML = `
       <div class="loading-screen">
-        <div class="title-kicker">SPARKING! AI ARENA</div>
-        <h1 class="game-title" style="font-size:clamp(32px,6vw,52px);">AI 电光火石</h1>
+        <div class="title-kicker">AI BRAWL ARENA</div>
+        <h1 class="game-title" style="font-size:clamp(32px,6vw,52px);">AI 大乱斗</h1>
         <div class="loading-sub" style="text-align:center;max-width:86vw;line-height:1.5;">${label}</div>
         <div class="loading-bar">
           <div class="loading-bar-fill" style="width:${Math.min(100, Math.max(0, pct))}%"></div>
@@ -384,8 +384,8 @@ export class HudView {
     this.root.innerHTML = `
       <div class="page-overlay page-title" id="title-tap">
         <div class="title-hero">
-          <div class="title-kicker">DRAGON-STYLE · 3D ARENA FIGHTER</div>
-          <h1 class="game-title">AI 电光火石</h1>
+          <div class="title-kicker">3D ARENA FIGHTER · AI BRAWL</div>
+          <h1 class="game-title">AI 大乱斗</h1>
           <div class="title-sub-line">星芒 × 深海 × 银翼</div>
         </div>
         <div class="press-start-wrap">
@@ -402,14 +402,14 @@ export class HudView {
     window.addEventListener('keydown', this.titleKeyHandler);
   }
 
-  /** 2) 主菜单页（BT3 经典斜切竖排导航，右侧留给 3D 舞台） */
+  /** 2) 主菜单页（斜切竖排导航，右侧留给 3D 舞台） */
   private renderHomePage(snap: HudSnapshot): void {
     this.root.innerHTML = `
       <div class="page-overlay page-home">
         <div class="home-left">
           <div class="home-brand">
-            <div class="title-kicker">SPARKING! AI ARENA</div>
-            <div class="home-logo">AI 电光火石</div>
+            <div class="title-kicker">AI BRAWL ARENA</div>
+            <div class="home-logo">AI 大乱斗</div>
           </div>
 
           <nav class="bt3-menu-list">
@@ -806,7 +806,7 @@ export class HudView {
         <div class="sub-panel wide">
           <div class="sub-header">
             <button class="back-chip" id="ml-back">‹ 返回</button>
-            <h2>BT3 招式图鉴</h2>
+            <h2>招式图鉴</h2>
           </div>
 
           <div class="ml-tabs">

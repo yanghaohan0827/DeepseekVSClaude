@@ -3,7 +3,7 @@ import type { AudioSettings } from './types';
 
 /**
  * 程序化 Web Audio 战斗音效 + 双轨动态 BGM 引擎
- * 零外部音频文件依赖，还原《龙珠 Z：电光火石 3》经典音效质感：
+ * 零外部音频文件依赖，打造爽快 3D 动漫格斗音效质感：
  * 瞬移“咻”、重击爆响、气弹、蓄气嗡鸣、爆气 Sparking、光束炮、对波轰鸣、蒸馏、KO、
  * 以及常态/Sparking! 自动切换的合成器摇滚格斗 BGM 与独立音量控制。
  */
@@ -317,7 +317,7 @@ export class SoundEngine {
     thump.stop(now + 0.26);
   }
 
-  /** 经典龙珠瞬移 "咻!" */
+  /** 高速瞬移 "咻!" */
   public playVanish(): void {
     const ctx = this.ready();
     if (!ctx) return;
