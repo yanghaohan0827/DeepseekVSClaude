@@ -1,0 +1,360 @@
+/**
+ * 程序化 Web Audio 战斗音效引擎
+ * 零外部音频文件依赖，还原《龙珠 Z：电光火石 3》经典音效质感：
+ * 瞬移“咻”、重击爆响、气弹、蓄气嗡鸣、爆气 Sparking、光束炮、对波轰鸣、KO。
+ */
+export class SoundEngine {
+  private ctx: AudioContext | null = null;
+  private noiseBuffer: AudioBuffer | null = null;
+  private chargeOsc: OscillatorNode | null = null;
+  private chargeGain: GainNode | null = null;
+  private beamOsc: OscillatorNode | null = null;
+  private beamGain: GainNode | null = null;
+  public muted = false;
+
+  public unlock(): void {
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtx) return;
+      this.ctx = new AudioCtx();
+      this.createNoiseBuffer();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+  }
+
+  public toggleMute(): boolean {
+    this.muted = !this.muted;
+    if (this.muted) {
+      this.stopCharge();
+      this.stopBeam();
+    }
+    return this.muted;
+  }
+
+  private createNoiseBuffer(): void {
+    if (!this.ctx) return;
+    const len = this.ctx.sampleRate * 1.5;
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buf;
+  }
+
+  private ready(): AudioContext | null {
+    if (this.muted || !this.ctx || this.ctx.state !== 'running') return null;
+    return this.ctx;
+  }
+
+  public playHit(heavy = false): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // Punch sub thump
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = heavy ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(heavy ? 185 : 240, now);
+    osc.frequency.exponentialRampToValueAtTime(heavy ? 36 : 58, now + (heavy ? 0.24 : 0.1));
+    g.gain.setValueAtTime(heavy ? 0.34 : 0.2, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.26 : 0.12));
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + (heavy ? 0.28 : 0.13));
+
+    // Crisp noise slap
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(heavy ? 950 : 1800, now);
+      filter.Q.value = heavy ? 0.8 : 1.5;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(heavy ? 0.3 : 0.16, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.18 : 0.07));
+      src.connect(filter).connect(ng).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + (heavy ? 0.2 : 0.08));
+    }
+  }
+
+  public playGuard(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(420, now);
+    osc.frequency.exponentialRampToValueAtTime(160, now + 0.09);
+    g.gain.setValueAtTime(0.12, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.11);
+  }
+
+  /** 经典龙珠瞬移 "咻!" */
+  public playVanish(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1800, now);
+    osc.frequency.exponentialRampToValueAtTime(190, now + 0.14);
+    g.gain.setValueAtTime(0.22, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.17);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.setValueAtTime(2200, now);
+      filter.frequency.exponentialRampToValueAtTime(500, now + 0.13);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.18, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      src.connect(filter).connect(ng).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.15);
+    }
+  }
+
+  public playDash(): void {
+    const ctx = this.ready();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(320, now);
+    filter.frequency.exponentialRampToValueAtTime(1400, now + 0.12);
+    filter.frequency.exponentialRampToValueAtTime(420, now + 0.28);
+    filter.Q.value = 1.1;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.18, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    src.connect(filter).connect(g).connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.32);
+  }
+
+  public playKiBlast(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(980, now);
+    osc.frequency.exponentialRampToValueAtTime(260, now + 0.11);
+    g.gain.setValueAtTime(0.11, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
+  public playSuperCharge(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc2.type = 'sine';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(620, now + 0.55);
+    osc2.frequency.setValueAtTime(280, now);
+    osc2.frequency.exponentialRampToValueAtTime(1240, now + 0.55);
+    g.gain.setValueAtTime(0.02, now);
+    g.gain.linearRampToValueAtTime(0.17, now + 0.42);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+    osc.connect(g);
+    osc2.connect(g);
+    g.connect(ctx.destination);
+    osc.start(now);
+    osc2.start(now);
+    osc.stop(now + 0.65);
+    osc2.stop(now + 0.65);
+  }
+
+  public playSparkingBurst(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(90, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.18);
+    osc.frequency.exponentialRampToValueAtTime(110, now + 0.65);
+    g.gain.setValueAtTime(0.28, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.72);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(2400, now);
+      filter.frequency.exponentialRampToValueAtTime(280, now + 0.6);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.26, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+      src.connect(filter).connect(ng).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.68);
+    }
+  }
+
+  public startCharge(): void {
+    const ctx = this.ready();
+    if (!ctx || this.chargeOsc) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(105, now);
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(600, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.09, now + 0.12);
+    osc.connect(filter).connect(g).connect(ctx.destination);
+    osc.start(now);
+    this.chargeOsc = osc;
+    this.chargeGain = g;
+  }
+
+  public updateChargePitch(kiNorm: number): void {
+    if (!this.chargeOsc || !this.ctx) return;
+    this.chargeOsc.frequency.setTargetAtTime(105 + kiNorm * 195, this.ctx.currentTime, 0.05);
+  }
+
+  public stopCharge(): void {
+    if (!this.chargeOsc || !this.chargeGain || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.chargeOsc;
+    const g = this.chargeGain;
+    this.chargeOsc = null;
+    this.chargeGain = null;
+    g.gain.setTargetAtTime(0.0001, now, 0.04);
+    try {
+      osc.stop(now + 0.15);
+    } catch {
+      // ignore
+    }
+  }
+
+  public startBeam(): void {
+    const ctx = this.ready();
+    if (!ctx || this.beamOsc) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(128, now);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(560, now);
+    filter.Q.value = 0.7;
+    g.gain.setValueAtTime(0.01, now);
+    g.gain.linearRampToValueAtTime(0.22, now + 0.08);
+    osc.connect(filter).connect(g).connect(ctx.destination);
+    osc.start(now);
+    this.beamOsc = osc;
+    this.beamGain = g;
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.22, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.85);
+      src.connect(ng).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.88);
+    }
+  }
+
+  public stopBeam(): void {
+    if (!this.beamOsc || !this.beamGain || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.beamOsc;
+    const g = this.beamGain;
+    this.beamOsc = null;
+    this.beamGain = null;
+    g.gain.setTargetAtTime(0.0001, now, 0.06);
+    try {
+      osc.stop(now + 0.22);
+    } catch {
+      // ignore
+    }
+  }
+
+  public playExplosion(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(120, now);
+    osc.frequency.exponentialRampToValueAtTime(24, now + 0.55);
+    g.gain.setValueAtTime(0.4, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.62);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1800, now);
+      filter.frequency.exponentialRampToValueAtTime(160, now + 0.65);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.32, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.7);
+      src.connect(filter).connect(ng).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.72);
+    }
+  }
+
+  public playUI(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(660, now);
+    osc.frequency.exponentialRampToValueAtTime(990, now + 0.06);
+    g.gain.setValueAtTime(0.1, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+}

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#0a162d" />
+    <title>AI 电光火石：星芒 VS 深海</title>
+  </head>
+  <body style="margin:0;background:#0a1428;color:#fff;">
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+      <!-- 动态速度线叠加层 -->
+      <canvas id="fx-canvas"></canvas>
+      <!-- 对波/爆气全屏闪光层 -->
+      <div id="screen-flash"></div>
+      <!-- UI HUD 由 src/ui/hud.ts 注入与驱动 -->
+      <div id="ui-root"></div>
+      <!-- 手机端多点触控叠加层 -->
+      <div id="mobile-root"></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

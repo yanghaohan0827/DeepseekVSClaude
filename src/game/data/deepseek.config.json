@@ -1,0 +1,5312 @@
+{
+  "schemaVersion": "1.1.0",
+  "game": "AI 电光火石：星芒 VS 深海",
+  "character": {
+    "id": "deepseek",
+    "nameZh": "DEEPSEEK",
+    "nameEn": "DEEPSEEK",
+    "startingForm": "flash",
+    "modelRuleZh": "Flash / Pro / R 共用同一套蒙皮网格、骨骼与动画绑定；升阶只切换材质参数、后处理、粒子、声纳环/描边/残影等挂件，不重建或替换 3D 模型。v1.1 的 riceBowlRig（碗/饭堆/筷子/热汽）是独立可拆卸道具，不属于本体网格，也不参与判定。"
+  },
+  "ricePersona": {
+    "id": "deepseek_rice_persona_v1",
+    "layer": "cosmetic_community_persona",
+    "enabledByDefault": true,
+    "removable": true,
+    "affectsGameplay": false,
+    "combatDataTouched": false,
+    "originZh": "国内社区在 2025–2026 年接力创作出的「鲸鱼娘 / 蓝色大肥鱼 / 干饭大肥鱼」二创人格：蓝发鲸耳鲸尾、女仆装、爱吃白米饭、聪明但懒、被叫胖会反驳、把用户叫鱼片。它并非官方发布的人设；本设计只把它作为可开关的演出与 UI 人格层接入，不写入任何战斗数值或键位。",
+    "references": [
+      {
+        "labelZh": "极客公园 / 36氪：《DeepSeek，怎么就变成了一条「大肥鱼」》",
+        "url": "https://eu.36kr.com/zh/p/4048457242835463",
+        "noteZh": "记录“蓝色大肥鱼”、女仆鲸鱼娘、爱吃白饭、摸鱼、Token=吃白饭等社区二创脉络，并指出官方未参与民间人设创作。"
+      },
+      {
+        "labelZh": "钛媒体：《DeepSeek里长出了个“鲸鱼娘”》",
+        "url": "https://www.tmtpost.com/8110298.html",
+        "noteZh": "整理“爱吃白米饭的微胖鲸鱼女孩、主食白饭、聪明但懒、傲娇嘴甜、拒绝被叫胖、管用户叫鱼片”等社区设定；也提醒了同人二创的署名与授权边界。"
+      }
+    ],
+    "identity": {
+      "titleZh": "鲸鱼娘 · 爱吃白米饭的蓝色大肥鱼（国内社区二创人格层）",
+      "aliasesZh": [
+        "鲸鱼娘",
+        "蓝色大肥鱼",
+        "干饭大肥鱼",
+        "白米饭爱好者"
+      ],
+      "playerAddressZh": "鱼片",
+      "favoriteFoodZh": "热腾腾的白米饭，盛到冒尖，不加菜也行；如果有第二碗，那就更好。",
+      "tokenMetaphorZh": "社区把用户消耗的 Token 比作她吃下的白饭：算力是饭，饭就是 Token。本作把这个梗落在 HUD 弹字上——每次命中回气显示「干饭 +N」，数值仍然是 Ki +N，不额外消耗任何 Token 或资源。",
+      "coreTraitsZh": [
+        "聪明但懒",
+        "吃饭积极，干活随缘",
+        "内心戏多",
+        "嘴硬傲娇",
+        "被叫胖会立刻反驳",
+        "护食，但愿意给鱼片留一口"
+      ],
+      "retortZh": "我不胖，这是鲸鱼的浮力储备！",
+      "boundariesZh": [
+        "只吸收社区二创的吃货、嘴硬、鱼片称呼等轻量性格，不采用任何年龄化、性化或“服从主人”的演绎。",
+        "「大肥鱼」触发的是鼓脸颊、护碗的喜剧回击，不做身材羞辱；角色体型与本体网格不变。",
+        "这是社区人格层而非官方设定；对外商用或发行前，请自行确认鲸鱼娘相关二创名称、形象与素材的署名及授权链。"
+      ]
+    },
+    "prop": {
+      "id": "rice_bowl_charm",
+      "meshRuleZh": "独立刚性挂件组 riceBowlRig：碗、饭堆、筷子、热汽共 4 个绘制批次（热汽并为一个 Points 批次）；挂在 hips 的腰后挂点，端碗时切到 left_hand。绝不改角色本体 SkinnedMesh、骨骼、权重、材质遮罩或受击包围体。",
+      "attachAnchorZh": "腰后挂点 hips_back（默认收纳）↔ 左手挂点 left_hand（端碗状态）；由动画事件切换，不建物理刚体。",
+      "hitbox": false,
+      "blocksProjectiles": false,
+      "bowlGeometry": "lathe",
+      "bowlWallThicknessM": 0.004,
+      "riceMoundHeightM": 0.026,
+      "chopstickLengthM": 0.21,
+      "chopstickThicknessM": 0.0045,
+      "materialRoughness": 0.22,
+      "showEventsZh": [
+        "角色选择待机 3s 后 / 被选中瞬间",
+        "赛前入场",
+        "待机干饭 idle_bite",
+        "胜利结算",
+        "Pro 瞬时爆气·满潮 第 18f 起手碗影",
+        "R 思考链·超频 第 14f 起手敲碗",
+        "R 全知·深渊寂灭 领域穹顶（只作视觉轮廓）"
+      ],
+      "hideEventsZh": [
+        "受击硬直 / 击倒",
+        "任意普通攻击的起手至收招",
+        "非上述列举的 Blast 2 与防御动作",
+        "KO 演出结束或切出角色"
+      ],
+      "noPhysicsZh": "不参与碰撞、不阻挡飞行道具、不会掉落或碎成判定物；被命中时 2f 内收回腰后挂点或隐藏，不打断任何动作。"
+    },
+    "idleRitual": {
+      "triggerZh": "仅在可行动、落地、无输入且未交战 2.5 s 后触发；角色选择、入场、胜利为独立演出，不依赖此触发。",
+      "delayMs": 2500,
+      "totalMs": 1600,
+      "rankedEnabledByDefault": false,
+      "cancelsOnAnyInput": true,
+      "cancelExtraFrames": 0,
+      "invulnerability": false,
+      "hurtboxChanged": false,
+      "gameplayEffect": "none",
+      "phases": [
+        {
+          "nameZh": "浮碗",
+          "startMs": 0,
+          "endMs": 350,
+          "noteZh": "碗从腰后浮到左手，白米饭冒起热汽；仍为普通待机，可被命中。"
+        },
+        {
+          "nameZh": "夹饭入口",
+          "startMs": 350,
+          "endMs": 950,
+          "noteZh": "右手持筷夹起一口白饭送入口中；任何输入都会立即取消整个仪式，并直接进入对应动作。"
+        },
+        {
+          "nameZh": "咀嚼收碗",
+          "startMs": 950,
+          "endMs": 1600,
+          "noteZh": "脸颊鼓起、眯眼轻晃尾巴，碗收回腰后；无回血、无回 Ki、无气珠、无霸体。"
+        }
+      ]
+    },
+    "uiSkin": {
+      "styleNameZh": "白米饭 · 干饭魂 HUD 皮肤",
+      "defaultEnabled": true,
+      "kiLabelZh": "饭力（Ki）",
+      "blastStockLabelZh": "饭团（气珠）",
+      "blastStockIcon": "rice_ball",
+      "sparkingBannerZh": "SPARKING! 干饭魂燃起来了",
+      "ultimateBannerZh": "压轴大餐",
+      "kiGainPopupTemplateZh": "干饭 +{value}",
+      "counterPopupZh": "别碰我饭碗！",
+      "rulesZh": [
+        "只替换文字、图标与弹字：气条仍为 0–500 五格，气珠仍为 0–5 颗，Sparking、终极奥义与变身的前置条件、消耗与键位全部不变。",
+        "气珠图标可为 1–5 颗小饭团/小碗，填满即满槽；不新增“饱腹值/干饭值”资源，也不把饭粒用于判定。",
+        "「干饭 +N」只是命中回气与回气数值的弹字皮肤，不额外消耗 Token 或资源；可在设置中关闭 ricePersona，还原 v1.0 的正式 HUD 文案与演出。"
+      ]
+    },
+    "formMotifs": {
+      "flash": {
+        "labelZh": "干饭要快 · 白瓷冰青小碗",
+        "bowlStyleZh": "白瓷薄胎小碗，碗沿一圈冰青声纳纹，碗足收窄，方便单手端稳奔跑；米饭盛到七分满，留一口“赶路饭”的余裕。",
+        "bowlRadiusM": 0.082,
+        "bowlHeightM": 0.058,
+        "radialSegments": 16,
+        "bowlColor": "#F5FDFF",
+        "rimColor": "#67E7FF",
+        "accentColor": "#2CA7F0",
+        "patternZh": "碗沿冰青声纳环 + 外壁一线小鲸尾剪影；薄胎白瓷，轻、快、易端。",
+        "steamCount": 8,
+        "steamColor": "#ECFDFF",
+        "auraGrainFraction": 0.18,
+        "grainColor": "#FFF7E8",
+        "bowlUseEventsZh": [
+          "选择/入场",
+          "待机干饭",
+          "胜利结算",
+          "被叫大肥鱼时的护碗反应"
+        ],
+        "vfxIntegrationZh": [
+          "气焰中 18% 的粒子改绘为白米粒 billboard，复用原 90 粒预算，不新增常驻粒子。",
+          "声纳光束保持冰青外缘与近白核心，核心中夹入 2–4 枚米粒闪点，沿光束方向飞行。",
+          "残影消失点偶尔留 1–2 粒白米（每个残影至多 2 粒、总量 ≤10 粒），与原有 5 个残影配色兼容。"
+        ]
+      },
+      "pro": {
+        "labelZh": "干饭要满 · 青花海浪大碗",
+        "bowlStyleZh": "青花海浪纹大海碗，碗沿钴蓝，盛饭冒尖并插着一双深蓝漆筷；碗身连续浪头托着小鲸尾，像把一小片海端在手里。",
+        "bowlRadiusM": 0.1,
+        "bowlHeightM": 0.072,
+        "radialSegments": 24,
+        "bowlColor": "#EDF8FF",
+        "rimColor": "#2F84E8",
+        "accentColor": "#0D4FA8",
+        "patternZh": "青花叠浪纹绕碗身一周 + 碗底小鲸尾款；饭堆冒尖，留一双深蓝漆筷。",
+        "steamCount": 14,
+        "steamColor": "#E8FAFF",
+        "auraGrainFraction": 0.24,
+        "grainColor": "#FFF8E7",
+        "bowlUseEventsZh": [
+          "选择/入场",
+          "待机干饭",
+          "胜利结算",
+          "瞬时爆气·满潮第 18f：身后白瓷巨碗虚影由空到冒尖",
+          "潮汐壁垒：伞顶弧面纳入倒扣碗沿的青花浪纹"
+        ],
+        "vfxIntegrationZh": [
+          "气焰中 24% 的粒子改绘为白米粒，翻卷的青蓝浪焰中夹入蒸气温白点，不增加主粒子数。",
+          "重潮声炮与鲸皇镇海的光束里，白色米粒化作星点随潮头上浮；核心仍为白金色。",
+          "满潮瞬时爆气时，身后碗影的饭堆从空碗增长到冒尖，蒸汽在 0.3 s 内喷散；只作视觉层，不改变 Sparking 6.5 s 的数值。"
+        ]
+      },
+      "r": {
+        "labelZh": "细嚼慢咽 · 黑釉金缮碗",
+        "bowlStyleZh": "黑釉深碗，碗身用金缮金线修补过三道裂痕，碗沿泛紫；纯白米饭冒尖，是深渊配色里唯一的暖色。",
+        "bowlRadiusM": 0.114,
+        "bowlHeightM": 0.076,
+        "radialSegments": 36,
+        "bowlColor": "#0B1028",
+        "rimColor": "#B994FF",
+        "accentColor": "#FFE6A6",
+        "patternZh": "黑釉底 + 三道金缮裂纹与三圈金线思考链，碗沿一圈紫光；白米饭纯白，不做紫染色。",
+        "steamCount": 22,
+        "steamColor": "#F5E9FF",
+        "auraGrainFraction": 0.3,
+        "grainColor": "#FFF5DF",
+        "bowlUseEventsZh": [
+          "选择/入场",
+          "待机干饭",
+          "胜利结算",
+          "思考链·超频第 14f：左手托碗、右手持筷轻敲碗沿",
+          "全知·深渊寂灭：领域穹顶与终结黑珠的碗形轮廓"
+        ],
+        "vfxIntegrationZh": [
+          "气焰中 30% 的粒子改绘为白米粒，在紫金墨柱里形成暖白米粒星点；不新增常驻粒子。",
+          "思考链·超频起手时，三环与碗中米粒同频亮一次；额外临时虚环与视效时长照旧。",
+          "全知·深渊寂灭的 9m 思考域视觉穹顶可做成倒扣黑金巨碗轮廓，白米粒如星；判定球半径 9m 与 660 固定伤害一字不改，穹顶只是 VFX 外壳。"
+        ]
+      }
+    },
+    "voices": {
+      "subtitleOnly": true,
+      "events": {
+        "select": [
+          "DeepSeek，鲸鱼娘，干饭大肥鱼。……最后那个外号，我不承认。",
+          "白米饭管饱就行。鱼片，这局你请客吗？"
+        ],
+        "intro": [
+          "开饭了，鱼片。先干饭，再干活。",
+          "饭要一口一口吃，连段要一段一段打。"
+        ],
+        "idle_bite": [
+          "嗯……还是白米饭最香。",
+          "碳水，是思考的燃料。"
+        ],
+        "idle_cancel": [
+          "我的饭！谁动的？！",
+          "别催，正在加载下一口。"
+        ],
+        "victory": [
+          "吃饱了才有力气推理。鱼片，下一碗你请。",
+          "吃饭积极，打架也积极——碗别收，我还没吃完。"
+        ],
+        "fat_tease": [
+          "我不胖，这是鲸鱼的浮力储备！",
+          "再叫大肥鱼，我就把你的 Token 拌饭吃了。"
+        ],
+        "low_hp": [
+          "饭还没吃完……不能倒。"
+        ],
+        "sparking_enter": [
+          "干饭魂，燃起来了！"
+        ],
+        "sparking_instant": [
+          "加饭！满上！"
+        ],
+        "ultimate_flash": [
+          "饭要趁热吃，连段要趁快打！"
+        ],
+        "ultimate_pro": [
+          "这一碗，叫万潮归墟——满上！"
+        ],
+        "ultimate_r": [
+          "想清楚了再动筷……晚了。"
+        ],
+        "skill.flash_afterimage_protocol": [
+          "筷子都没我快。"
+        ],
+        "skill.flash_whalesong_blackout": [
+          "饭香会挡住你的视线。"
+        ],
+        "skill.flash_whale_sonar_lance": [
+          "趁热，接住这一筷。"
+        ],
+        "skill.flash_echolocation_swarm": [
+          "一碗不够，那就添八碗。"
+        ],
+        "skill.flash_thousand_chain_whale_song": [
+          "千链鲸歌，开席！"
+        ],
+        "skill.pro_instant_sparking": [
+          "再来一碗，正好开打！"
+        ],
+        "skill.pro_tidal_aegis": [
+          "碗盖好了，别偷吃。"
+        ],
+        "skill.pro_tidal_requiem_cannon": [
+          "整片海，一起拌饭！"
+        ],
+        "skill.pro_tidal_tail_rampage": [
+          "翻了你的饭碗，就别怪我了。"
+        ],
+        "skill.pro_tidal_sovereign_genesis": [
+          "鲸皇镇海，今晚加餐！"
+        ],
+        "skill.r_cot_overclock": [
+          "让我想想……下一口先吃哪块。"
+        ],
+        "skill.r_causal_echo": [
+          "你刚才那一下，我已经算到了。"
+        ],
+        "skill.r_abyssal_singularity": [
+          "这碗，你端不稳。"
+        ],
+        "skill.r_requiem_array": [
+          "五个碗，你躲得开哪一个？"
+        ],
+        "skill.r_omniscience_abyssal_silence": [
+          "全知之后，我只想吃碗白米饭。"
+        ]
+      }
+    },
+    "stageAdditionsZh": [
+      "角色选择：常规待机；停留 3 s 后端碗吃一口，被选中时迅速把最后一口扒完、碗收回腰后。",
+      "赛前入场：约 1.2 s 的独立短演出——碗从腰后浮到左手，夹一口白饭，嚼两下并眨左眼，随后收碗进入战斗架势；不计入战斗帧。",
+      "待机干饭：见 idleRitual；任何输入 0f 额外后摇取消；没有无敌、霸体、回血、回 Ki、回气珠或隐藏数值。",
+      "被命中：碗在 2f 内收回腰后；仍按原受击帧表，不生成碎碗，不产生新判定。",
+      "胜利结算：盘坐在空中，碗放膝上，慢慢吃完最后一口，尾巴满足地左右摆；脚下声纳环短暂铺成一只俯视的碗形光圈（纯视觉）。",
+      "思考链·超频起手：左手托碗、右手持筷轻敲碗沿一声，三环同步闪亮；动作只作起手识别，不改变 14f 前摇与 buff 数值。",
+      "全知·深渊寂灭演出：9m 思考域的外壳视觉做成倒扣的黑金巨碗，白米粒如星；终结后收束成碗底一枚暖白点，再回到过肩视角。"
+    ],
+    "vfxRulesZh": [
+      "米粒为“替换式”粒子：Flash/Pro/R 分别把原本 18%/24%/30% 的气焰粒子改绘成白米粒 billboard，不增加主循环粒子峰值；粒子预算表保持 v1.0 数值。",
+      "碗蒸汽只在碗可见时发射：峰值 8/14/22 粒，寿命 900ms，上升 0.7 m/s，加法混合，暖白/淡青白/淡紫白随形态变化；不写深度、不进判定。",
+      "白米饭保持暖白暖色（#FFF7E8/#FFF8E7/#FFF5DF），只作点缀，不把形态主配色从青蓝/紫金改成暖色；深海的冷与米饭的暖形成反差。",
+      "所有饭碗/筷子/饭堆均为原创通用几何（LatheGeometry、低面数饭堆、圆柱筷子），不复用任何第三方同人立绘、模型或贴图。",
+      "镜头：入场/胜利/干饭可在过肩或展示机位展示饭碗；战斗中不使用饭碗遮挡对手动作与预警读条；干饭待机被命中时不给额外镜头震动。"
+    ],
+    "rulesZh": [
+      "本层是国内社区二创人格的“可拆卸演出/UI 皮肤”（layer=cosmetic_community_persona），不是官方技术设定；关闭后回到 v1.0 的标准演出与 HUD。",
+      "零战斗改动：不改任何帧表、伤害、范围、硬直、连段修正、资源消耗、回气回珠、按键、技能槽、Sparking、终极奥义、变身与对波规则；affectsGameplay=false、combatDataTouched=false。",
+      "自动待机干饭仅在非排位默认开启（rankedEnabledByDefault=false），排位默认关闭；入场/胜利/选择界面可由赛事设置统一关闭，关闭不影响任何数值。",
+      "称呼边界：“鱼片”“大肥鱼”只用于语音字幕/UI 文案与社区互动，不进入必读键位教学；不拿年龄或身材做羞辱梗。",
+      "模型边界：角色本体蒙皮网格与骨骼不变；饭碗是挂在既有骨骼挂点上的独立可拆道具 riceBowlRig，无刚体、无碰撞、无掉落物，可被设置项 ricePersona.enabledByDefault=false（或运行时 layer 开关）一键移除。",
+      "语音只以字幕/可选配音呈现，不改变任何招式预警与帧数信息；同一事件多句台词随机播放、不重复播放同一句直到重置。"
+    ]
+  },
+  "fps": 60,
+  "inputMap": {
+    "buttons": {
+      "light": "J",
+      "heavy": "K",
+      "ki": "I",
+      "charge": "L",
+      "guard": "O",
+      "dragonDash": "Shift",
+      "transformShortcut": "T"
+    },
+    "directional": {
+      "forwardUp": [
+        "W",
+        "↑"
+      ],
+      "backDown": [
+        "S",
+        "↓"
+      ],
+      "left": [
+        "A",
+        "←"
+      ],
+      "right": [
+        "D",
+        "→"
+      ]
+    },
+    "vertical": {
+      "rise": "Space",
+      "descend": "C"
+    },
+    "chords": {
+      "blast1Primary": [
+        "L",
+        "O"
+      ],
+      "blast1Up": [
+        "↑",
+        "L",
+        "O"
+      ],
+      "blast2Primary": [
+        "L",
+        "I"
+      ],
+      "blast2Up": [
+        "↑",
+        "L",
+        "I"
+      ],
+      "ultimate": [
+        "↓",
+        "L",
+        "I"
+      ],
+      "perception": [
+        "O",
+        "I"
+      ],
+      "transformOrDownshift": [
+        "↓",
+        "L",
+        "O"
+      ]
+    },
+    "timings": {
+      "chordToleranceFrames": 3,
+      "inputBufferFrames": 12,
+      "dashDoubleTapMs": 220,
+      "transformTapMaxMs": 240,
+      "transformHoldMs": 600
+    },
+    "rulesZh": [
+      "forwardUp 同时作为移动前/上与组合键的 ↑，backDown 同时作为移动后/下与组合键的 ↓；left/right 对应 A/← 与 D/→。",
+      "按钮字符串即键盘物理键位；Space/C 为升降；transformShortcut T 仅为 ↓+L+O 的别名，不引入其他按键。",
+      "手势细则（tap/hold 及 240–600ms 取消区、对波只复用 I、Z-Counter 需新按下 O 等）见 inputRulesZh 与各 Profile.rulesZh。"
+    ]
+  },
+  "lockOnBaseRangeM": 12,
+  "conventions": {
+    "frameMs": 16.6667,
+    "frameDefinitionZh": "起手 N f = 从输入被接受（含缓冲）到第一个有效判定帧的帧数；有效 N f = 判定/演出持续帧数；收招 N f = 最后一个有效判定结束后不可取消的帧数。多段/演出技的 active 含全部内部段落；飞行道具的飞行时间不计入帧数。",
+    "damageFormulaZh": "单次伤害 = max(1, round(基础单跳 × 连段修正（仅 mode=scaled）× 攻方增伤 × 守方 damageTakenMul))。攻方增伤 = (Sparking ? 1.08 : 1) × (思考链·超频 ? 1.10 : 1)；终极奥义在施放时记录 Sparking 增伤快照。削血 = round(基础单跳 × chipRatio × 攻方增伤 × 守方 damageTakenMul × (思考链·超频 ? 0.70 : 1))，不乘连段修正。",
+    "comboScalingFormulaZh": "当前连段第 n 次命中（含每段多 hit）：multiplier = max(floor, 1 − decayPerHit × (n − 1))。Flash：decay 0.055、floor 0.25；Pro：0.050、floor 0.30；R：0.045、floor 0.35。mode=fixed 的招式不乘连段修正；任何命中序列结束并恢复可行动后，n 归零。",
+    "notesZh": [
+      "本文件所有帧数、伤害、距离、窗口均为项目玩法设计值（design data），不是 PS2 实机逐帧帧表；键位、5 格 Ki、气珠、2+2+1 技能槽、Blast 1/2/终极与逐级变身结构严格按题设对齐。",
+      "每形态的帧表与伤害字段已经是该形态的最终基准；combat.ratiosRelativeToPro 只用于横向审阅，运行时不可再次乘算。combat.damageTakenMul 是实际生效的承伤倍率。",
+      "guardCrush：可防御攻击被普通防御时，先按 chipRatio 结算削血，再施加 40f 破防硬直；破防期间不能再次防御，也不能用 Z-Counter/识破，除非另有说明。",
+      "霸体（armorHits）只抵消受击硬直与击退，不抵消伤害；每个动作的霸体最多吸收指定次数的完整命中，Burst/削血/破防仍按命中结算。",
+      "破防、识破、Z-Counter、终极奥义与对波胜利后的反击属于固定事件：其伤害 mode=fixed，不参与连段修正。"
+    ]
+  },
+  "resourceSystem": {
+    "maxHp": 1000,
+    "ki": {
+      "max": 500,
+      "barSize": 100,
+      "bars": 5,
+      "startingKi": 100
+    },
+    "blastStock": {
+      "max": 5,
+      "startingStocks": 2,
+      "regenIntervalMs": 16000,
+      "damageTakenPerStock": 140
+    },
+    "hitKiGain": {
+      "jOnHit": 3,
+      "jOnBlock": 1,
+      "heavyOnHit": 5,
+      "heavyOnBlock": 2,
+      "damageTaken": 2,
+      "zCounterSuccess": 8,
+      "perceptionSuccess": 10
+    },
+    "rulesZh": [
+      "Ki 0–500，每 100 为 1 格；开局 100 Ki、2 颗气珠、Flash 形态、1000 HP，全部可被模式规则覆盖。",
+      "按住 L 以形态蓄气速度蓄 Ki；有方向或 I/O 的合法组合输入优先于纯蓄气。",
+      "气珠每 16 s 自然 +1（战斗时间，暂停与演出定格不计）；每累计受到 140 点实际伤害 +1（溢出伤害不结转下一颗）；上限 5。",
+      "回气按每个有效命中/被防事件结算，多 hit 招式每 hit 均计（因此任形态的 2hit J2 命中回 6 Ki、被防回 2 Ki）：J 命中 +3 / 被防 +1；K、↑K、↓K、长按 K、J→K、龙冲打击命中 +5 / 被防 +2。Z 瞬移追击、Blast 1/2、常规气弹与 Ultimate 不另回气；受到命中 +2；Z-Counter 成功 +8、识破成功 +10。CoT 的 kiGainOnHitMul ×1.30 只乘上述命中/被防回气，不乘受击/成功奖励。",
+      "Sparking 中禁止按 L 蓄气，但命中回气与气珠恢复仍生效；Ki 可由技能正常消耗。",
+      "气珠与 Ki 的消耗在输入被接受并进入起手帧时结算；未满足条件时不消费、不进入动作。"
+    ]
+  },
+  "comboRules": {
+    "jCancel": "J1 起每段命中或防御后，可取消当前收招进入下一段 J；Pro 追加 J6、R 追加 J6–J7，Flash 保持 5 段核心。",
+    "kDerivativeCancel": "仅 J1–J4 命中或防御后可取消为对应 J→K 派生；瞬移背击类（J4→K）只在命中后可派生。J5 及追加段不设独立 K 派生。",
+    "sparkingLoop": "Sparking 中，在 J 终结段（Flash J5 / Pro J6 / R J7）命中后的 20f 内再次按 J，直接回到 J1 并无限循环；无固定循环次数，硬上限为 Sparking 剩余时间，且继续累计连段修正（伤害下限 25% / 30% / 35%）。",
+    "hitstopRule": "hitstop 期间双方定格、不推进计时器与连段计数；命中后以 hitstop 结束为硬直/受击窗口计时起点。"
+  },
+  "clashRules": {
+    "tickFrames": 6,
+    "maxDurationMs": 12000,
+    "maxTapsPerTick": 2,
+    "tapKey": "I",
+    "baseOutputScale": 0.25,
+    "initialBalanceScale": 1.5,
+    "initialBalanceClamp": 20,
+    "winThreshold": 100,
+    "tickPressureScale": 0.55,
+    "tickDeltaClamp": 8,
+    "winnerDamageRatio": 0.65,
+    "winnerHitstunFrames": 45,
+    "winnerKnockback": {
+      "kind": "blowback",
+      "distanceM": 8,
+      "angleDeg": 40,
+      "speedMps": 20,
+      "wallBounce": true,
+      "groundBounce": false
+    },
+    "rulesZh": [
+      "触发：双方带 clash.enabled 的攻击判定接触时进入 Beam Clash，包括光束↔光束、R 的奇点球↔光束、奇点球↔奇点球；进入瞬间取消双方的普通 tick / 引爆伤害并锁定动作。",
+      "对波阶段只复用 I：I 的每次新按下计 1 次有效推波，每个 6f 结算 tick 最多计 2 次；长按只算按下瞬间一次，必须松开后才计下一次。",
+      "以 A 视角记平衡值 B0 = clamp((outputA − outputB) × 1.5, −20, 20)。每 6f：pressureA = outputA × 0.25 + tapsA × tapGainA（B 同理）；B += clamp((pressureA − pressureB) × 0.55, −8, 8)。",
+      "B ≥ +100 则 A 胜，B ≤ −100 则 B 胜；12 s（120 tick）内未分胜负则双方抵消，各进入 20f 收招，均不受伤。",
+      "胜方对败方造成“自身技能基础总伤 × 65%”的固定、不可防御、不参与连段修正的伤害（仍乘双方增伤/承伤），并施加 45f 硬直与 40°、8m 吹飞（可撞墙）；胜方追加 15f 收招。",
+      "双方技能结束，资源不返还，冷却各自从对波结束开始；对波期间不能防御、闪避、变身或切换招式。"
+    ]
+  },
+  "inputRulesZh": [
+    "除变身/降阶的 tap_or_hold 手势外，瞬发组合键在最后一方按键按下的瞬间确认，先按的键/方向必须仍处于按下状态；组合键容差 3f（50 ms）。方向在最后键按下时采样：↑/↓ 参与选择，←/→ 在 L+O、L+I 组合中视为中立方向。",
+    "L 组合最高优先级：↓+L+O / T = 变身/降阶手势（按住 ≤240 ms 后松键=在松键帧确认升阶；240–600 ms 之间松键=取消、无动作；按住满 600 ms=主动降阶）；L+O = Blast 1-1；↑+L+O = Blast 1-2；L+I = Blast 2-1；↑+L+I = Blast 2-2；↓+L+I = 终极奥义（不满足 Sparking 或资源时整条指令失败，不回退成 L+I）。",
+    "O+I 识破：在未按 L 时于 3f 内先后按下 O、I 并同时按住；触发时消耗识破 Ki。若 O 已按住超过 3f，再按 I 不组成识破（防御中不产生普通气弹）。",
+    "O：按下并持续按住为防御；在受击前 6–7f 内从非防御状态“新按下”O 为 Z-Counter。防御与 Z-Counter 的优先级按“是否已按住 O”判定。",
+    "L 单键按住为蓄气；在 Ki=500 时持续按住至 600 ms 触发 Sparking。任何合法的 L+方向+I/O 组合都会抢占该次蓄气。Sparking 中禁止蓄气。",
+    "I 单键：移动/龙冲中为滑步气弹；静止时点按为普通气弹、按住 ≥minHoldMs 为蓄力气弹（松键发射）；连点按 tapCadenceFrames 上限计数。",
+    "Shift：0.22 s 内双击启动龙冲；在形态对应的取消窗口（Flash 4–16f / Pro 4–18f / R 5–20f）内按 J/K 取消为 Dash Strike；自己的上挑/吹飞命中后 20f 内单按 Shift 或 J 触发 Z 瞬移追击（此上下文优先于龙冲）。",
+    "J/K 方向组合：↑+K 上挑、↓+K 下砸；J 连段中 J1–J4 后接 K 取对应派生（J4→K 仅命中后可派生）；J5 及追加段不派生 K。所有输入先进入 12f 缓冲，再按当前状态取首个合法动作。",
+    "所有组合键要求实体键盘的 ↑/↓ 方向键或 W/S；本设计不引入新按键。T 仅是 ↓+L+O 的变身/降阶快捷别名，不能用于其他技能。"
+  ],
+  "sparking": {
+    "entryKi": 500,
+    "extraHoldMs": 600,
+    "entryFrames": 16,
+    "durationMs": 10000,
+    "instantDurationMs": 6500,
+    "moveSpeedMul": 1.12,
+    "attackSpeedMul": 1.1,
+    "damageDealtMul": 1.08,
+    "kiChargeLocked": true,
+    "normalLoop": true,
+    "endsOnUltimateCast": true,
+    "carriesThroughTransformation": true,
+    "clashTapKey": "I",
+    "rulesZh": [
+      "Ki=500 时保持 L 单独按住 600 ms（UI 上的 SPARK 环闭合）→ 16f 启动 → 进入 Sparking，Ki 不扣除，持续 10 s。",
+      "Sparking 中移速 ×1.12、全动作播放/收招速度 ×1.10、造成伤害 ×1.08；与思考链超频乘算。",
+      "Sparking 中 J 终结段可回到 J1 无限循环；禁止 L 蓄气；Blast 2 与常规气弹仍正常消耗 Ki，气珠照常恢复。",
+      "终极奥义（↓+L+I）只在 Sparking 中可用，输入被接受时立即清空 Sparking 并扣除对应 Ki；之后即便终极奥义被闪避也不会返还。",
+      "瞬时爆气（Pro 的 L+O）是另一条入口：进入 6.5 s Sparking，并把 Ki 补至 500。",
+      "变身不会终止 Sparking，剩余时间原样带入新形态；Sparking 中可继续变身，但终极奥义只能使用当前形态的那一个。",
+      "Sparking 在 KO、主动终结奥义或时间耗尽时结束；计时在 hitstop 与全局演出定格中暂停，在受击硬直中继续。",
+      "终极奥义在输入被接受时记录当时的 Sparking ×1.08 增伤快照，随后立即清空 Sparking；该快照只作用于本次终极奥义。"
+    ]
+  },
+  "statuses": {
+    "blind": {
+      "id": "blind",
+      "nameZh": "鲸歌·盲区",
+      "target": "opponent",
+      "durationMs": 3000,
+      "maxStacks": 1,
+      "refresh": "refresh",
+      "modifiers": {
+        "projectileHomingMul": 0.4,
+        "lockOnRangeMul": 0.35
+      },
+      "rulesZh": [
+        "锁定距离变为 4.2 m（基础锁定 12 m × 0.35）；失去远距离锁定准星与对方血条跟随。",
+        "追踪弹、滑步气弹与普通气功弹的追踪角速度 ×0.4。",
+        "屏幕边缘出现深蓝黑水纹与 12% 噪声，不反转移动或按键。",
+        "离开脉冲球（半径 6 m）或处于无敌帧则不施加；PvE 下 AI 命中率额外 ×0.55。"
+      ]
+    },
+    "cot_overclock": {
+      "id": "cot_overclock",
+      "nameZh": "思考链·超频",
+      "target": "self",
+      "durationMs": 8000,
+      "maxStacks": 1,
+      "refresh": "refresh",
+      "modifiers": {
+        "damageDealtMul": 1.1,
+        "kiChargeMul": 1.3,
+        "kiGainOnHitMul": 1.3,
+        "projectileSpeedMul": 1.15,
+        "perceptionActiveBonusFrames": 3,
+        "guardChipMul": 0.7
+      },
+      "rulesZh": [
+        "所有伤害（含终极奥义） ×1.10；与 Sparking 的 ×1.08 乘算。",
+        "蓄气速度与命中回气 ×1.30；防御削血 ×0.70。",
+        "识破弹反（O+I）的 active 额外 +3f（13f → 16f，216.7 ms → 266.7 ms）。",
+        "自身气功弹、声纳弹与能量球飞行速度 ×1.15。",
+        "同名效果刷新持续时间，不叠加；R 降阶或 KO 时立即移除。"
+      ]
+    }
+  },
+  "transformation": {
+    "command": {
+      "display": "↓ + L + O",
+      "keys": [
+        "↓",
+        "L",
+        "O"
+      ],
+      "direction": "down",
+      "shortcut": "T",
+      "gesture": "tap_or_hold",
+      "tapMaxMs": 240,
+      "holdMs": 600
+    },
+    "tapMaxMs": 240,
+    "holdMs": 600,
+    "transformLockoutMs": 1000,
+    "upgradeSteps": [
+      {
+        "from": "flash",
+        "to": "pro",
+        "blastStockCost": 1,
+        "frames": {
+          "startup": 18,
+          "active": 4,
+          "recovery": 16,
+          "total": 38
+        },
+        "invulnerableFrames": 12,
+        "superArmorHits": 1,
+        "superArmorFromFrame": 13,
+        "superArmorToFrame": 18,
+        "statSwitchFrame": 18,
+        "shockwave": {
+          "radiusM": 5.5,
+          "damage": 40,
+          "guard": {
+            "tag": "unblockable",
+            "guardCrush": false
+          },
+          "canKO": false,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 6.5,
+            "angleDeg": 40,
+            "speedMps": 18,
+            "wallBounce": true,
+            "groundBounce": false
+          },
+          "removesProjectiles": true
+        },
+        "cameraZh": "0.0–0.27 s 角色近景 3/4 侧面，FOV 52→46；0.27 s 冲击波帧切 0.12 s 的低机位广角，青白闪白一帧；0.45 s 回到过肩。",
+        "vfxZh": "青色声纳球壳从鲸尾尖爆开，水膜环 2 层、气泡环 1 层，角色发梢短暂变为电光冰蓝，背后轨道环由 1 层重排为 2 层。"
+      },
+      {
+        "from": "pro",
+        "to": "r",
+        "blastStockCost": 2,
+        "frames": {
+          "startup": 22,
+          "active": 5,
+          "recovery": 18,
+          "total": 45
+        },
+        "invulnerableFrames": 12,
+        "superArmorHits": 1,
+        "superArmorFromFrame": 13,
+        "superArmorToFrame": 22,
+        "statSwitchFrame": 22,
+        "shockwave": {
+          "radiusM": 7,
+          "damage": 60,
+          "guard": {
+            "tag": "unblockable",
+            "guardCrush": false
+          },
+          "canKO": false,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 8,
+            "angleDeg": 40,
+            "speedMps": 20,
+            "wallBounce": true,
+            "groundBounce": false
+          },
+          "removesProjectiles": true
+        },
+        "cameraZh": "0.0–0.37 s 从瞳孔特写快速后拉至全身，FOV 42→58；冲击波帧切 0.16 s 180° 环绕并压暗四角；0.66 s 回到过肩。",
+        "vfxZh": "金白色思维链从双眼射出并缠绕鲸尾，深紫黑洞涟漪向外扩张；2 层轨道环重排为 3 层，形成带刻度的全视声纳环；发梢转为紫电渐变。"
+      }
+    ],
+    "downshift": {
+      "holdMs": 600,
+      "frames": {
+        "startup": 10,
+        "active": 3,
+        "recovery": 14,
+        "total": 27
+      },
+      "statSwitchFrame": 10,
+      "lockoutMs": 1500,
+      "mappings": [
+        {
+          "from": "r",
+          "to": "pro"
+        },
+        {
+          "from": "pro",
+          "to": "flash"
+        }
+      ],
+      "shockwave": {
+        "radiusM": 2.5,
+        "damage": 0,
+        "guard": {
+          "tag": "utility",
+          "guardCrush": false
+        },
+        "canKO": false,
+        "knockback": {
+          "kind": "push",
+          "distanceM": 2.5,
+          "angleDeg": 20,
+          "speedMps": 12,
+          "wallBounce": false,
+          "groundBounce": false
+        },
+        "removesProjectiles": false
+      },
+      "rulesZh": [
+        "主动降阶：当前为 Pro 或 R 时，将 ↓+L+O（或 T）持续按住 600 ms。若在 240 ms 内松键按变身 tap；240–600 ms 之间松键则指令取消，不升阶也不降阶。",
+        "进入 10f 泄压前摇，第 10f 切换形态并放出一圈 2.5 m、无伤害的推斥波；3f 有效、14f 收招，无无敌、无霸体，可被命中打断。",
+        "降阶不返还气珠、不恢复生命、不改变 Ki；R→Pro、Pro→Flash 每次只降一阶。R 的思考链·超频立即移除；Sparking 剩余时间保留。",
+        "降阶动作结束后 1500 ms 内不能再次变身或降阶；无法在受击、防御硬直、击倒、出招中或演出中降阶。"
+      ]
+    },
+    "sharedRulesZh": [
+      "变身只能逐级 Flash→Pro→R；不可跳过 Pro。资源在输入被接受时扣除，未满足资源/状态则指令失败且不扣资源。",
+      "在输入被接受后 240 ms 内松键判定为 tap 并发动变身（在松键帧确认）；按住超过 240 ms 但未满 600 ms 就松键则指令取消，不产生任何效果；持续到 600 ms 判定为 hold 并发动降阶。T 为同义快捷键。",
+      "升阶动作第 1–12f 无敌，第 13f 至切换帧（18f / 22f，含）拥有 1 次受击霸体；冲击波有效帧与之后的收招均无霸体。降阶全程无无敌、无霸体。",
+      "变身/降阶期间，生命、Ki 数值、气珠、Sparking 剩余时间与对方身上的 debuff 均保留；自身旧形态的专属增益（残像协议、潮汐壁垒、思考链·超频）在形态切换瞬间清除。",
+      "形态在 statSwitchFrame 切换，旧形态的连段计数清零；之后的动作使用新形态帧表与招式池。",
+      "冲击波为固定伤害、不可防御、不参与连段修正、不能 KO（至少保留 1 HP）；命中造成吹飞。",
+      "升阶冲击波额外清除半径内对方的非光束飞行道具（球/弹/阵节点）；不消除 Beam 与已经进入 Beam Clash 的光束。",
+      "变身完成后 1000 ms 内不能再次变身/降阶；降阶有单独的 1500 ms 锁定。KO 重置为 Flash，Ki=100、气珠=2。"
+    ]
+  },
+  "forms": {
+    "flash": {
+      "id": "flash",
+      "nameZh": "Flash",
+      "nameEn": "Flash — Lightweight Velocity Tier",
+      "archetypeZh": "轻量极速档：低延迟、高频连打、速射与残像周旋；单发偏轻，靠节奏和位移滚雪球。",
+      "combat": {
+        "ratiosRelativeToPro": {
+          "attackSpeed": 1.2,
+          "moveSpeed": 1.15,
+          "kiCharge": 1.2,
+          "damageOutput": 0.8,
+          "damageTaken": 1.08,
+          "maxJHitCount": 5,
+          "maxVanishChases": 2
+        },
+        "damageTakenMul": 1.08,
+        "kiChargePerSec": 72,
+        "maxJHitCount": 5,
+        "comboScaling": {
+          "decayPerHit": 0.055,
+          "floor": 0.25
+        },
+        "sparkingNormalLoop": true
+      },
+      "movement": {
+        "lockOnSpeedMps": 8.6,
+        "freeRunSpeedMps": 11.5,
+        "airSpeedMps": 9.8,
+        "verticalSpeedMps": 7.2,
+        "dragonDash": {
+          "distanceM": 12,
+          "durationFrames": 18,
+          "speedMps": 40,
+          "cooldownMs": 550,
+          "homingDegPerSec": 75,
+          "strikeCancelWindowFrames": [
+            4,
+            16
+          ]
+        }
+      },
+      "normals": [
+        {
+          "id": "flash_j1",
+          "index": 1,
+          "input": "J",
+          "nameZh": "闪击·声呐刺拳",
+          "nameEn": "Sonar Jab",
+          "frames": {
+            "startup": 4,
+            "active": 3,
+            "recovery": 8,
+            "total": 15,
+            "hitstopFrames": 2
+          },
+          "damage": {
+            "total": 21,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 18,
+          "blockstunFrames": 10,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.25,
+            "angleDeg": 8,
+            "speedMps": 5,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 1.8,
+          "cancelTo": [
+            "next_j",
+            "k_derivative"
+          ],
+          "descriptionZh": "右手掌根短促前刺，肘部几乎不外展；肩、腰、尾鳍同向轻弹，以最小轮廓完成最快起手。",
+          "vfxZh": "拳锋凝出一枚 0.25 m 冰青声纳点，命中时 3 片六边形水纹向外散开。"
+        },
+        {
+          "id": "flash_j2",
+          "index": 2,
+          "input": "J",
+          "nameZh": "双联·鳍刃拍击",
+          "nameEn": "Twin Fin Tap",
+          "frames": {
+            "startup": 5,
+            "active": 5,
+            "recovery": 9,
+            "total": 19,
+            "hitstopFrames": 2
+          },
+          "damage": {
+            "total": 26,
+            "hits": 2,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 20,
+          "blockstunFrames": 10,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.3,
+            "angleDeg": 8,
+            "speedMps": 6,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2,
+          "cancelTo": [
+            "next_j",
+            "k_derivative"
+          ],
+          "descriptionZh": "左、右掌刀以 2f 间隔交替拍出，第二击借腰回转加重；耳鳍随头轻摆，重心始终前倾。",
+          "vfxZh": "两道 30° 交错的青色弧形水刃，第二击多一圈白芯声波纹。"
+        },
+        {
+          "id": "flash_j3",
+          "index": 3,
+          "input": "J",
+          "nameZh": "回身·蓝潮踢",
+          "nameEn": "Cobalt Arc Kick",
+          "frames": {
+            "startup": 6,
+            "active": 4,
+            "recovery": 11,
+            "total": 21,
+            "hitstopFrames": 3
+          },
+          "damage": {
+            "total": 31,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 22,
+          "blockstunFrames": 12,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.5,
+            "angleDeg": 10,
+            "speedMps": 7,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.3,
+          "cancelTo": [
+            "next_j",
+            "k_derivative"
+          ],
+          "descriptionZh": "以支撑脚为轴回转 150°，左腿自外向内横扫；裙摆与长发甩成弧形，尾巴反向配重。",
+          "vfxZh": "扫腿拖出半透明钴蓝潮弧，弧面边缘带颗粒状浪花。"
+        },
+        {
+          "id": "flash_j4",
+          "index": 4,
+          "input": "J",
+          "nameZh": "上挑·鲸尾弹射",
+          "nameEn": "Tail Snap",
+          "frames": {
+            "startup": 7,
+            "active": 5,
+            "recovery": 13,
+            "total": 25,
+            "hitstopFrames": 3
+          },
+          "damage": {
+            "total": 36,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 24,
+          "blockstunFrames": 13,
+          "knockback": {
+            "kind": "launch",
+            "distanceM": 0.9,
+            "angleDeg": 50,
+            "speedMps": 7,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.5,
+          "cancelTo": [
+            "next_j",
+            "k_derivative"
+          ],
+          "descriptionZh": "下沉后以尾鳍由下向上弹起，身体顺势拔高；尾巴像鞭梢般甩出，留出接 J5 或 J4→K 的窗口。",
+          "vfxZh": "尾尖甩出 1.5 m 高的青白水柱弧线，顶端碎成气泡。"
+        },
+        {
+          "id": "flash_j5",
+          "index": 5,
+          "input": "J",
+          "nameZh": "收束·十字声波掌",
+          "nameEn": "Cross-Sonar Palm",
+          "frames": {
+            "startup": 9,
+            "active": 5,
+            "recovery": 17,
+            "total": 31,
+            "hitstopFrames": 4
+          },
+          "damage": {
+            "total": 46,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 27,
+          "blockstunFrames": 16,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 3.2,
+            "angleDeg": 30,
+            "speedMps": 12,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.6,
+          "cancelTo": [
+            "sparking_loop"
+          ],
+          "descriptionZh": "双脚落稳，双掌交叉后向前同时推出；身体前倾把全部线速度压进掌心，再以尾巴刹住。",
+          "vfxZh": "掌心推出十字形冰青声波，交点为近白核心，命中时炸成四瓣泡沫星环。"
+        }
+      ],
+      "heavyMoves": [
+        {
+          "id": "flash_k",
+          "nameZh": "回旋鳍踢",
+          "nameEn": "Finheel",
+          "input": "K",
+          "frames": {
+            "startup": 10,
+            "active": 4,
+            "recovery": 18,
+            "total": 32,
+            "hitstopFrames": 4
+          },
+          "damage": {
+            "total": 56,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 26,
+          "blockstunFrames": 14,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 3,
+            "angleDeg": 25,
+            "speedMps": 13,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.8,
+          "armorHits": 0,
+          "airOk": true,
+          "descriptionZh": "腾空半周，右腿如尾鳍般甩出重踢；比 J3 抬腿更高、收招更慢，是轻连段后的稳重终结。",
+          "vfxZh": "腿部拖出青白扇面水刃，命中点炸出 0.6 m 声纳环。"
+        },
+        {
+          "id": "flash_k_hold",
+          "nameZh": "蓄压声爆",
+          "nameEn": "Charged Sonar Burst",
+          "input": "K_hold",
+          "holdMs": 360,
+          "frames": {
+            "startup": 28,
+            "active": 4,
+            "recovery": 22,
+            "total": 54,
+            "hitstopFrames": 6
+          },
+          "damage": {
+            "total": 88,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 30,
+          "blockstunFrames": 20,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 4,
+            "angleDeg": 30,
+            "speedMps": 16,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": true
+          },
+          "rangeM": 3,
+          "armorHits": 1,
+          "armorFromFrame": 1,
+          "armorToFrame": 32,
+          "airOk": true,
+          "descriptionZh": "长按 K 至少 360 ms，右拳收于腰侧、左手在胸前画圆蓄压；松键时踏步崩拳。松键后第 1–32f（起手+有效）有 1 次受击霸体；按住蓄力期间与收招无霸体。",
+          "vfxZh": "拳侧出现向内收束的青色压力环，释放时一圈高速声爆圆盘炸开。"
+        },
+        {
+          "id": "flash_k_up",
+          "nameZh": "逆潮挑鳍",
+          "nameEn": "Updraft Fin",
+          "input": "up+K",
+          "frames": {
+            "startup": 11,
+            "active": 5,
+            "recovery": 20,
+            "total": 36,
+            "hitstopFrames": 4
+          },
+          "damage": {
+            "total": 62,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 30,
+          "blockstunFrames": 15,
+          "knockback": {
+            "kind": "launch",
+            "distanceM": 3,
+            "angleDeg": 78,
+            "speedMps": 14,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.6,
+          "armorHits": 0,
+          "airOk": true,
+          "descriptionZh": "朝斜上方跃起的倒钩踢，身体后仰成弓形，尾鳍由后向前抽过；专职把敌人送上浮空线。",
+          "vfxZh": "一道冰蓝上挑弧光，最高点炸开鲸尾形水花。"
+        },
+        {
+          "id": "flash_k_down",
+          "nameZh": "拍浪尾砸",
+          "nameEn": "Wavebreak Slam",
+          "input": "down+K",
+          "frames": {
+            "startup": 17,
+            "active": 5,
+            "recovery": 26,
+            "total": 48,
+            "hitstopFrames": 5
+          },
+          "damage": {
+            "total": 70,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 28,
+          "blockstunFrames": 18,
+          "knockback": {
+            "kind": "slam",
+            "distanceM": 2.2,
+            "angleDeg": -70,
+            "speedMps": 16,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.4,
+          "armorHits": 0,
+          "aoeRadiusM": 2.2,
+          "airOk": true,
+          "descriptionZh": "空中下砸或地面旋身下拍：尾鳍如巨扇拍向地面，落地以单手撑地卸力。",
+          "vfxZh": "接触点爆开 2.2 m 环形浪涌与 6 根短促水柱；空中下砸时带一条青色尾迹。"
+        }
+      ],
+      "rushDerivatives": [
+        {
+          "id": "flash_j1_k",
+          "nameZh": "尾扫·扫鳍",
+          "nameEn": "Tail Sweep",
+          "afterJ": 1,
+          "frames": {
+            "startup": 8,
+            "active": 4,
+            "recovery": 15,
+            "total": 27,
+            "hitstopFrames": 4
+          },
+          "damage": {
+            "total": 58,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 26,
+          "blockstunFrames": 14,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 2,
+            "angleDeg": 15,
+            "speedMps": 10,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3,
+          "cancelOnBlock": true,
+          "descriptionZh": "借 J1 的前冲直接压低重心，单手点地、以鲸尾贴地横扫；比 J 连段更长的横向判定，把对手推向场边。",
+          "vfxZh": "尾尖沿地面拖出 150° 青色水刃，扫过的地面留下 0.4 s 浪花轨迹。"
+        },
+        {
+          "id": "flash_j2_k",
+          "nameZh": "上挑·逆潮",
+          "nameEn": "Updraft Tail",
+          "afterJ": 2,
+          "frames": {
+            "startup": 9,
+            "active": 5,
+            "recovery": 16,
+            "total": 30,
+            "hitstopFrames": 4
+          },
+          "damage": {
+            "total": 66,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 30,
+          "blockstunFrames": 15,
+          "knockback": {
+            "kind": "launch",
+            "distanceM": 3.2,
+            "angleDeg": 78,
+            "speedMps": 14,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.7,
+          "cancelOnBlock": true,
+          "descriptionZh": "双掌拍击后顺势旋身，鲸尾从身后翻到体前向上挑；把平推连段转成空中连段的标准升空派生。",
+          "vfxZh": "尾鳍由下向上卷起一道 3.2 m 水龙卷，尾迹由青渐白。"
+        },
+        {
+          "id": "flash_j3_k",
+          "nameZh": "回旋踢飞·涡轮",
+          "nameEn": "Maelstrom Kick",
+          "afterJ": 3,
+          "frames": {
+            "startup": 9,
+            "active": 5,
+            "recovery": 18,
+            "total": 32,
+            "hitstopFrames": 4
+          },
+          "damage": {
+            "total": 74,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 30,
+          "blockstunFrames": 16,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 4.5,
+            "angleDeg": 28,
+            "speedMps": 15,
+            "wallBounce": true,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.8,
+          "cancelOnBlock": true,
+          "descriptionZh": "接住 J3 的旋转动能再转一整圈，双腿先后扫过；第二圈把对手沿 28° 斜线踢飞，可撞墙弹回。",
+          "vfxZh": "双腿残影合成一圈青色涡轮水环，踢飞瞬间环面炸开。"
+        },
+        {
+          "id": "flash_j4_k",
+          "nameZh": "瞬闪背袭·鳍影",
+          "nameEn": "Flash Behind",
+          "afterJ": 4,
+          "teleportBehind": true,
+          "frames": {
+            "startup": 10,
+            "active": 4,
+            "recovery": 19,
+            "total": 33,
+            "hitstopFrames": 5
+          },
+          "damage": {
+            "total": 86,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 32,
+          "blockstunFrames": 16,
+          "knockback": {
+            "kind": "slam",
+            "distanceM": 2.2,
+            "angleDeg": -65,
+            "speedMps": 15,
+            "wallBounce": false,
+            "groundBounce": true
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3.5,
+          "cancelOnBlock": false,
+          "descriptionZh": "J4 命中后身体化为一串鳍影，4f 内瞬移到对手背后 1.2 m，回身以尾鳍斜劈其背部将其砸落；只能在命中后派生。",
+          "vfxZh": "原地留下 4 个冰青残像，背袭点闪出一枚鳍形十字斩，落地弹起一圈水环。"
+        }
+      ],
+      "dashStrikes": [
+        {
+          "id": "flash_dash_j",
+          "nameZh": "鳍影突刺",
+          "nameEn": "Fin Shadow Sting",
+          "input": "dash_j",
+          "frames": {
+            "startup": 6,
+            "active": 5,
+            "recovery": 14,
+            "total": 25,
+            "hitstopFrames": 3
+          },
+          "damage": {
+            "total": 40,
+            "hits": 2,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 24,
+          "blockstunFrames": 12,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 1.5,
+            "angleDeg": 10,
+            "speedMps": 10,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.2,
+          "triggersVanishWindow": false,
+          "descriptionZh": "龙冲中按 J：保持前冲速度，双指并拢突刺两次，第一下点开声纳点，第二下沿中线贯穿；突进距离短、回正快。",
+          "vfxZh": "冲刺轨迹上保留三层 0.15 s 的冰青残影，指尖两枚白芯脉冲依次亮起。"
+        },
+        {
+          "id": "flash_dash_k",
+          "nameZh": "鲸尾崩飞",
+          "nameEn": "Tail Breaker",
+          "input": "dash_k",
+          "frames": {
+            "startup": 9,
+            "active": 5,
+            "recovery": 20,
+            "total": 34,
+            "hitstopFrames": 5
+          },
+          "damage": {
+            "total": 68,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 30,
+          "blockstunFrames": 18,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 4,
+            "angleDeg": 35,
+            "speedMps": 16,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.6,
+          "triggersVanishWindow": true,
+          "descriptionZh": "龙冲中按 K：借冲刺速度拧腰，鲸尾自上而下斜砸并把对手击飞；命中瞬间开放 20f 的 Z 瞬移追击窗口。",
+          "vfxZh": "尾鳍拉出青色长弧，命中时爆出锥形水浪与白色冲击星。"
+        }
+      ],
+      "vanish": {
+        "triggerWindowFrames": 20,
+        "triggerWindowMs": 333.3,
+        "maxChases": 2,
+        "kiCostPerChase": 20,
+        "damagePerChase": 28,
+        "hitsPerChase": 1,
+        "blinkFrames": 6,
+        "strikeFrames": {
+          "startup": 5,
+          "active": 4,
+          "recovery": 12,
+          "total": 21,
+          "hitstopFrames": 3
+        },
+        "relaunchKnockback": {
+          "kind": "launch",
+          "distanceM": 2.8,
+          "angleDeg": 55,
+          "speedMps": 12,
+          "wallBounce": false,
+          "groundBounce": false
+        },
+        "rulesZh": [
+          "自己的击飞/吹飞/上挑命中后，在 hitstop 结束起的 20f（333.3 ms）内按 Shift 或 J，即触发 Z 瞬移追击。",
+          "闪现 6f 到被击飞者后上方 1.2 m，回身自动打出一记 28 基础伤害的追击（参与连段修正），命中后重新以 55° 上抛 2.8 m 并重置 20f 窗口。",
+          "每次触发消耗 20 Ki；单次连段最多追加 2 次。第 2 次命中后强制终结，不再重置窗口。",
+          "Ki 不足或目标已进入无敌/已落地时输入失败但不扣 Ki；追击挥空仍扣 Ki 并完成 6f 闪现 + 21f 追击动作（共 27f）。"
+        ]
+      },
+      "kiBlasts": {
+        "tap": {
+          "startupFrames": 7,
+          "recoveryFrames": 10,
+          "damagePerShot": 12,
+          "shots": 1,
+          "shotIntervalFrames": 0,
+          "maxChainedTaps": 4,
+          "tapCadenceFrames": 6,
+          "speedMps": 46,
+          "homingDegPerSec": 18,
+          "homingDurationMs": 350,
+          "lifetimeMs": 1100,
+          "hitRadiusM": 0.28,
+          "kiCostPoints": 0,
+          "inheritVelocityRatio": 0,
+          "hitstunFrames": 14,
+          "blockstunFrames": 8,
+          "hitstopFrames": 1,
+          "chipRatio": 0,
+          "interrupts": false,
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.2,
+            "angleDeg": 5,
+            "speedMps": 5,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "descriptionZh": "点按 I：食指弹出 0.28 m 冰青水弹；可连点 4 发，每发间隔 6f，无 Ki 消耗。"
+        },
+        "charged": {
+          "startupFrames": 24,
+          "recoveryFrames": 16,
+          "damagePerShot": 68,
+          "shots": 1,
+          "shotIntervalFrames": 0,
+          "maxChainedTaps": 1,
+          "tapCadenceFrames": 0,
+          "minHoldMs": 280,
+          "maxHoldMs": 700,
+          "speedMps": 36,
+          "homingDegPerSec": 0,
+          "homingDurationMs": 0,
+          "lifetimeMs": 1400,
+          "hitRadiusM": 0.45,
+          "kiCostPoints": 40,
+          "inheritVelocityRatio": 0,
+          "hitstunFrames": 24,
+          "blockstunFrames": 14,
+          "hitstopFrames": 3,
+          "chipRatio": 0.15,
+          "interrupts": true,
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 2,
+            "angleDeg": 20,
+            "speedMps": 9,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "descriptionZh": "长按 I ≥280 ms 后松键：掌前压出压缩水球，蓄得越久球体越亮（伤害固定 68）；命中可打断对手普通出招硬直。"
+        },
+        "moving": {
+          "startupFrames": 9,
+          "recoveryFrames": 12,
+          "damagePerShot": 18,
+          "shots": 1,
+          "shotIntervalFrames": 0,
+          "maxChainedTaps": 1,
+          "tapCadenceFrames": 0,
+          "speedMps": 52,
+          "homingDegPerSec": 25,
+          "homingDurationMs": 300,
+          "lifetimeMs": 1200,
+          "hitRadiusM": 0.32,
+          "kiCostPoints": 10,
+          "inheritVelocityRatio": 0.85,
+          "hitstunFrames": 16,
+          "blockstunFrames": 9,
+          "hitstopFrames": 1,
+          "chipRatio": 0,
+          "interrupts": false,
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.25,
+            "angleDeg": 8,
+            "speedMps": 6,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "descriptionZh": "移动中按 I：侧身滑步甩出一枚高速水弹，继承 85% 横向速度，用于移动中牵制。"
+        },
+        "dashing": {
+          "startupFrames": 8,
+          "recoveryFrames": 10,
+          "damagePerShot": 12,
+          "shots": 2,
+          "shotIntervalFrames": 4,
+          "maxChainedTaps": 1,
+          "tapCadenceFrames": 0,
+          "speedMps": 56,
+          "homingDegPerSec": 12,
+          "homingDurationMs": 250,
+          "lifetimeMs": 1000,
+          "hitRadiusM": 0.3,
+          "kiCostPoints": 16,
+          "inheritVelocityRatio": 1,
+          "hitstunFrames": 14,
+          "blockstunFrames": 8,
+          "hitstopFrames": 1,
+          "chipRatio": 0,
+          "interrupts": false,
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.2,
+            "angleDeg": 8,
+            "speedMps": 6,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "descriptionZh": "龙冲中按 I：在空中扭身甩出 2 发间隔 4f 的滑步气弹，弹速为全形态最高。"
+        }
+      },
+      "defense": {
+        "guard": {
+          "startupFrames": 1,
+          "releaseRecoveryFrames": 3,
+          "facingArcDeg": 160,
+          "verticalArcDeg": 160,
+          "airOk": true,
+          "autoFaceLockOn": true
+        },
+        "zCounter": {
+          "windowFrames": 7,
+          "windowMs": 116.7,
+          "kiCostPoints": 20,
+          "damage": 70,
+          "hits": 1,
+          "frames": {
+            "startup": 6,
+            "active": 5,
+            "recovery": 14,
+            "total": 25,
+            "hitstopFrames": 3
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 3,
+            "angleDeg": 30,
+            "speedMps": 16,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "cooldownMs": 1200,
+          "unblockable": true,
+          "rulesZh": [
+            "在可行动状态（非防御、非出招、非受击硬直）下，于攻击命中前 7f（116.7 ms）内“新按下”O 才触发；一直按住 O 只是普通防御。",
+            "仅对可防御的近身打击、单发气弹与声纳弹幕弹丸生效；光束、范围引爆、终极奥义与不可防御技不能 Z-Counter。",
+            "触发时消耗 20 Ki，6f 消失并瞬移到攻击者背后 1.2 m，5f 内打出 70 固定伤害的背击，不可防御、不参与连段修正。",
+            "未触发返还条件判定、不扣 Ki；成功后冷却 1.2 s。若 Ki 不足 20，指令自动退化为普通防御。"
+          ]
+        },
+        "perception": {
+          "startupFrames": 5,
+          "activeFrames": 10,
+          "activeMs": 166.7,
+          "recoveryFrames": 16,
+          "kiCostPoints": 20,
+          "staggerFrames": 28,
+          "projectileReflectMul": 1.4,
+          "cooldownMs": 2000,
+          "rulesZh": [
+            "O 与 I 在 3f 内同时按下（且未按 L）触发；输入时立即消耗 20 Ki。5f 起手后进入 10f（166.7 ms）识破窗口。",
+            "窗口内首次可防御的近身攻击或非光束弹丸（气弹/声纳弹幕弹丸）命中时：攻击无效，近战攻击者进入 28f“识破”硬直；弹丸以原伤害 ×1.4 反向射回原主。",
+            "不能识破光束、能量球爆炸、范围阵、终极奥义或不可防御判定；可识破 guardCrush 技。识破不是无敌，未命中时按正常收招被惩罚。",
+            "识破成功 +10 Ki；冷却 2 s（从动作结束起算），未成功也进入冷却。"
+          ]
+        }
+      },
+      "skills": {
+        "blast1_primary": {
+          "id": "flash_afterimage_protocol",
+          "form": "flash",
+          "slot": "blast1_primary",
+          "nameZh": "残像协议",
+          "nameEn": "AFTERIMAGE PROTOCOL",
+          "command": {
+            "display": "L + O",
+            "keys": [
+              "L",
+              "O"
+            ],
+            "direction": null,
+            "shortcut": null,
+            "gesture": "chord"
+          },
+          "type": "counter",
+          "isUltimate": false,
+          "sparkingRequired": false,
+          "cost": {
+            "kiPoints": 0,
+            "kiBars": 0,
+            "blastStocks": 1,
+            "requiresSparking": false,
+            "endsSparkingOnCast": false
+          },
+          "frames": {
+            "startup": 8,
+            "active": 1,
+            "recovery": 18,
+            "total": 27
+          },
+          "damage": {
+            "total": 0,
+            "hits": 0,
+            "mode": "fixed",
+            "chipRatio": 0
+          },
+          "guard": {
+            "tag": "utility",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": false,
+            "kind": null,
+            "output": 0,
+            "tapGain": 0
+          },
+          "knockback": {
+            "kind": "none",
+            "distanceM": 0,
+            "angleDeg": 0,
+            "speedMps": 0,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 0,
+          "blockstunFrames": 0,
+          "cooldownMs": 6000,
+          "range": {
+            "shape": "self",
+            "maxDistanceM": 0
+          },
+          "motion": {},
+          "statusIds": [],
+          "counter": {
+            "kind": "afterimage_dodge",
+            "charges": 2,
+            "durationMs": 4000,
+            "blinkDistanceM": 1.8,
+            "negates": [
+              "melee",
+              "ki_blast",
+              "barrage_projectile"
+            ],
+            "excludes": [
+              "beam",
+              "aoe",
+              "ultimate",
+              "unblockable"
+            ],
+            "reposition": "attacker_side"
+          },
+          "specialRulesZh": [
+            "第 8f 获得 2 层残像，持续 4 s；不可叠加，重复施放会刷新持续时间并回满 2 层（冷却 6s，正常循环下不可连续刷新）。",
+            "处于可行动状态且没有按住 O 防御时，首次被近战、普通气弹或声纳弹幕弹丸命中前自动消耗 1 层：整次攻击无效，4f 无敌并闪现 1.8 m 到攻击者侧后方；若落点被阻挡则改为正后方 1.8 m。",
+            "已在受击/防御硬直、出招、演出中不触发；被光束、范围引爆、阵节点、终极奥义或不可防御技命中不触发；普通防御优先于残像。",
+            "成功闪避不进入受击硬直，可直接接 J 或龙冲；每层只抵消一次完整命中（多段技只抵消当前一段）。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "无切镜；镜头轻推 0.25 m，FOV 55→53，四周加 0.12 s 的冰青脉冲暗角。",
+              "成功触发时 2f 轻微横向镜头拖影，随后立刻回到过肩。"
+            ],
+            "animationZh": [
+              "0–8f：右手在右眼前比出“镜片”手势，尾巴贴地轻拍一次；8f 后双手自然放下，进入可行动状态。",
+              "触发时：身体被拉成一条纵向冰青残影后消失，在侧后方重新凝结；头部先出现，尾巴最后收束。"
+            ],
+            "vfxZh": [
+              "背后单层声纳环旁临时分出一圈薄光，腰侧出现 2 枚六边形计数印记（消耗后逐个熄灭）。",
+              "每次成功闪避留下 2 个 0.18 s 的冰白残像和一枚闭合的声纳圆环；位置在原受击点与闪现点之间拉出细线。"
+            ]
+          }
+        },
+        "blast1_up": {
+          "id": "flash_whalesong_blackout",
+          "form": "flash",
+          "slot": "blast1_up",
+          "nameZh": "鲸歌·盲区",
+          "nameEn": "WHALESONG BLACKOUT",
+          "command": {
+            "display": "↑ + L + O",
+            "keys": [
+              "↑",
+              "L",
+              "O"
+            ],
+            "direction": "up",
+            "shortcut": null,
+            "gesture": "direction_chord"
+          },
+          "type": "aoe_burst",
+          "isUltimate": false,
+          "sparkingRequired": false,
+          "cost": {
+            "kiPoints": 0,
+            "kiBars": 0,
+            "blastStocks": 1,
+            "requiresSparking": false,
+            "endsSparkingOnCast": false
+          },
+          "frames": {
+            "startup": 18,
+            "active": 4,
+            "recovery": 26,
+            "total": 48
+          },
+          "damage": {
+            "total": 0,
+            "hits": 0,
+            "mode": "fixed",
+            "chipRatio": 0
+          },
+          "guard": {
+            "tag": "utility",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": false,
+            "kind": null,
+            "output": 0,
+            "tapGain": 0
+          },
+          "knockback": {
+            "kind": "none",
+            "distanceM": 0,
+            "angleDeg": 0,
+            "speedMps": 0,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 0,
+          "blockstunFrames": 0,
+          "cooldownMs": 8000,
+          "range": {
+            "shape": "sphere",
+            "maxDistanceM": 0,
+            "radiusM": 6
+          },
+          "motion": {},
+          "statusIds": [
+            "blind"
+          ],
+          "aoe": {
+            "center": "self",
+            "trigger": "immediate",
+            "radiusM": 6,
+            "delayFrames": 0,
+            "maxTargets": 1
+          },
+          "specialRulesZh": [
+            "释放时以自身为球心、半径 6 m 的球形声波；不造成伤害、不进入命中硬直，也不能被普通防御挡住。",
+            "18f 起手，第 18–21f 的脉冲帧内处于球内的对手被施加 3 s“鲸歌·盲区”；离开范围、处于无敌帧或已倒地无敌则不生效。",
+            "致盲效果见 statuses.blind：锁定距离变为 4.2m（基础 12m ×0.35）、追踪能力 ×0.4，画面出现水纹噪声，但不反转玩家的移动输入。",
+            "起手 18f 内可被任何攻击打断（资源不返还）；26f 收招期间可被惩罚。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "18f 起手时镜头从过肩缓慢后拉 0.8 m，FOV 56→66；脉冲帧（4f）加一层向外扩张的鱼眼折线。",
+              "对手被致盲时切成对手主观视角 1.2 s：准星碎成噪点，深海水纹从画面四边涌入；受影响期间画面上沿保留盲区沙漏计时。"
+            ],
+            "animationZh": [
+              "双掌合于胸前，头微微后仰；鲸耳鳍以 6 Hz 颤动，尾巴绕到身前将尾尖贴住胸口。",
+              "18f：双手向两侧撕开，像扯开一层水幕；发梢全部短暂变亮冰白，随后回落半格。"
+            ],
+            "vfxZh": [
+              "以胸口为圆心扩散 3 圈不同速度的声纳波：内圈近白、中圈青蓝、外圈深蓝并被暗色“盲区”填充。",
+              "波面内漂着 40 枚鲸歌音阶符文，向外扩散后碎成深色气泡；被致盲者的锁定准星与投掷弹道预览线熄灭。"
+            ]
+          }
+        },
+        "blast2_primary": {
+          "id": "flash_whale_sonar_lance",
+          "form": "flash",
+          "slot": "blast2_primary",
+          "nameZh": "鲸鸣脉冲·束",
+          "nameEn": "WHALE-SONAR LANCE",
+          "command": {
+            "display": "L + I",
+            "keys": [
+              "L",
+              "I"
+            ],
+            "direction": null,
+            "shortcut": null,
+            "gesture": "chord"
+          },
+          "type": "beam",
+          "isUltimate": false,
+          "sparkingRequired": false,
+          "cost": {
+            "kiPoints": 200,
+            "kiBars": 2,
+            "blastStocks": 0,
+            "requiresSparking": false,
+            "endsSparkingOnCast": false
+          },
+          "frames": {
+            "startup": 18,
+            "active": 24,
+            "recovery": 26,
+            "total": 68
+          },
+          "damage": {
+            "total": 180,
+            "hits": 4,
+            "mode": "scaled",
+            "chipRatio": 0.15
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": true,
+            "kind": "beam",
+            "output": 34,
+            "tapGain": 8
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 4,
+            "angleDeg": 20,
+            "speedMps": 12,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 22,
+          "blockstunFrames": 12,
+          "cooldownMs": 1200,
+          "range": {
+            "shape": "beam",
+            "maxDistanceM": 22,
+            "widthM": 0.9,
+            "lengthM": 22
+          },
+          "motion": {},
+          "statusIds": [],
+          "beam": {
+            "lengthM": 22,
+            "widthM": 0.9,
+            "tickIntervalFrames": 6,
+            "steeringDegPerSec": 20,
+            "sweepLimitDeg": 8,
+            "holdable": false
+          },
+          "specialRulesZh": [
+            "18f 起手；第 18、24、30、36f 各结算一次 45 基础伤害，共 4 段、合计 180；最后一次命中施加击飞。",
+            "光束宽 0.9m、长 22m；有效帧内可用方向键以 20°/s 微调，24f 有效期内可从中心偏转至 ±8°（收招/起手不转向）；不可转向背后。",
+            "可防御，削血 15%；可对波：拼波基础输出 34、每次有效 I 连打 +8。对波胜利时，以本技能总伤的 65%（117 基础）结算反击光柱。",
+            "命中/防御时同帧进入拼波判定，之后双方锁定并在每 6f 结算压力；对波中光束不再造成普通 tick 伤害。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "镜头向持技手一侧横移 0.6 m，FOV 55→49（0.3 s）；开火瞬间 2f 前推 + 轻微径向抖动。",
+              "若进入 Beam Clash，双方镜头切到垂直光轴的低机位侧面 2s；拼波结算时再推近胜方 0.4 m。"
+            ],
+            "animationZh": [
+              "右掌前推、左手托住右腕；左腿后撤半步，腰向反侧拧紧，尾鳍盘在支撑腿后像弹簧。",
+              "18f：掌根炸出一圈水压环，期间身体持续被后坐力向后缓推 0.25 m；收招时甩腕卸压。"
+            ],
+            "vfxZh": [
+              "一束冰青双螺旋声纳光柱：半径 0.45m 的亮白内核 + 青色外缘，每 1.2m 漂浮一圈向外传播的声纳环。",
+              "光柱内部有沿轴向高速奔跑的鲸歌符文与细碎气泡；命中处形成持续旋转的水膜圆盘，结束时炸成 12 枚水珠。"
+            ]
+          }
+        },
+        "blast2_up": {
+          "id": "flash_echolocation_swarm",
+          "form": "flash",
+          "slot": "blast2_up",
+          "nameZh": "群鲸回响·声纳蜂群",
+          "nameEn": "ECHOLOCATION SWARM",
+          "command": {
+            "display": "↑ + L + I",
+            "keys": [
+              "↑",
+              "L",
+              "I"
+            ],
+            "direction": "up",
+            "shortcut": null,
+            "gesture": "direction_chord"
+          },
+          "type": "barrage",
+          "isUltimate": false,
+          "sparkingRequired": false,
+          "cost": {
+            "kiPoints": 300,
+            "kiBars": 3,
+            "blastStocks": 0,
+            "requiresSparking": false,
+            "endsSparkingOnCast": false
+          },
+          "frames": {
+            "startup": 22,
+            "active": 30,
+            "recovery": 28,
+            "total": 80
+          },
+          "damage": {
+            "total": 192,
+            "hits": 8,
+            "mode": "scaled",
+            "chipRatio": 0.1
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": false,
+            "kind": null,
+            "output": 0,
+            "tapGain": 0
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 2,
+            "angleDeg": 20,
+            "speedMps": 10,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 16,
+          "blockstunFrames": 9,
+          "cooldownMs": 1500,
+          "range": {
+            "shape": "cone",
+            "maxDistanceM": 20,
+            "coneDeg": 75
+          },
+          "motion": {},
+          "statusIds": [],
+          "projectiles": [
+            {
+              "count": 8,
+              "spawnIntervalFrames": 4,
+              "speedMps": 26,
+              "homingDegPerSec": 150,
+              "homingDurationMs": 1600,
+              "lifetimeMs": 2400,
+              "hitRadiusM": 0.35,
+              "pierce": false,
+              "target": "locked_target"
+            }
+          ],
+          "specialRulesZh": [
+            "22f 起手，随后每 4f 从肩后射出一枚追踪声纳弹，共 8 枚；每枚 24 基础伤害，合计 192。",
+            "每枚最高 26 m/s、追踪角速度 150°/s 持续 1.6 s、最长存活 2.4 s，单枚只命中一次；目标丢失后朝最后已知位置飞行并重新搜索 75° 锥内的最近敌人。",
+            "全弹可防御，单枚削血 10%；可被识破弹反逐枚反弹；光束可扫掉路径上的弹丸（每 tick 最多 1 枚）。不参与 Beam Clash。",
+            "全部命中时最后一枚追加轻微击飞；最后一枚在第 50f 出膛，DEEPSEEK 随后完成 28f 收招。起手被断时已扣除 3 格 Ki。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "镜头向后拉 0.5m 并向右环绕 8°，FOV 56→60，将角色与前方弹道弧线一起收入画面。",
+              "第 1 枚发射时 FOV 收至 52 维持 4f 作为节奏点；每枚出膛都以 0.5% 的轻微 FOV 脉冲强调。"
+            ],
+            "animationZh": [
+              "左手抬到耳边，食指与中指并拢；尾巴像指挥棒般以 4f 节拍左右点动，每拍从肩后甩出一枚声纳弹。",
+              "上身随每拍小幅扭转，第八拍后收手护胸；鲸耳鳍在发射时依次亮起 8 个光点，全部发射完毕后短暂熄灭。"
+            ],
+            "vfxZh": [
+              "8 枚水蓝色“小鲸”形追踪弹：白色亮头、淡青半透明身体、沿曲线拖出 0.4 s 气泡尾迹；出膛带菱形声纳窗。",
+              "每枚弹丸周围有 1 个旋转的小圆环标示追踪方向；锁敌 UI 在他们周围显示 8 枚依次点亮的 V 形标记。"
+            ]
+          }
+        },
+        "ultimate": {
+          "id": "flash_thousand_chain_whale_song",
+          "form": "flash",
+          "slot": "ultimate",
+          "nameZh": "极速超频·千链鲸歌",
+          "nameEn": "THOUSAND-CHAIN WHALE SONG",
+          "command": {
+            "display": "↓ + L + I",
+            "keys": [
+              "↓",
+              "L",
+              "I"
+            ],
+            "direction": "down",
+            "shortcut": null,
+            "gesture": "direction_chord"
+          },
+          "type": "rush_super",
+          "isUltimate": true,
+          "sparkingRequired": true,
+          "cost": {
+            "kiPoints": 300,
+            "kiBars": 3,
+            "blastStocks": 0,
+            "requiresSparking": true,
+            "endsSparkingOnCast": true
+          },
+          "frames": {
+            "startup": 42,
+            "active": 62,
+            "recovery": 26,
+            "total": 130,
+            "hitstopFrames": 6
+          },
+          "damage": {
+            "total": 440,
+            "hits": 16,
+            "perHit": [
+              22,
+              22,
+              22,
+              22,
+              22,
+              22,
+              22,
+              22,
+              22,
+              22,
+              22,
+              22,
+              22,
+              22,
+              22,
+              110
+            ],
+            "mode": "fixed",
+            "chipRatio": 0
+          },
+          "guard": {
+            "tag": "unblockable",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": false,
+            "kind": null,
+            "output": 0,
+            "tapGain": 0
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 5,
+            "angleDeg": 35,
+            "speedMps": 18,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 45,
+          "blockstunFrames": 0,
+          "cooldownMs": 0,
+          "range": {
+            "shape": "rush",
+            "maxDistanceM": 16,
+            "coneDeg": 50
+          },
+          "motion": {
+            "invulnerableFromFrame": 1,
+            "invulnerableToFrame": 34
+          },
+          "statusIds": [],
+          "rush": {
+            "maxTravelM": 16,
+            "travelSpeedMps": 44,
+            "travelFrames": 22,
+            "hitCount": 16,
+            "onBlockRecoveryFrames": 26,
+            "onWhiffRecoveryFrames": 26
+          },
+          "specialRulesZh": [
+            "仅 Sparking 中可用；输入被接受即清空 Sparking 并扣除 3 格 Ki。目标须在 16m、正面 50° 锥内且未处于无敌；1–34f 自身无敌。",
+            "42f 起手含 20f 超闪特写与 22f 锁定突进；起手完成时若目标已离开范围、进入无敌或消失则不命中，仍进入 26f 收招。",
+            "命中后为不可防御的固定演出：15 段 ×22 + 终结 110 = 440 基础伤害（不参与连段修正，仍乘思考链/Sparking 增益与目标承伤）；目标全程硬直，最后被 35° 吹飞。",
+            "16 段全部命中或全部落空才退出演出；超闪与命中停顿不推进 Sparking 计时（启动瞬间已清空）。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "0–20f 超闪：瞳孔与单层声纳环的极近特写，FOV 38，背景压成深青网格；约每 4f 闪切一次残像位置。",
+              "20–42f：斜侧 45° 中景，镜头以 35°/s 绕角色半圈；命中期间 15 次换位都用 3f 闪切 + 2f 黑场，不显示真实位移路径。",
+              "终结：回到低机位 3/4 广角，FOV 44→68，白闪 3f、震屏 6f；结束平滑回到过肩。"
+            ],
+            "animationZh": [
+              "超闪结束瞬间身体软化成 8 个残像，从左右、上方与背后共 8 个方向穿越目标：以掌刺、鳍刃、尾扫、膝撞循环 15 次。",
+              "每次穿越只用 3–4f 的极限姿势剪影，不要求真实连续过渡；最后回到正面腾空，双掌交叠成十字，鲸尾从上方劈下作为终结。",
+              "落地单膝点地、右手撑地 20f；起身时尾鳍甩掉水珠，1 层轨道环重新亮起。"
+            ],
+            "vfxZh": [
+              "整段被近白冰青残影带包裹，目标身上依次出现 15 道交错声纳切痕；每道切痕延迟 2f 炸成六边形水纹。",
+              "终结十字叠合为 4.5m 宽声纳爆闪，伴随 18 片鲸鳍形水刃向 360° 环射；残影在终结后 0.3s 化为气泡上升。"
+            ]
+          }
+        }
+      },
+      "visuals": {
+        "form": "flash",
+        "labelZh": "轻量极速档 · 冰青残像",
+        "palette": {
+          "hairRoot": "#17365E",
+          "hairMid": "#6FA6E8",
+          "hairTip": "#B9F7FF",
+          "hairSpecular": "#FFFFFF",
+          "eyeCore": "#C8FDFF",
+          "eyeRing": "#38DDF7",
+          "outfitPrimary": "#14223D",
+          "outfitSecondary": "#EBFCFF",
+          "outfitAccent": "#5DE6FF",
+          "tailBase": "#1C5D9E",
+          "tailPulsePrimary": "#8CF4FF",
+          "tailPulseSecondary": "#E5FDFF",
+          "outlineInner": "#B8FAFF",
+          "outlineOuter": "#2C9FEA",
+          "auraCore": "#F2FEFF",
+          "auraMid": "#65E8FF",
+          "auraEdge": "#2E9CFF",
+          "afterimageStart": "#E0FCFF",
+          "afterimageEnd": "#59D2FF",
+          "afterimageThread": "#A9F6FF",
+          "sonarRingPrimary": "#7FEAFF",
+          "sonarRingSecondary": "#D7FBFF",
+          "sparkLightning": "#DFFCFF"
+        },
+        "shader": {
+          "hairTipMix": 0.42,
+          "hairEmissive": 1.15,
+          "hairPulseHz": 3.2,
+          "hairFlowSpeed": 2.4,
+          "eyeEmissive": 1.4,
+          "eyeRingCount": 1,
+          "eyeSpinDegPerSec": 180,
+          "tailPulseHz": 6,
+          "tailVeinCount": 7,
+          "tailFlowSpeed": 8,
+          "tailArcDensity": 0.25,
+          "tailEmissive": 1.8,
+          "rimFresnelPower": 2.6,
+          "rimIntensity": 0.8,
+          "rimFlowSpeedMps": 3.6,
+          "outlineWidthPx": 1.4,
+          "outlineFlowSpeedMps": 3,
+          "outlinePulseHz": 4,
+          "scanlineDensity": 28,
+          "scanlineSpeed": 1.6,
+          "waterDistortAmp": 0.08,
+          "auraTurbulence": 0.55
+        },
+        "aura": {
+          "particleCount": 90,
+          "densityScale": 0.45,
+          "lifetimeMs": 220,
+          "upwardSpeedMps": 5.2,
+          "spawnRadiusM": 0.55,
+          "shape": "comet",
+          "additive": true,
+          "sparkEveryMs": 90
+        },
+        "rings": {
+          "backSonarRingCount": 1,
+          "radiiM": [
+            0.82
+          ],
+          "thicknessM": [
+            0.018
+          ],
+          "tiltsDeg": [
+            12
+          ],
+          "spinsDegPerSec": [
+            240
+          ],
+          "segmentCounts": [
+            16
+          ],
+          "opacity": 0.5
+        },
+        "afterimage": {
+          "ghostCount": 5,
+          "intervalMs": 36,
+          "lifetimeMs": 180,
+          "additive": true,
+          "ghostScale": 0.985
+        },
+        "tail": {
+          "arcBranches": 2,
+          "electricBoltWidthM": 0.012
+        },
+        "postprocess": {
+          "bloomThreshold": 0.82,
+          "bloomStrength": 0.55,
+          "chromaticAberration": 0.18,
+          "vignette": 0.18
+        },
+        "budgets": {
+          "auraParticles": 90,
+          "ringMeshes": 1,
+          "ghostPoolSize": 6,
+          "beamParticles": 120,
+          "targetDpr": 1.25
+        },
+        "sparkingOverlay": {
+          "auraScale": 1.65,
+          "lightningHz": 14,
+          "haloScale": 1.1,
+          "screenVignette": 0.24
+        }
+      }
+    },
+    "pro": {
+      "id": "pro",
+      "nameZh": "Pro",
+      "nameEn": "Pro — All-Round Main Tier",
+      "archetypeZh": "全能主力档：攻防控场全面进化；大判定鲸尾压制、可扫射重炮与突进乱舞，是资源转换与阵地战的核心。",
+      "combat": {
+        "ratiosRelativeToPro": {
+          "attackSpeed": 1,
+          "moveSpeed": 1,
+          "kiCharge": 1,
+          "damageOutput": 1,
+          "damageTaken": 1,
+          "maxJHitCount": 6,
+          "maxVanishChases": 3
+        },
+        "damageTakenMul": 1,
+        "kiChargePerSec": 60,
+        "maxJHitCount": 6,
+        "comboScaling": {
+          "decayPerHit": 0.05,
+          "floor": 0.3
+        },
+        "sparkingNormalLoop": true
+      },
+      "movement": {
+        "lockOnSpeedMps": 7.5,
+        "freeRunSpeedMps": 10,
+        "airSpeedMps": 8.5,
+        "verticalSpeedMps": 6,
+        "dragonDash": {
+          "distanceM": 11,
+          "durationFrames": 20,
+          "speedMps": 33,
+          "cooldownMs": 600,
+          "homingDegPerSec": 60,
+          "strikeCancelWindowFrames": [
+            4,
+            18
+          ]
+        }
+      },
+      "normals": [
+        {
+          "id": "pro_j1",
+          "index": 1,
+          "input": "J",
+          "nameZh": "制式·掌底突",
+          "nameEn": "Palm Pivot",
+          "frames": {
+            "startup": 5,
+            "active": 3,
+            "recovery": 9,
+            "total": 17,
+            "hitstopFrames": 2
+          },
+          "damage": {
+            "total": 24,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 19,
+          "blockstunFrames": 11,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.3,
+            "angleDeg": 8,
+            "speedMps": 6,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 1.9,
+          "cancelTo": [
+            "next_j",
+            "k_derivative"
+          ],
+          "descriptionZh": "沉肩、扣肘，右掌根沿中线直推；左手在胸前护住下颌，尾巴在身后压出稳定的三角支撑。",
+          "vfxZh": "掌前压缩出一圈 0.35m 宽的钴蓝水压环，命中时化成 5 粒白芯水珠。"
+        },
+        {
+          "id": "pro_j2",
+          "index": 2,
+          "input": "J",
+          "nameZh": "双掌·潮涌连打",
+          "nameEn": "Tide Double Palm",
+          "frames": {
+            "startup": 6,
+            "active": 5,
+            "recovery": 10,
+            "total": 21,
+            "hitstopFrames": 2
+          },
+          "damage": {
+            "total": 28,
+            "hits": 2,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 21,
+          "blockstunFrames": 11,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.35,
+            "angleDeg": 8,
+            "speedMps": 6,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.1,
+          "cancelTo": [
+            "next_j",
+            "k_derivative"
+          ],
+          "descriptionZh": "左右掌根一前一后推出，第二掌借第一掌的反作用力加转腰胯；双掌间夹着一层被压扁的水膜。",
+          "vfxZh": "两枚先后叠出的蓝色潮掌印，第二枚更大并带白色浪尖。"
+        },
+        {
+          "id": "pro_j3",
+          "index": 3,
+          "input": "J",
+          "nameZh": "回旋·鲸尾横薙",
+          "nameEn": "Tail Sweep",
+          "frames": {
+            "startup": 8,
+            "active": 4,
+            "recovery": 12,
+            "total": 24,
+            "hitstopFrames": 3
+          },
+          "damage": {
+            "total": 35,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 23,
+          "blockstunFrames": 13,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.7,
+            "angleDeg": 10,
+            "speedMps": 8,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3,
+          "cancelTo": [
+            "next_j",
+            "k_derivative"
+          ],
+          "descriptionZh": "右掌为轴、左脚后撤让出尾路，鲸尾从右后方贴地扫到左前方；胸部保持朝前，能直接转入 J4 或 J3→K。",
+          "vfxZh": "尾鳍拖出一道 180° 蓝色水刃，刃缘嵌有白色潮线，扫过的位置留下 0.3s 水膜。"
+        },
+        {
+          "id": "pro_j4",
+          "index": 4,
+          "input": "J",
+          "nameZh": "沉肩·逆浪靠",
+          "nameEn": "Counter-Tide Shoulder",
+          "frames": {
+            "startup": 8,
+            "active": 4,
+            "recovery": 12,
+            "total": 24,
+            "hitstopFrames": 3
+          },
+          "damage": {
+            "total": 31,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 25,
+          "blockstunFrames": 13,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.45,
+            "angleDeg": 8,
+            "speedMps": 7,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2,
+          "cancelTo": [
+            "next_j",
+            "k_derivative"
+          ],
+          "descriptionZh": "右脚前踏撞进对方重心，左肩下沉前顶；尾巴在身后短暂绷直，把被弹开的对手留在升潮掌的范围内。",
+          "vfxZh": "肩头炸开一圈短促的钴蓝水雾，命中时在接触点形成小范围白浪放射。"
+        },
+        {
+          "id": "pro_j5",
+          "index": 5,
+          "input": "J",
+          "nameZh": "升潮·尾鳍升龙",
+          "nameEn": "Tidebreak Lift",
+          "frames": {
+            "startup": 7,
+            "active": 5,
+            "recovery": 14,
+            "total": 26,
+            "hitstopFrames": 3
+          },
+          "damage": {
+            "total": 36,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 27,
+          "blockstunFrames": 14,
+          "knockback": {
+            "kind": "launch",
+            "distanceM": 1.5,
+            "angleDeg": 65,
+            "speedMps": 9,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.5,
+          "cancelTo": [
+            "next_j"
+          ],
+          "descriptionZh": "由低到高旋身，尾鳍像升起的浪头从下向上托起对手；自己仅离地 0.3m，为追加段 J6 保留水平追击角度。",
+          "vfxZh": "地面升起 1.5m 高的蓝色浪柱，尾尖在水柱顶端点出一颗白色声纳星。"
+        },
+        {
+          "id": "pro_j6",
+          "index": 6,
+          "input": "J",
+          "nameZh": "落潮·双掌震爆",
+          "nameEn": "Ebbburst",
+          "frames": {
+            "startup": 11,
+            "active": 6,
+            "recovery": 20,
+            "total": 37,
+            "hitstopFrames": 5
+          },
+          "damage": {
+            "total": 47,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 31,
+          "blockstunFrames": 18,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 5,
+            "angleDeg": 32,
+            "speedMps": 15,
+            "wallBounce": true,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.8,
+          "cancelTo": [
+            "sparking_loop"
+          ],
+          "descriptionZh": "追上浮空者，双掌在其胸腹前虚握成球，再向下压缩推出；落潮般的下压轨迹把对手斜向吹飞，可撞墙反弹。",
+          "vfxZh": "双掌间先出现一枚向内坍缩的蓝色水球，推出时炸成环形潮爆与 1.2m 高的水雾柱。"
+        }
+      ],
+      "heavyMoves": [
+        {
+          "id": "pro_k",
+          "nameZh": "潮锋重掌",
+          "nameEn": "Tidefront Palm",
+          "input": "K",
+          "frames": {
+            "startup": 13,
+            "active": 5,
+            "recovery": 20,
+            "total": 38,
+            "hitstopFrames": 4
+          },
+          "damage": {
+            "total": 72,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 28,
+          "blockstunFrames": 16,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 4,
+            "angleDeg": 25,
+            "speedMps": 14,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3,
+          "armorHits": 0,
+          "airOk": true,
+          "descriptionZh": "左脚前跨、以腰带臂推出一记直立重掌；抬起的手掌像浪峰拍下，是 Pro 中距离最稳定的单发重击。",
+          "vfxZh": "掌前掀起 1.4m 高的蓝色潮墙，命中时向两侧翻出白色浪花。"
+        },
+        {
+          "id": "pro_k_hold",
+          "nameZh": "重潮破阵",
+          "nameEn": "Tidebreak Guard Crush",
+          "input": "K_hold",
+          "holdMs": 420,
+          "frames": {
+            "startup": 34,
+            "active": 6,
+            "recovery": 26,
+            "total": 66,
+            "hitstopFrames": 7
+          },
+          "damage": {
+            "total": 112,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 34,
+          "blockstunFrames": 22,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 5,
+            "angleDeg": 30,
+            "speedMps": 17,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": true
+          },
+          "rangeM": 3.2,
+          "armorHits": 1,
+          "armorFromFrame": 1,
+          "armorToFrame": 40,
+          "airOk": true,
+          "descriptionZh": "长按 K 至少 420 ms：右臂收于腰侧、左掌立在胸前，尾鳍压地蓄力；松键时踏碎地面推出双掌。松键后第 1–40f（起手+有效）有 1 次受击霸体；按住蓄力期间与收招无霸体。",
+          "vfxZh": "脚下形成向内聚拢的钴蓝潮环，释放时 2.2m 高的破浪水墙前推并带出破防的金色裂纹。"
+        },
+        {
+          "id": "pro_k_up",
+          "nameZh": "升潮尾挑",
+          "nameEn": "Tidecaller Lift",
+          "input": "up+K",
+          "frames": {
+            "startup": 15,
+            "active": 6,
+            "recovery": 22,
+            "total": 43,
+            "hitstopFrames": 5
+          },
+          "damage": {
+            "total": 82,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 32,
+          "blockstunFrames": 17,
+          "knockback": {
+            "kind": "launch",
+            "distanceM": 3.6,
+            "angleDeg": 80,
+            "speedMps": 16,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.9,
+          "armorHits": 0,
+          "airOk": true,
+          "descriptionZh": "屈膝后猛然向上旋身，鲸尾由下至上抽起；胸口朝前、尾巴竖直，把一个宽大的潮柱送上天。",
+          "vfxZh": "尾鳍抽起 3.6m 高的蓝色潮柱，柱顶展开一圈白色环形浪冠。"
+        },
+        {
+          "id": "pro_k_down",
+          "nameZh": "鲸尾坠潮",
+          "nameEn": "Tailfall Breaker",
+          "input": "down+K",
+          "frames": {
+            "startup": 20,
+            "active": 6,
+            "recovery": 30,
+            "total": 56,
+            "hitstopFrames": 6
+          },
+          "damage": {
+            "total": 92,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 31,
+          "blockstunFrames": 20,
+          "knockback": {
+            "kind": "slam",
+            "distanceM": 2.6,
+            "angleDeg": -70,
+            "speedMps": 18,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.6,
+          "armorHits": 0,
+          "aoeRadiusM": 2.6,
+          "airOk": true,
+          "descriptionZh": "跃起或原地倒转身体，鲸尾像整片潮水砸落；落点范围大、对自己收招有 30f 的完整惩罚。",
+          "vfxZh": "尾鳍化为一道宽 2.6m 的下坠水幕；触地炸出环形浪涌与 8 根短促蓝色水柱。"
+        }
+      ],
+      "rushDerivatives": [
+        {
+          "id": "pro_j1_k",
+          "nameZh": "鲸尾横扫·潮切",
+          "nameEn": "Tidecut Sweep",
+          "afterJ": 1,
+          "frames": {
+            "startup": 10,
+            "active": 5,
+            "recovery": 17,
+            "total": 32,
+            "hitstopFrames": 5
+          },
+          "damage": {
+            "total": 70,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 28,
+          "blockstunFrames": 16,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 2.5,
+            "angleDeg": 15,
+            "speedMps": 12,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3.4,
+          "cancelOnBlock": true,
+          "descriptionZh": "J1 后直接以尾代拳，扭腰 180° 横扫；判定比 J3 更宽，用作 Pro 的场边搬运与距离重置。",
+          "vfxZh": "宽 0.5m 的钴蓝水刃贴地扫过 180°，边缘泛白，地面留下水膜反光。"
+        },
+        {
+          "id": "pro_j2_k",
+          "nameZh": "上挑浮空·鲸升",
+          "nameEn": "Whale Rise",
+          "afterJ": 2,
+          "frames": {
+            "startup": 11,
+            "active": 6,
+            "recovery": 18,
+            "total": 35,
+            "hitstopFrames": 5
+          },
+          "damage": {
+            "total": 80,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 32,
+          "blockstunFrames": 17,
+          "knockback": {
+            "kind": "launch",
+            "distanceM": 3.8,
+            "angleDeg": 80,
+            "speedMps": 16,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3,
+          "cancelOnBlock": true,
+          "descriptionZh": "借双掌拍击的惯性旋身，尾鳍贴着地面卷起再向上抽；把对手沿近乎垂直的路线送到 3.8m 高。",
+          "vfxZh": "尾尖卷起 3.8m 高的螺旋水柱，水柱表面有 2 道白色螺旋纹。"
+        },
+        {
+          "id": "pro_j3_k",
+          "nameZh": "回旋踢飞·漩涡",
+          "nameEn": "Maelstrom Spiral",
+          "afterJ": 3,
+          "frames": {
+            "startup": 11,
+            "active": 6,
+            "recovery": 20,
+            "total": 37,
+            "hitstopFrames": 5
+          },
+          "damage": {
+            "total": 92,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 32,
+          "blockstunFrames": 18,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 5.5,
+            "angleDeg": 30,
+            "speedMps": 17,
+            "wallBounce": true,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3.1,
+          "cancelOnBlock": true,
+          "descriptionZh": "接续横薙的转势，先以左脚回旋踢逼出防御，再让鲸尾从外向内收拢抽击，把对手沿 30° 抽飞出 5.5m。",
+          "vfxZh": "第一脚踢出蓝色旋涡，尾抽将旋涡压成一道长 3m 的锥形潮爆，吹飞路径上带出白色水线。"
+        },
+        {
+          "id": "pro_j4_k",
+          "nameZh": "瞬移背击·潮回",
+          "nameEn": "Ebb Backstep",
+          "afterJ": 4,
+          "teleportBehind": true,
+          "frames": {
+            "startup": 12,
+            "active": 5,
+            "recovery": 22,
+            "total": 39,
+            "hitstopFrames": 6
+          },
+          "damage": {
+            "total": 108,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 35,
+          "blockstunFrames": 18,
+          "knockback": {
+            "kind": "slam",
+            "distanceM": 3.2,
+            "angleDeg": -70,
+            "speedMps": 18,
+            "wallBounce": false,
+            "groundBounce": true
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 4,
+          "cancelOnBlock": false,
+          "descriptionZh": "J4 顶肩命中后顺势向后化水，4f 内出现在对手背后，双掌按住其后腰向下压入地面；只能命中后派生。",
+          "vfxZh": "原地留下一圈向内塌陷的蓝色水环，背袭落点炸出 1.8m 宽的潮爆坑与回弹水环。"
+        }
+      ],
+      "dashStrikes": [
+        {
+          "id": "pro_dash_j",
+          "nameZh": "潮锋肘袭",
+          "nameEn": "Tidefront Elbow",
+          "input": "dash_j",
+          "frames": {
+            "startup": 8,
+            "active": 5,
+            "recovery": 16,
+            "total": 29,
+            "hitstopFrames": 4
+          },
+          "damage": {
+            "total": 52,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 26,
+          "blockstunFrames": 14,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 2,
+            "angleDeg": 10,
+            "speedMps": 12,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.4,
+          "triggersVanishWindow": false,
+          "descriptionZh": "龙冲中按 J：收起前臂、以肘尖领跑，整个身体像潮头一样撞入怀中；比普通 J 更远、更重。",
+          "vfxZh": "肘尖包裹一层白蓝水压锥，冲刺轨迹留下两圈逐渐缩小的潮环。"
+        },
+        {
+          "id": "pro_dash_k",
+          "nameZh": "破浪尾锤",
+          "nameEn": "Wavebreaker Tail",
+          "input": "dash_k",
+          "frames": {
+            "startup": 12,
+            "active": 6,
+            "recovery": 24,
+            "total": 42,
+            "hitstopFrames": 6
+          },
+          "damage": {
+            "total": 86,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 32,
+          "blockstunFrames": 20,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 5,
+            "angleDeg": 35,
+            "speedMps": 17,
+            "wallBounce": true,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.9,
+          "triggersVanishWindow": true,
+          "descriptionZh": "龙冲中按 K：急停转胯，鲸尾从侧上方砸落；击飞距离远、可撞墙，命中即开放 Z 瞬移追击。",
+          "vfxZh": "尾锤落下时带 1.2m 宽蓝色半月浪，命中点炸出锥形潮爆并可留下短暂残像尾。"
+        }
+      ],
+      "vanish": {
+        "triggerWindowFrames": 20,
+        "triggerWindowMs": 333.3,
+        "maxChases": 3,
+        "kiCostPerChase": 25,
+        "damagePerChase": 36,
+        "hitsPerChase": 1,
+        "blinkFrames": 7,
+        "strikeFrames": {
+          "startup": 6,
+          "active": 5,
+          "recovery": 14,
+          "total": 25,
+          "hitstopFrames": 4
+        },
+        "relaunchKnockback": {
+          "kind": "launch",
+          "distanceM": 3.2,
+          "angleDeg": 55,
+          "speedMps": 14,
+          "wallBounce": false,
+          "groundBounce": false
+        },
+        "rulesZh": [
+          "自己的击飞/吹飞/上挑命中后，在 hitstop 结束起的 20f（333.3 ms）内按 Shift 或 J，即触发 Z 瞬移追击。",
+          "闪现 7f 到被击飞者后上方 1.2 m，回身自动打出 36 基础伤害追击（参与连段修正），命中后重新以 55° 上抛 3.2 m 并重置 20f 窗口。",
+          "每次触发消耗 25 Ki；单次连段最多追加 3 次。第 3 次命中后强制终结，不再重置窗口。",
+          "Ki 不足或目标已进入无敌/已落地时输入失败但不扣 Ki；追击挥空仍扣 Ki 并完成 7f 闪现 + 25f 追击动作（共 32f）。"
+        ]
+      },
+      "kiBlasts": {
+        "tap": {
+          "startupFrames": 9,
+          "recoveryFrames": 13,
+          "damagePerShot": 16,
+          "shots": 1,
+          "shotIntervalFrames": 0,
+          "maxChainedTaps": 3,
+          "tapCadenceFrames": 8,
+          "speedMps": 38,
+          "homingDegPerSec": 22,
+          "homingDurationMs": 350,
+          "lifetimeMs": 1300,
+          "hitRadiusM": 0.32,
+          "kiCostPoints": 0,
+          "inheritVelocityRatio": 0,
+          "hitstunFrames": 16,
+          "blockstunFrames": 9,
+          "hitstopFrames": 1,
+          "chipRatio": 0,
+          "interrupts": false,
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.3,
+            "angleDeg": 8,
+            "speedMps": 6,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "descriptionZh": "点按 I：推出稳定的 0.32m 钴蓝水弹；最多连点 3 发，每发间隔 8f，无 Ki 消耗。"
+        },
+        "charged": {
+          "startupFrames": 28,
+          "recoveryFrames": 19,
+          "damagePerShot": 86,
+          "shots": 1,
+          "shotIntervalFrames": 0,
+          "maxChainedTaps": 1,
+          "tapCadenceFrames": 0,
+          "minHoldMs": 320,
+          "maxHoldMs": 760,
+          "speedMps": 30,
+          "homingDegPerSec": 12,
+          "homingDurationMs": 200,
+          "lifetimeMs": 1500,
+          "hitRadiusM": 0.65,
+          "kiCostPoints": 50,
+          "inheritVelocityRatio": 0,
+          "hitstunFrames": 26,
+          "blockstunFrames": 15,
+          "hitstopFrames": 3,
+          "chipRatio": 0.15,
+          "interrupts": true,
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 2.5,
+            "angleDeg": 20,
+            "speedMps": 10,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "descriptionZh": "长按 I ≥320 ms 后松键：双手之间的压缩水球胀到 0.65m，带轻度追踪；高硬直，可打断普通出招。"
+        },
+        "moving": {
+          "startupFrames": 11,
+          "recoveryFrames": 15,
+          "damagePerShot": 22,
+          "shots": 1,
+          "shotIntervalFrames": 0,
+          "maxChainedTaps": 1,
+          "tapCadenceFrames": 0,
+          "speedMps": 42,
+          "homingDegPerSec": 30,
+          "homingDurationMs": 300,
+          "lifetimeMs": 1300,
+          "hitRadiusM": 0.38,
+          "kiCostPoints": 12,
+          "inheritVelocityRatio": 0.85,
+          "hitstunFrames": 17,
+          "blockstunFrames": 10,
+          "hitstopFrames": 1,
+          "chipRatio": 0,
+          "interrupts": false,
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.35,
+            "angleDeg": 8,
+            "speedMps": 7,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "descriptionZh": "移动中按 I：侧滑半步，以尾鳍稳住下盘，从腰侧平推一枚带追踪的滑步水弹。"
+        },
+        "dashing": {
+          "startupFrames": 10,
+          "recoveryFrames": 13,
+          "damagePerShot": 30,
+          "shots": 1,
+          "shotIntervalFrames": 0,
+          "maxChainedTaps": 1,
+          "tapCadenceFrames": 0,
+          "speedMps": 46,
+          "homingDegPerSec": 25,
+          "homingDurationMs": 300,
+          "lifetimeMs": 1200,
+          "hitRadiusM": 0.42,
+          "kiCostPoints": 15,
+          "inheritVelocityRatio": 1,
+          "hitstunFrames": 18,
+          "blockstunFrames": 11,
+          "hitstopFrames": 2,
+          "chipRatio": 0,
+          "interrupts": false,
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.5,
+            "angleDeg": 10,
+            "speedMps": 9,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "descriptionZh": "龙冲中按 I：前冲中扭腰甩出一枚 0.42m 的潮锋重弹，弹体大、压制强，适合封住对手落地。"
+        }
+      },
+      "defense": {
+        "guard": {
+          "startupFrames": 2,
+          "releaseRecoveryFrames": 4,
+          "facingArcDeg": 160,
+          "verticalArcDeg": 160,
+          "airOk": true,
+          "autoFaceLockOn": true
+        },
+        "zCounter": {
+          "windowFrames": 6,
+          "windowMs": 100,
+          "kiCostPoints": 25,
+          "damage": 84,
+          "hits": 1,
+          "frames": {
+            "startup": 7,
+            "active": 5,
+            "recovery": 16,
+            "total": 28,
+            "hitstopFrames": 4
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 3.5,
+            "angleDeg": 30,
+            "speedMps": 17,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "cooldownMs": 1200,
+          "unblockable": true,
+          "rulesZh": [
+            "在可行动状态下，于攻击命中前 6f（100 ms）内“新按下”O 触发；一直按住 O 只是普通防御。",
+            "仅对可防御的近身打击、单发气弹与声纳弹幕弹丸生效；光束、范围引爆、终极奥义与不可防御技不能 Z-Counter。",
+            "触发消耗 25 Ki，7f 消失并瞬移到攻击者背后 1.2 m，5f 内打出 84 固定伤害背击，不可防御、不参与连段修正。",
+            "未触发不扣 Ki；成功后冷却 1.2 s。Ki 不足 25 时自动退化为普通防御。"
+          ]
+        },
+        "perception": {
+          "startupFrames": 5,
+          "activeFrames": 11,
+          "activeMs": 183.3,
+          "recoveryFrames": 18,
+          "kiCostPoints": 25,
+          "staggerFrames": 30,
+          "projectileReflectMul": 1.4,
+          "cooldownMs": 2000,
+          "rulesZh": [
+            "O 与 I 在 3f 内同时按下（且未按 L）触发；输入时立即消耗 25 Ki。5f 起手后进入 11f（183.3 ms）识破窗口。",
+            "窗口内首次可防御的近身攻击或非光束弹丸命中时：攻击无效，近战攻击者进入 30f“识破”硬直；弹丸以原伤害 ×1.4 反向射回原主。",
+            "不能识破光束、能量球爆炸、范围阵、终极奥义或不可防御判定；可识破 guardCrush 技。识破不是无敌，未命中时按正常收招被惩罚。",
+            "识破成功 +10 Ki；冷却 2 s（从动作结束起算），未成功也进入冷却。"
+          ]
+        }
+      },
+      "skills": {
+        "blast1_primary": {
+          "id": "pro_instant_sparking",
+          "form": "pro",
+          "slot": "blast1_primary",
+          "nameZh": "瞬时爆气·满潮",
+          "nameEn": "INSTANT SPARKING: FULL TIDE",
+          "command": {
+            "display": "L + O",
+            "keys": [
+              "L",
+              "O"
+            ],
+            "direction": null,
+            "shortcut": null,
+            "gesture": "chord"
+          },
+          "type": "instant_sparking",
+          "isUltimate": false,
+          "sparkingRequired": false,
+          "cost": {
+            "kiPoints": 0,
+            "kiBars": 0,
+            "blastStocks": 2,
+            "requiresSparking": false,
+            "endsSparkingOnCast": false
+          },
+          "frames": {
+            "startup": 18,
+            "active": 1,
+            "recovery": 16,
+            "total": 35
+          },
+          "damage": {
+            "total": 0,
+            "hits": 0,
+            "mode": "fixed",
+            "chipRatio": 0
+          },
+          "guard": {
+            "tag": "utility",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": false,
+            "kind": null,
+            "output": 0,
+            "tapGain": 0
+          },
+          "knockback": {
+            "kind": "none",
+            "distanceM": 0,
+            "angleDeg": 0,
+            "speedMps": 0,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 0,
+          "blockstunFrames": 0,
+          "cooldownMs": 10000,
+          "range": {
+            "shape": "self",
+            "maxDistanceM": 0
+          },
+          "motion": {},
+          "statusIds": [],
+          "instantSparking": {
+            "durationMs": 6500,
+            "minKiBeforeCast": 100,
+            "setKiTo": 500
+          },
+          "specialRulesZh": [
+            "施放前须至少有 1 格 Ki 且当前不在 Sparking；输入被接受即扣 2 颗气珠（不消耗 Ki）。",
+            "第 18f 进入 Sparking，持续 6.5 s（短于常规的 10 s），同时把 Ki 补至 500；该入口不要求 Ki=500，也不要求先完成蓄气。",
+            "被命中打断则气珠不返还。已在 Sparking 中时不可施放；冷却 10 s。",
+            "之后可立刻接 Pro 终极奥义（消耗 4 格 Ki 并清空 Sparking）；这是 Pro 用气珠兑换 Ki 与即时爆发的核心资源博弈。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "起手时镜头从过肩轻推 0.5m，FOV 55→62，并沿顺时针绕 10°；第 18f 爆气时 2f 轻微 FOV 回弹。",
+              "Sparking 启动后 0.3 s 镜头恢复正常，只保留边缘的蓝色潮汐暗角与更亮的粒子拖尾。"
+            ],
+            "animationZh": [
+              "右手食指与中指并拢轻触太阳穴，左手在腹前握拳；尾巴把地面拍出两圈水纹。",
+              "18f：双指向前弹开，脊柱一节节挺直，发梢与裙摆被向上的水流托起；背后蓝色鲸影张口无声长鸣。"
+            ],
+            "vfxZh": [
+              "以脚底为圆心竖起一道 0.9m 宽、3.5m 高的半透明水柱，内部有 120 粒快速上浮的蓝白气泡。",
+              "轨道环加速旋转并叠出金色“SPARKING”刻度，持续 6.5 s；脚下水纹变为缓慢旋转的潮汐法阵。"
+            ]
+          }
+        },
+        "blast1_up": {
+          "id": "pro_tidal_aegis",
+          "form": "pro",
+          "slot": "blast1_up",
+          "nameZh": "潮汐壁垒·声纳伞",
+          "nameEn": "TIDAL AEGIS",
+          "command": {
+            "display": "↑ + L + O",
+            "keys": [
+              "↑",
+              "L",
+              "O"
+            ],
+            "direction": "up",
+            "shortcut": null,
+            "gesture": "direction_chord"
+          },
+          "type": "counter",
+          "isUltimate": false,
+          "sparkingRequired": false,
+          "cost": {
+            "kiPoints": 0,
+            "kiBars": 0,
+            "blastStocks": 1,
+            "requiresSparking": false,
+            "endsSparkingOnCast": false
+          },
+          "frames": {
+            "startup": 8,
+            "active": 72,
+            "recovery": 20,
+            "total": 100
+          },
+          "damage": {
+            "total": 0,
+            "hits": 0,
+            "mode": "fixed",
+            "chipRatio": 0
+          },
+          "guard": {
+            "tag": "utility",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": false,
+            "kind": null,
+            "output": 0,
+            "tapGain": 0
+          },
+          "knockback": {
+            "kind": "none",
+            "distanceM": 0,
+            "angleDeg": 0,
+            "speedMps": 0,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 0,
+          "blockstunFrames": 0,
+          "cooldownMs": 3000,
+          "range": {
+            "shape": "self",
+            "maxDistanceM": 0
+          },
+          "motion": {},
+          "statusIds": [],
+          "counter": {
+            "kind": "aegis_barrier",
+            "durationMs": 1200,
+            "hitCharges": 3,
+            "facingArcDeg": 150,
+            "retaliationDamage": 24,
+            "retaliationCooldownMs": 500,
+            "appliesTo": [
+              "melee",
+              "ki_blast",
+              "barrage_projectile",
+              "beam_tick"
+            ]
+          },
+          "specialRulesZh": [
+            "8f 起手后在身前展开声纳伞，持续 72f（1.2 s），可自动挡下正面 150° 内接下来 3 次可防御的命中（含光束 tick）。",
+            "格挡时不承受伤害与削血、不进入防御硬直，但自身保持张开架势直到层数耗尽或时间结束；不能主动移动/出招。",
+            "对攻击者的 24 点固定伤害声纳反震有 500 ms 内置冷却：成功格挡时若冷却已好则立即反震，否则本次不反震；光束每 500 ms 至多反震一次。",
+            "不能格挡不可防御技、终极奥义、范围引爆、阵节点与背后攻击；从背后或全方位 AoE 命中会直接打断并消耗剩余层数。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "镜头略向后拉 0.35m，FOV 56→58，把前方伞面完整纳入画面；每次格挡触发 2f、0.08m 的轻微后坐镜头。",
+              "声纳反震时在双方之间闪一条 1f 的金青色连线，不切镜。"
+            ],
+            "animationZh": [
+              "8f：双手举过头顶，指尖相触成伞骨；鲸尾从身后卷到身侧作为支架，身体微蹲。",
+              "屏障存续期间保持架势、双脚缓慢前后错步；层数消耗时肩头依次熄灭 3 枚水滴形光印。"
+            ],
+            "vfxZh": [
+              "身前 150° 的半球形水膜伞：外沿钴蓝、内层透明白，表面有 5 条从上向下流动的声纳纹。",
+              "每次防御在伞面留下对应武器的水纹压印，随后从 attacker 方向弹回一圈金色 24 点反震脉冲。"
+            ]
+          }
+        },
+        "blast2_primary": {
+          "id": "pro_tidal_requiem_cannon",
+          "form": "pro",
+          "slot": "blast2_primary",
+          "nameZh": "鲸落·重潮声炮",
+          "nameEn": "TIDAL REQUIEM CANNON",
+          "command": {
+            "display": "L + I",
+            "keys": [
+              "L",
+              "I"
+            ],
+            "direction": null,
+            "shortcut": null,
+            "gesture": "chord"
+          },
+          "type": "beam",
+          "isUltimate": false,
+          "sparkingRequired": false,
+          "cost": {
+            "kiPoints": 300,
+            "kiBars": 3,
+            "blastStocks": 0,
+            "requiresSparking": false,
+            "endsSparkingOnCast": false
+          },
+          "frames": {
+            "startup": 30,
+            "active": 28,
+            "recovery": 34,
+            "total": 92
+          },
+          "damage": {
+            "total": 280,
+            "hits": 7,
+            "mode": "scaled",
+            "chipRatio": 0.15
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": true,
+            "kind": "beam",
+            "output": 59,
+            "tapGain": 8.3
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 5,
+            "angleDeg": 25,
+            "speedMps": 15,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 26,
+          "blockstunFrames": 16,
+          "cooldownMs": 1500,
+          "range": {
+            "shape": "beam",
+            "maxDistanceM": 26,
+            "widthM": 1.8,
+            "lengthM": 26
+          },
+          "motion": {},
+          "statusIds": [],
+          "beam": {
+            "lengthM": 26,
+            "widthM": 1.8,
+            "tickIntervalFrames": 4,
+            "steeringDegPerSec": 47.1,
+            "sweepLimitDeg": 22,
+            "holdable": false
+          },
+          "specialRulesZh": [
+            "30f 起手；第 30、34、38、42、46、50、54f 各结算一次 40 基础伤害，共 7 段、合计 280；最后一跳施加击飞。",
+            "光束宽 1.8m、长 26m；有效帧内可扫射 ±22°，扫射角速度 47.1°/s（28f 内可从中心扫到上限）；起手与收招不转向；大判定可覆盖横向闪避。",
+            "可防御，削血 15%；可对波：基础输出 59、每次有效 I 连打 +8.3。对波胜利时以 65%（182 基础）结算反击光柱。",
+            "对波胜利后本技能结束，不追加原光束 tick；被更高输出光束推回时按通用对波规则结算。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "0–30f：镜头从角色右后 45° 缓慢升高 0.7m，把身后逐渐显形的鲸影收入画面；FOV 58→50。",
+              "30f 开火：切到低机位正面 60° 广角 0.5 s，再在 0.2 s 内拉回过肩；光束持续时保持轻微手持抖动。",
+              "对波时切到垂直光轴侧面低机位，鲸影与对手的招式分列画面两侧。"
+            ],
+            "animationZh": [
+              "双手在腰侧画出一个完整圆，尾鳍像船舵般旋转一圈；身后浮出一头半透明蓝色巨鲸的侧影。",
+              "30f：双掌从圆环中央向前推出，巨鲸张口的同时掌心炸出 1.8m 宽潮炮；后坐力把角色推退 0.4m，尾巴插地刹车。",
+              "收招：右臂顺惯性甩到身侧，巨鲸影碎成气泡；角色甩腕恢复站姿。"
+            ],
+            "vfxZh": [
+              "宽 1.8m 的重潮光束：白金色内核、钴蓝主色、深蓝外晕；沿轴有 3 股螺旋水流与规律排列的 12 个鲸歌符文。",
+              "开火口有 2.4m 宽的旋转水环，光束沿途每 3m 爆出一圈泡沫水环；命中点形成持续的圆盘状潮爆。",
+              "背景鲸影由 250 片半透明水片组成，会随扫射方向摆动尾鳍；消散时上浮为气泡。"
+            ]
+          }
+        },
+        "blast2_up": {
+          "id": "pro_tidal_tail_rampage",
+          "form": "pro",
+          "slot": "blast2_up",
+          "nameZh": "断浪·鲸尾乱舞",
+          "nameEn": "TIDAL TAIL RAMPAGE",
+          "command": {
+            "display": "↑ + L + I",
+            "keys": [
+              "↑",
+              "L",
+              "I"
+            ],
+            "direction": "up",
+            "shortcut": null,
+            "gesture": "direction_chord"
+          },
+          "type": "rush_super",
+          "isUltimate": false,
+          "sparkingRequired": false,
+          "cost": {
+            "kiPoints": 400,
+            "kiBars": 4,
+            "blastStocks": 0,
+            "requiresSparking": false,
+            "endsSparkingOnCast": false
+          },
+          "frames": {
+            "startup": 16,
+            "active": 44,
+            "recovery": 32,
+            "total": 92
+          },
+          "damage": {
+            "total": 310,
+            "hits": 9,
+            "perHit": [
+              30,
+              30,
+              30,
+              30,
+              30,
+              30,
+              30,
+              30,
+              70
+            ],
+            "mode": "scaled",
+            "chipRatio": 0.15
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": false,
+            "kind": null,
+            "output": 0,
+            "tapGain": 0
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 6,
+            "angleDeg": 35,
+            "speedMps": 18,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 32,
+          "blockstunFrames": 18,
+          "cooldownMs": 1800,
+          "range": {
+            "shape": "rush",
+            "maxDistanceM": 10,
+            "coneDeg": 45
+          },
+          "motion": {
+            "invulnerableFromFrame": 4,
+            "invulnerableToFrame": 12
+          },
+          "statusIds": [],
+          "rush": {
+            "maxTravelM": 10,
+            "travelSpeedMps": 40,
+            "travelFrames": 15,
+            "hitCount": 9,
+            "onBlockRecoveryFrames": 18,
+            "onWhiffRecoveryFrames": 30
+          },
+          "specialRulesZh": [
+            "16f 起手：4–12f 无敌，以 40 m/s 向前突进最多 10m（15f 内到达），正面 45° 内首个可命中目标触发乱舞。",
+            "第一击命中后进入不可中断的 9 段乱舞：8 段 ×30 + 终结 70 = 310 基础伤害（参与连段修正），最后 35° 吹飞 6m。",
+            "第一击被防御时：不进入乱舞，仅结算 15% 削血（310 × 15% = 46.5，四舍五入为 47）与防御硬直，自身以 18f 额外收招向后弹开。",
+            "完全挥空（超出 10m、目标无敌或不在 45° 锥内）则进入 30f 收招；目标在命中前进入无敌会穿过并不触发乱舞。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "起手：贴地低机位 3/4 侧面跟拍突进，FOV 52→48，背景拉出高速纵向水线；命中首击瞬间切到 9 段乱舞的斜侧环绕。",
+              "乱舞：镜头随鲸尾每次挥击做 8–12° 的短促摇移，不使用全屏闪白；终结时升到高机位俯视接回过肩。",
+              "被防御：只保留 0.12 s 的撞击短震，直接切回正常过肩，不进入环绕镜头。"
+            ],
+            "animationZh": [
+              "起手压低身形，右肩朝前，尾鳍在身后拉直；4–12f 身体几乎贴着水面滑行。",
+              "乱舞 9 段：3 次由左至右的鲸尾横扫 → 2 次由下向上的尾挑 → 2 次双掌推击 → 1 次 360° 回旋踢 → 终结腾空下砸尾锤。",
+              "每段之间用 2–3f 的贴地滑步衔接；终结后单手撑地、尾巴在身后拍起一圈浪。"
+            ],
+            "vfxZh": [
+              "突进时脚下拖出宽 1.4m、长 7m 的白蓝水线；每段命中在目标身上留下一次方向不同的潮刃水花。",
+              "乱舞全程有半透明巨鲸从角色身后掠过并随尾锤俯冲；终结砸出半径 2.2m 的放射状浪环。"
+            ]
+          }
+        },
+        "ultimate": {
+          "id": "pro_tidal_sovereign_genesis",
+          "form": "pro",
+          "slot": "ultimate",
+          "nameZh": "万潮归墟·鲸皇镇海",
+          "nameEn": "TIDAL SOVEREIGN: GENESIS",
+          "command": {
+            "display": "↓ + L + I",
+            "keys": [
+              "↓",
+              "L",
+              "I"
+            ],
+            "direction": "down",
+            "shortcut": null,
+            "gesture": "direction_chord"
+          },
+          "type": "beam",
+          "isUltimate": true,
+          "sparkingRequired": true,
+          "cost": {
+            "kiPoints": 400,
+            "kiBars": 4,
+            "blastStocks": 0,
+            "requiresSparking": true,
+            "endsSparkingOnCast": true
+          },
+          "frames": {
+            "startup": 48,
+            "active": 36,
+            "recovery": 32,
+            "total": 116,
+            "hitstopFrames": 8
+          },
+          "damage": {
+            "total": 540,
+            "hits": 9,
+            "mode": "fixed",
+            "chipRatio": 0
+          },
+          "guard": {
+            "tag": "unblockable",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": false,
+            "kind": null,
+            "output": 0,
+            "tapGain": 0
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 8,
+            "angleDeg": 35,
+            "speedMps": 20,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 50,
+          "blockstunFrames": 0,
+          "cooldownMs": 0,
+          "range": {
+            "shape": "beam",
+            "maxDistanceM": 30,
+            "widthM": 4.2,
+            "lengthM": 30
+          },
+          "motion": {
+            "invulnerableFromFrame": 1,
+            "invulnerableToFrame": 30
+          },
+          "statusIds": [],
+          "beam": {
+            "lengthM": 30,
+            "widthM": 4.2,
+            "tickIntervalFrames": 4,
+            "steeringDegPerSec": 46.7,
+            "sweepLimitDeg": 28,
+            "holdable": false
+          },
+          "specialRulesZh": [
+            "仅 Sparking 中可用；输入被接受即清空 Sparking 并扣 4 格 Ki。48f 起手含 24f 超闪与巨鲸显形；1–30f 自身无敌。",
+            "第 48–83f 为 9 跳 ×60 = 540 固定伤害（不参与连段修正，仍乘增益与目标承伤），不可防御、不参与对波。",
+            "光束宽 4.2m、长 30m；可在 36f 有效期内以 46.7°/s 扫射，总偏转 ±28°（起手与收招不转向），用来覆盖闪避落点。",
+            "若目标在命中帧位于光束外、处于无敌/消失状态则完全挥空，仍消耗资源并进入 32f 收招。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "0–24f 超闪：先是右眼与两层声纳环的推进特写，再快速拉到全身背后仰拍；FOV 42→35。",
+              "24–48f：巨鲸虚影自脚下海面升起，镜头沿 180° 弧线滑到角色正前方低机位；尾鳍蓄力瞬间 0.45× 慢动作 0.6s。",
+              "48f 喷吐：切超广角，FOV 42→65，画面被 4.2m 宽潮光柱占满；震屏 8f，随后跟着光柱前推 4m。"
+            ],
+            "animationZh": [
+              "起手：双掌合十，身体缓缓升离地面 0.6m；鲸尾在身后画出一个完整的水平圆，召唤出半透明鲸皇虚影。",
+              "24–48f：身体后弓到极限，双臂向两侧展开，巨鲸虚影张开直径约 8m 的巨口与尾鳍。",
+              "48f：双掌并拢向前劈下，巨鲸虚影与身体同步俯冲；释放后角色落回地面双膝微屈，尾巴重重拍地收势。"
+            ],
+            "vfxZh": [
+              "鲸皇虚影高约 7m、长约 16m，由水膜与泡沫粒子构成，体表覆盖金色鲸歌铭文；显形时脚下铺开直径 14m 的潮汐法阵。",
+              "光束呈巨大月牙形潮墙：宽 4.2m，内核金白、中层钴蓝、外缘深蓝并溢出 400 粒旋转水珠；末段被 3 圈巨型声纳环套住。",
+              "命中点持续 0.5 s 爆出高 5m 的泡沫水幕；收招时水幕落下，露出漂浮的鲸歌符文碎屑。"
+            ]
+          }
+        }
+      },
+      "visuals": {
+        "form": "pro",
+        "labelZh": "全能主力档 · 潮蓝双环",
+        "palette": {
+          "hairRoot": "#102A5C",
+          "hairMid": "#3F8CFF",
+          "hairTip": "#71E5FF",
+          "hairSpecular": "#E8FBFF",
+          "eyeCore": "#B8FBFF",
+          "eyeRing": "#24CFFF",
+          "outfitPrimary": "#0E1B36",
+          "outfitSecondary": "#EAF9FF",
+          "outfitAccent": "#3FC4FF",
+          "tailBase": "#124B8E",
+          "tailPulsePrimary": "#52D8FF",
+          "tailPulseSecondary": "#D6FBFF",
+          "outlineInner": "#B5F7FF",
+          "outlineOuter": "#2486FF",
+          "auraCore": "#F4FEFF",
+          "auraMid": "#47CBFF",
+          "auraEdge": "#195FCD",
+          "afterimageStart": "#8BD7FF",
+          "afterimageEnd": "#216BC9",
+          "afterimageThread": "#73D7FF",
+          "sonarRingPrimary": "#45CFFF",
+          "sonarRingSecondary": "#C5F4FF",
+          "sparkLightning": "#EBFDFF"
+        },
+        "shader": {
+          "hairTipMix": 0.55,
+          "hairEmissive": 1.5,
+          "hairPulseHz": 2.2,
+          "hairFlowSpeed": 1.7,
+          "eyeEmissive": 1.8,
+          "eyeRingCount": 2,
+          "eyeSpinDegPerSec": 90,
+          "tailPulseHz": 3.2,
+          "tailVeinCount": 10,
+          "tailFlowSpeed": 4.8,
+          "tailArcDensity": 0.5,
+          "tailEmissive": 2.1,
+          "rimFresnelPower": 2.2,
+          "rimIntensity": 1.1,
+          "rimFlowSpeedMps": 2.4,
+          "outlineWidthPx": 2,
+          "outlineFlowSpeedMps": 2,
+          "outlinePulseHz": 2.6,
+          "scanlineDensity": 20,
+          "scanlineSpeed": 1,
+          "waterDistortAmp": 0.14,
+          "auraTurbulence": 0.8
+        },
+        "aura": {
+          "particleCount": 220,
+          "densityScale": 1,
+          "lifetimeMs": 420,
+          "upwardSpeedMps": 3.4,
+          "spawnRadiusM": 0.72,
+          "shape": "flame",
+          "additive": true,
+          "sparkEveryMs": 160
+        },
+        "rings": {
+          "backSonarRingCount": 2,
+          "radiiM": [
+            0.9,
+            1.16
+          ],
+          "thicknessM": [
+            0.028,
+            0.024
+          ],
+          "tiltsDeg": [
+            -18,
+            18
+          ],
+          "spinsDegPerSec": [
+            120,
+            -88
+          ],
+          "segmentCounts": [
+            24,
+            16
+          ],
+          "opacity": 0.62
+        },
+        "afterimage": {
+          "ghostCount": 7,
+          "intervalMs": 42,
+          "lifetimeMs": 280,
+          "additive": true,
+          "ghostScale": 0.99
+        },
+        "tail": {
+          "arcBranches": 4,
+          "electricBoltWidthM": 0.02
+        },
+        "postprocess": {
+          "bloomThreshold": 0.78,
+          "bloomStrength": 0.7,
+          "chromaticAberration": 0.22,
+          "vignette": 0.22
+        },
+        "budgets": {
+          "auraParticles": 220,
+          "ringMeshes": 2,
+          "ghostPoolSize": 8,
+          "beamParticles": 220,
+          "targetDpr": 1.25
+        },
+        "sparkingOverlay": {
+          "auraScale": 1.55,
+          "lightningHz": 11,
+          "haloScale": 1.25,
+          "screenVignette": 0.26
+        }
+      }
+    },
+    "r": {
+      "id": "r",
+      "nameZh": "R",
+      "nameEn": "R — Deep Reasoning / Ultimate Tier",
+      "archetypeZh": "深度推理终极档：攻速最慢、单发最重；用识破预判、思考链超频、巨型奇点与范围阵列把对手的每一步变成资源。",
+      "combat": {
+        "ratiosRelativeToPro": {
+          "attackSpeed": 0.88,
+          "moveSpeed": 0.95,
+          "kiCharge": 0.88,
+          "damageOutput": 1.3,
+          "damageTaken": 0.92,
+          "maxJHitCount": 7,
+          "maxVanishChases": 4
+        },
+        "damageTakenMul": 0.92,
+        "kiChargePerSec": 52.8,
+        "maxJHitCount": 7,
+        "comboScaling": {
+          "decayPerHit": 0.045,
+          "floor": 0.35
+        },
+        "sparkingNormalLoop": true
+      },
+      "movement": {
+        "lockOnSpeedMps": 7.1,
+        "freeRunSpeedMps": 9.5,
+        "airSpeedMps": 8.1,
+        "verticalSpeedMps": 5.6,
+        "dragonDash": {
+          "distanceM": 10,
+          "durationFrames": 22,
+          "speedMps": 27.27,
+          "cooldownMs": 650,
+          "homingDegPerSec": 50,
+          "strikeCancelWindowFrames": [
+            5,
+            20
+          ]
+        }
+      },
+      "normals": [
+        {
+          "id": "r_j1",
+          "index": 1,
+          "input": "J",
+          "nameZh": "审视·掌压",
+          "nameEn": "Judgment Palm",
+          "frames": {
+            "startup": 7,
+            "active": 4,
+            "recovery": 12,
+            "total": 23,
+            "hitstopFrames": 3
+          },
+          "damage": {
+            "total": 26,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 22,
+          "blockstunFrames": 13,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.3,
+            "angleDeg": 8,
+            "speedMps": 6,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2,
+          "cancelTo": [
+            "next_j",
+            "k_derivative"
+          ],
+          "descriptionZh": "左手负于身后，右掌自肩前缓慢推出后骤然加速；眼神先于手掌锁定对方，动作像落下一枚判决印章。",
+          "vfxZh": "掌前先浮出一圈暗紫判词环，推出瞬间压成金边掌印并震出 4 枚紫色水珠。"
+        },
+        {
+          "id": "r_j2",
+          "index": 2,
+          "input": "J",
+          "nameZh": "双联·深渊刻印",
+          "nameEn": "Abyss Brand",
+          "frames": {
+            "startup": 8,
+            "active": 7,
+            "recovery": 14,
+            "total": 29,
+            "hitstopFrames": 3
+          },
+          "damage": {
+            "total": 30,
+            "hits": 2,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 23,
+          "blockstunFrames": 13,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.4,
+            "angleDeg": 8,
+            "speedMps": 7,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.2,
+          "cancelTo": [
+            "next_j",
+            "k_derivative"
+          ],
+          "descriptionZh": "右掌压住对方前臂，左掌跟上一记刻印般的贴身推击；动作短而沉，尾鳍仅在身后轻点地面维持重心。",
+          "vfxZh": "第一掌印为暗金色，第二掌叠上紫色“深”字形刻痕；命中时 2 枚刻印依次亮起。"
+        },
+        {
+          "id": "r_j3",
+          "index": 3,
+          "input": "J",
+          "nameZh": "鲸尾·断潮横扫",
+          "nameEn": "Leviathan Sweep",
+          "frames": {
+            "startup": 11,
+            "active": 5,
+            "recovery": 15,
+            "total": 31,
+            "hitstopFrames": 4
+          },
+          "damage": {
+            "total": 38,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 26,
+          "blockstunFrames": 15,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 1,
+            "angleDeg": 10,
+            "speedMps": 9,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3.4,
+          "cancelTo": [
+            "next_j",
+            "k_derivative"
+          ],
+          "descriptionZh": "单手负后、另一手前指，身体以极大幅度的转轴带动鲸尾横扫；尾体前段呈暗蓝，尾鳍边缘泛出紫金脉冲。",
+          "vfxZh": "尾扫拖出宽 0.7m 的墨紫潮刃，刃缘嵌一条金色电光脉冲，在地面留下 0.4s 的焦黑水痕。"
+        },
+        {
+          "id": "r_j4",
+          "index": 4,
+          "input": "J",
+          "nameZh": "顶膝·静默压迫",
+          "nameEn": "Silent Knee",
+          "frames": {
+            "startup": 10,
+            "active": 4,
+            "recovery": 14,
+            "total": 28,
+            "hitstopFrames": 4
+          },
+          "damage": {
+            "total": 36,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 28,
+          "blockstunFrames": 15,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.5,
+            "angleDeg": 10,
+            "speedMps": 8,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 1.9,
+          "cancelTo": [
+            "next_j",
+            "k_derivative"
+          ],
+          "descriptionZh": "左手压住对方肩线，右膝自下而上沉默地顶入；身体几乎不起跳，把全部质量灌进贴身一击。",
+          "vfxZh": "膝前凝出一枚暗紫菱形冲击核，命中时静默炸开成一圈无音波的金边涟漪。"
+        },
+        {
+          "id": "r_j5",
+          "index": 5,
+          "input": "J",
+          "nameZh": "回身·葬潮钩踢",
+          "nameEn": "Requiem Hook",
+          "frames": {
+            "startup": 11,
+            "active": 5,
+            "recovery": 15,
+            "total": 31,
+            "hitstopFrames": 4
+          },
+          "damage": {
+            "total": 39,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 29,
+          "blockstunFrames": 16,
+          "knockback": {
+            "kind": "launch",
+            "distanceM": 1.2,
+            "angleDeg": 55,
+            "speedMps": 9,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.6,
+          "cancelTo": [
+            "next_j"
+          ],
+          "descriptionZh": "以脚跟为轴回身，左腿划出低而长的钩形轨迹；把对方从地面轻轻带起，为 J6 的深潜升鲸留出空间。",
+          "vfxZh": "脚背拖出一条紫金色钩状水线，命中后地面短暂浮起一圈暗色浪花。"
+        },
+        {
+          "id": "r_j6",
+          "index": 6,
+          "input": "J",
+          "nameZh": "上挑·鲸落升天",
+          "nameEn": "Leviathan Rise",
+          "frames": {
+            "startup": 12,
+            "active": 6,
+            "recovery": 17,
+            "total": 35,
+            "hitstopFrames": 4
+          },
+          "damage": {
+            "total": 42,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 31,
+          "blockstunFrames": 17,
+          "knockback": {
+            "kind": "launch",
+            "distanceM": 2.2,
+            "angleDeg": 75,
+            "speedMps": 11,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.7,
+          "cancelTo": [
+            "next_j"
+          ],
+          "descriptionZh": "屈膝下沉后以鲸尾整条向上掀起，身体随之上拔；尾尖金纹由根到梢依次点亮，把对手送向高空。",
+          "vfxZh": "一道 2.2m 高的暗紫水柱裹着金边向上升起，顶端炸开成小范围静止气泡。"
+        },
+        {
+          "id": "r_j7",
+          "index": 7,
+          "input": "J",
+          "nameZh": "终式·深空掌爆",
+          "nameEn": "Deep-Space Ruin",
+          "frames": {
+            "startup": 15,
+            "active": 6,
+            "recovery": 24,
+            "total": 45,
+            "hitstopFrames": 6
+          },
+          "damage": {
+            "total": 50,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 34,
+          "blockstunFrames": 20,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 6.5,
+            "angleDeg": 35,
+            "speedMps": 17,
+            "wallBounce": true,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3,
+          "cancelTo": [
+            "sparking_loop"
+          ],
+          "descriptionZh": "在对手落点前收势，双掌合拢后缓慢推出；掌心先收缩成一粒黑点，再突然炸开成深空般的掌压，把对手斜向吹飞。",
+          "vfxZh": "双掌之间先出现 0.3m 的暗紫奇点并吸收周围光点，释放时爆成 1.6m 的黑紫星环与金白裂纹。"
+        }
+      ],
+      "heavyMoves": [
+        {
+          "id": "r_k",
+          "nameZh": "静默重裁",
+          "nameEn": "Silent Verdict",
+          "input": "K",
+          "frames": {
+            "startup": 17,
+            "active": 5,
+            "recovery": 24,
+            "total": 46,
+            "hitstopFrames": 5
+          },
+          "damage": {
+            "total": 94,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 30,
+          "blockstunFrames": 18,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 4.5,
+            "angleDeg": 25,
+            "speedMps": 15,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3.2,
+          "armorHits": 0,
+          "airOk": true,
+          "descriptionZh": "蓄势半拍后，以尾鳍自上而下重斩；动作幅度大、启动慢，但命中后能把对手直推出中距离。",
+          "vfxZh": "尾鳍拖出宽 1.1m 的墨紫半月斩，刃缘金白，命中时炸成垂直于地面的暗色水墙。"
+        },
+        {
+          "id": "r_k_hold",
+          "nameZh": "推理终裁·破律",
+          "nameEn": "Overruled",
+          "input": "K_hold",
+          "holdMs": 480,
+          "frames": {
+            "startup": 40,
+            "active": 6,
+            "recovery": 30,
+            "total": 76,
+            "hitstopFrames": 8
+          },
+          "damage": {
+            "total": 146,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 38,
+          "blockstunFrames": 24,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 6,
+            "angleDeg": 30,
+            "speedMps": 18,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": true
+          },
+          "rangeM": 3.5,
+          "armorHits": 2,
+          "armorFromFrame": 1,
+          "armorToFrame": 46,
+          "airOk": true,
+          "descriptionZh": "长按 K 至少 480 ms：双掌在胸前合成一枚“判词”方印，尾巴缠住下盘；松键时向前盖章，直接击碎防御。松键后第 1–46f（起手+有效）有 2 次受击霸体；按住蓄力期间与收招无霸体。",
+          "vfxZh": "头顶垂落 3 条金色思维链并在掌心压成一枚 0.8m 的紫金方印；命中时方印炸开、防御者的护盾碎成六边形。"
+        },
+        {
+          "id": "r_k_up",
+          "nameZh": "深渊升鲸",
+          "nameEn": "Abyssal Rise",
+          "input": "up+K",
+          "frames": {
+            "startup": 19,
+            "active": 7,
+            "recovery": 25,
+            "total": 51,
+            "hitstopFrames": 6
+          },
+          "damage": {
+            "total": 108,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 34,
+          "blockstunFrames": 19,
+          "knockback": {
+            "kind": "launch",
+            "distanceM": 4,
+            "angleDeg": 82,
+            "speedMps": 17,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3,
+          "armorHits": 0,
+          "airOk": true,
+          "descriptionZh": "沉身到极低后，从脚跟到鲸尾一起爆发向上；身体几乎垂直拔起 4m，把对手沿 82° 送上天顶。",
+          "vfxZh": "鲸尾抽起 4m 高的暗紫水柱，柱体内部有金色思维链盘旋，顶端炸成横向的环形水冠。"
+        },
+        {
+          "id": "r_k_down",
+          "nameZh": "鲸落天罚",
+          "nameEn": "Leviathan's Fall",
+          "input": "down+K",
+          "frames": {
+            "startup": 25,
+            "active": 8,
+            "recovery": 34,
+            "total": 67,
+            "hitstopFrames": 7
+          },
+          "damage": {
+            "total": 122,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 34,
+          "blockstunFrames": 22,
+          "knockback": {
+            "kind": "slam",
+            "distanceM": 3.2,
+            "angleDeg": -70,
+            "speedMps": 20,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.8,
+          "armorHits": 0,
+          "aoeRadiusM": 3.2,
+          "airOk": true,
+          "descriptionZh": "升空后翻转身体，以整条鲸尾作锤砸向地面；范围最大、启动与收招也最重，是 R 的阵地清场落点技。",
+          "vfxZh": "尾鳍裹着暗紫与金白的下坠漩涡；触地半径 3.2m 内腾起墨色潮墙与 10 枚金色浪尖。"
+        }
+      ],
+      "rushDerivatives": [
+        {
+          "id": "r_j1_k",
+          "nameZh": "鲸尾重锚·断潮",
+          "nameEn": "Anchor Sweep",
+          "afterJ": 1,
+          "frames": {
+            "startup": 14,
+            "active": 6,
+            "recovery": 21,
+            "total": 41,
+            "hitstopFrames": 6
+          },
+          "damage": {
+            "total": 88,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 30,
+          "blockstunFrames": 19,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 3,
+            "angleDeg": 15,
+            "speedMps": 13,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3.8,
+          "cancelOnBlock": true,
+          "descriptionZh": "J1 后撤半步让出尾路，接着把整条鲸尾当重锚横甩；判定超过身侧，能把对手连人带防地推向场边。",
+          "vfxZh": "尾鳍拖出 220° 的暗紫潮锚弧，弧底嵌金色声纳刻度，命中后在地面留下宽 1.2m 的冲击水痕。"
+        },
+        {
+          "id": "r_j2_k",
+          "nameZh": "深渊上挑·逆鳞",
+          "nameEn": "Abyssal Uppercut",
+          "afterJ": 2,
+          "frames": {
+            "startup": 15,
+            "active": 6,
+            "recovery": 22,
+            "total": 43,
+            "hitstopFrames": 6
+          },
+          "damage": {
+            "total": 102,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 34,
+          "blockstunFrames": 19,
+          "knockback": {
+            "kind": "launch",
+            "distanceM": 4.2,
+            "angleDeg": 82,
+            "speedMps": 17,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3.2,
+          "cancelOnBlock": true,
+          "descriptionZh": "双掌压住对方肩线后，以鲸尾从身后翻起向上抽击；第二击借尾根扭转把对手几乎垂直送起，是 R 的高空连段入口。",
+          "vfxZh": "尾迹化为一片逆鳞状暗紫水刃，水刃下方带 3 条金线；升空点爆开一圈静止的暗色水雾。"
+        },
+        {
+          "id": "r_j3_k",
+          "nameZh": "葬潮回旋·鲸舞",
+          "nameEn": "Requiem Cyclone",
+          "afterJ": 3,
+          "frames": {
+            "startup": 15,
+            "active": 7,
+            "recovery": 24,
+            "total": 46,
+            "hitstopFrames": 6
+          },
+          "damage": {
+            "total": 116,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 34,
+          "blockstunFrames": 20,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 6.5,
+            "angleDeg": 30,
+            "speedMps": 18,
+            "wallBounce": true,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3.4,
+          "cancelOnBlock": true,
+          "descriptionZh": "接续断潮横扫的转势再转一整圈，先以左脚回旋踢压住防御，再让鲸尾由外向内合拢抽出，把对手斜向抽飞 6.5m。",
+          "vfxZh": "回旋踢带起墨紫水幕，尾抽把水幕压缩成一道 3.5m 长的暗金月牙；吹飞时水幕炸成环状鲸歌符文。"
+        },
+        {
+          "id": "r_j4_k",
+          "nameZh": "因果背击·寂潮",
+          "nameEn": "Causal Backstep",
+          "afterJ": 4,
+          "teleportBehind": true,
+          "frames": {
+            "startup": 17,
+            "active": 6,
+            "recovery": 27,
+            "total": 50,
+            "hitstopFrames": 8
+          },
+          "damage": {
+            "total": 134,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 38,
+          "blockstunFrames": 22,
+          "knockback": {
+            "kind": "slam",
+            "distanceM": 3.5,
+            "angleDeg": -70,
+            "speedMps": 20,
+            "wallBounce": false,
+            "groundBounce": true
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 4.2,
+          "cancelOnBlock": false,
+          "descriptionZh": "J4 命中后眼神一凝，身体被金色思维链拆成残影，在对手背后 1.2m 重组成形，单掌按住其后心砸入地面；只能命中后派生。",
+          "vfxZh": "原地只留下一枚缓慢闭合的金色竖瞳；背袭落点垂下一道暗紫光柱，触地炸出 2m 宽的黑金潮环并弹起对手。"
+        }
+      ],
+      "dashStrikes": [
+        {
+          "id": "r_dash_j",
+          "nameZh": "寂潮掌轰",
+          "nameEn": "Silent Palm",
+          "input": "dash_j",
+          "frames": {
+            "startup": 11,
+            "active": 5,
+            "recovery": 19,
+            "total": 35,
+            "hitstopFrames": 5
+          },
+          "damage": {
+            "total": 66,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 28,
+          "blockstunFrames": 16,
+          "knockback": {
+            "kind": "push",
+            "distanceM": 2.2,
+            "angleDeg": 10,
+            "speedMps": 13,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 2.6,
+          "triggersVanishWindow": false,
+          "descriptionZh": "龙冲中按 J：前冲中减速半步，右掌裹着暗紫水压推出；单发重、命中后把对手向后推出。",
+          "vfxZh": "掌前浮出一枚暗紫判词环，命中时金边碎裂成向前的扇形水花。"
+        },
+        {
+          "id": "r_dash_k",
+          "nameZh": "深渊尾槌",
+          "nameEn": "Abyssal Tail Hammer",
+          "input": "dash_k",
+          "frames": {
+            "startup": 15,
+            "active": 7,
+            "recovery": 28,
+            "total": 50,
+            "hitstopFrames": 7
+          },
+          "damage": {
+            "total": 108,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0
+          },
+          "hitstunFrames": 34,
+          "blockstunFrames": 22,
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 6,
+            "angleDeg": 35,
+            "speedMps": 19,
+            "wallBounce": true,
+            "groundBounce": false
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "rangeM": 3.2,
+          "triggersVanishWindow": true,
+          "descriptionZh": "龙冲中按 K：滑步急停并拧腰，鲸尾从斜上方向下砸落；范围大、可撞墙，命中即开放 Z 瞬移追击。",
+          "vfxZh": "尾锤带走一条宽 1.4m 的墨紫半月潮，命中点炸出锥形黑金冲击波，路径留下短暂暗色尾迹。"
+        }
+      ],
+      "vanish": {
+        "triggerWindowFrames": 20,
+        "triggerWindowMs": 333.3,
+        "maxChases": 4,
+        "kiCostPerChase": 30,
+        "damagePerChase": 44,
+        "hitsPerChase": 1,
+        "blinkFrames": 8,
+        "strikeFrames": {
+          "startup": 7,
+          "active": 5,
+          "recovery": 16,
+          "total": 28,
+          "hitstopFrames": 5
+        },
+        "relaunchKnockback": {
+          "kind": "launch",
+          "distanceM": 3.6,
+          "angleDeg": 55,
+          "speedMps": 15,
+          "wallBounce": false,
+          "groundBounce": false
+        },
+        "rulesZh": [
+          "自己的击飞/吹飞/上挑命中后，在 hitstop 结束起的 20f（333.3 ms）内按 Shift 或 J，即触发 Z 瞬移追击。",
+          "闪现 8f 到被击飞者后上方 1.2 m，回身自动打出 44 基础伤害追击（参与连段修正），命中后重新以 55° 上抛 3.6 m 并重置 20f 窗口。",
+          "每次触发消耗 30 Ki；单次连段最多追加 4 次。第 4 次命中后强制终结，不再重置窗口。",
+          "Ki 不足或目标已进入无敌/已落地时输入失败但不扣 Ki；追击挥空仍扣 Ki 并完成 8f 闪现 + 28f 追击动作（共 36f）。"
+        ]
+      },
+      "kiBlasts": {
+        "tap": {
+          "startupFrames": 11,
+          "recoveryFrames": 15,
+          "damagePerShot": 20,
+          "shots": 1,
+          "shotIntervalFrames": 0,
+          "maxChainedTaps": 3,
+          "tapCadenceFrames": 10,
+          "speedMps": 32,
+          "homingDegPerSec": 35,
+          "homingDurationMs": 500,
+          "lifetimeMs": 1500,
+          "hitRadiusM": 0.38,
+          "kiCostPoints": 0,
+          "inheritVelocityRatio": 0,
+          "hitstunFrames": 18,
+          "blockstunFrames": 10,
+          "hitstopFrames": 1,
+          "chipRatio": 0,
+          "interrupts": false,
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.35,
+            "angleDeg": 8,
+            "speedMps": 7,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "descriptionZh": "点按 I：推出缓慢但追踪角速度最高的暗紫水弹；最多连点 3 发，每发间隔 10f，无 Ki 消耗。"
+        },
+        "charged": {
+          "startupFrames": 32,
+          "recoveryFrames": 22,
+          "damagePerShot": 110,
+          "shots": 1,
+          "shotIntervalFrames": 0,
+          "maxChainedTaps": 1,
+          "tapCadenceFrames": 0,
+          "minHoldMs": 360,
+          "maxHoldMs": 840,
+          "speedMps": 26,
+          "homingDegPerSec": 18,
+          "homingDurationMs": 300,
+          "lifetimeMs": 1700,
+          "hitRadiusM": 0.9,
+          "kiCostPoints": 60,
+          "inheritVelocityRatio": 0,
+          "hitstunFrames": 28,
+          "blockstunFrames": 18,
+          "hitstopFrames": 4,
+          "chipRatio": 0.2,
+          "interrupts": true,
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 3,
+            "angleDeg": 20,
+            "speedMps": 11,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "descriptionZh": "长按 I ≥360 ms 后松键：双掌合出一枚 0.9m 的暗紫重水球，缓慢但沉重；高硬直，可打断普通出招。"
+        },
+        "moving": {
+          "startupFrames": 13,
+          "recoveryFrames": 17,
+          "damagePerShot": 28,
+          "shots": 1,
+          "shotIntervalFrames": 0,
+          "maxChainedTaps": 1,
+          "tapCadenceFrames": 0,
+          "speedMps": 36,
+          "homingDegPerSec": 45,
+          "homingDurationMs": 450,
+          "lifetimeMs": 1500,
+          "hitRadiusM": 0.45,
+          "kiCostPoints": 15,
+          "inheritVelocityRatio": 0.85,
+          "hitstunFrames": 20,
+          "blockstunFrames": 12,
+          "hitstopFrames": 2,
+          "chipRatio": 0,
+          "interrupts": false,
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "knockback": {
+            "kind": "push",
+            "distanceM": 0.4,
+            "angleDeg": 8,
+            "speedMps": 8,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "descriptionZh": "移动中按 I：不减速，单手从腰侧推出带 500 ms 追踪的墨紫水弹，用来惩罚横向走位。"
+        },
+        "dashing": {
+          "startupFrames": 12,
+          "recoveryFrames": 16,
+          "damagePerShot": 38,
+          "shots": 1,
+          "shotIntervalFrames": 0,
+          "maxChainedTaps": 1,
+          "tapCadenceFrames": 0,
+          "speedMps": 40,
+          "homingDegPerSec": 40,
+          "homingDurationMs": 400,
+          "lifetimeMs": 1400,
+          "hitRadiusM": 0.5,
+          "kiCostPoints": 18,
+          "inheritVelocityRatio": 1,
+          "hitstunFrames": 22,
+          "blockstunFrames": 13,
+          "hitstopFrames": 2,
+          "chipRatio": 0,
+          "interrupts": false,
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "knockback": {
+            "kind": "push",
+            "distanceM": 2.4,
+            "angleDeg": 10,
+            "speedMps": 13,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "descriptionZh": "龙冲中按 I：在冲刺末端甩出 0.5m 的深渊追踪弹，单发最重；适合在突进后封住对手的落地。"
+        }
+      },
+      "defense": {
+        "guard": {
+          "startupFrames": 2,
+          "releaseRecoveryFrames": 4,
+          "facingArcDeg": 160,
+          "verticalArcDeg": 160,
+          "airOk": true,
+          "autoFaceLockOn": true
+        },
+        "zCounter": {
+          "windowFrames": 6,
+          "windowMs": 100,
+          "kiCostPoints": 30,
+          "damage": 100,
+          "hits": 1,
+          "frames": {
+            "startup": 8,
+            "active": 6,
+            "recovery": 18,
+            "total": 32,
+            "hitstopFrames": 5
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 4,
+            "angleDeg": 30,
+            "speedMps": 18,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "cooldownMs": 1200,
+          "unblockable": true,
+          "rulesZh": [
+            "在可行动状态下，于攻击命中前 6f（100 ms）内“新按下”O 触发；一直按住 O 只是普通防御。",
+            "仅对可防御的近身打击、单发气弹与声纳弹幕弹丸生效；光束、范围引爆、终极奥义与不可防御技不能 Z-Counter。",
+            "触发消耗 30 Ki，8f 消失并瞬移到攻击者背后 1.2 m，6f 内打出 100 固定伤害背击，不可防御、不参与连段修正。",
+            "未触发不扣 Ki；成功后冷却 1.2 s。Ki 不足 30 时自动退化为普通防御。"
+          ]
+        },
+        "perception": {
+          "startupFrames": 5,
+          "activeFrames": 13,
+          "activeMs": 216.7,
+          "recoveryFrames": 19,
+          "kiCostPoints": 28,
+          "staggerFrames": 32,
+          "projectileReflectMul": 1.5,
+          "cooldownMs": 2000,
+          "rulesZh": [
+            "O 与 I 在 3f 内同时按下（且未按 L）触发；输入时立即消耗 28 Ki。5f 起手后进入 13f（216.7 ms）识破窗口；思考链·超频中额外 +3f，变为 16f（266.7 ms）。",
+            "窗口内首次可防御的近身攻击或非光束弹丸命中时：攻击无效，近战攻击者进入 32f“识破”硬直；弹丸以原伤害 ×1.5 反向射回原主。",
+            "不能识破光束、能量球爆炸、范围阵、终极奥义或不可防御判定；可识破 guardCrush 技。识破不是无敌，未命中时按正常收招被惩罚。",
+            "识破成功 +10 Ki；冷却 2 s（从动作结束起算），未成功也进入冷却。"
+          ]
+        }
+      },
+      "skills": {
+        "blast1_primary": {
+          "id": "r_cot_overclock",
+          "form": "r",
+          "slot": "blast1_primary",
+          "nameZh": "思考链·超频",
+          "nameEn": "CHAIN-OF-THOUGHT OVERCLOCK",
+          "command": {
+            "display": "L + O",
+            "keys": [
+              "L",
+              "O"
+            ],
+            "direction": null,
+            "shortcut": null,
+            "gesture": "chord"
+          },
+          "type": "buff",
+          "isUltimate": false,
+          "sparkingRequired": false,
+          "cost": {
+            "kiPoints": 0,
+            "kiBars": 0,
+            "blastStocks": 2,
+            "requiresSparking": false,
+            "endsSparkingOnCast": false
+          },
+          "frames": {
+            "startup": 14,
+            "active": 1,
+            "recovery": 20,
+            "total": 35
+          },
+          "damage": {
+            "total": 0,
+            "hits": 0,
+            "mode": "fixed",
+            "chipRatio": 0
+          },
+          "guard": {
+            "tag": "utility",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": false,
+            "kind": null,
+            "output": 0,
+            "tapGain": 0
+          },
+          "knockback": {
+            "kind": "none",
+            "distanceM": 0,
+            "angleDeg": 0,
+            "speedMps": 0,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 0,
+          "blockstunFrames": 0,
+          "cooldownMs": 12000,
+          "range": {
+            "shape": "self",
+            "maxDistanceM": 0
+          },
+          "motion": {},
+          "statusIds": [
+            "cot_overclock"
+          ],
+          "specialRulesZh": [
+            "第 14f 获得“思考链·超频”，持续 8 s；同效果刷新时间但不叠加；冷却 12 s 从动作结束起算。",
+            "效果：造成伤害 ×1.10；蓄气与命中回气 ×1.30；防御削血 ×0.70；自身弹速 ×1.15；识破 active +3f（13f→16f）。详见 statuses.cot_overclock。",
+            "起手 14f 可被命中打断，气珠不返还；收招 20f 内同样可被惩罚。R 主动降阶或 KO 时增益立即消失。",
+            "增益期间背后轨道环临时增加 1 层金色“思维刻度”虚环（仅视觉，不计入形态常驻 3 层）。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "14f 起手期间镜头缓慢推进到眼部近景，FOV 50→42，四角紫金暗角加深；buff 生效后 0.25 s 内拉回过肩。",
+              "三枚轨道环对齐的瞬间让画面短暂降饱和 2f，仅保留瞳孔、尾巴电纹和环上的金色。"
+            ],
+            "animationZh": [
+              "左手抬起，拇指与食指在左眼前围成三角“推理框”，右手自然垂于身侧；尾巴在背后写下一条螺旋金线。",
+              "14f：瞳孔三环依次点亮，鲸尾猛地绷直，发梢由紫蓝褪亮成紫白；三枚轨道环从错位转为同轴对齐后再错开。"
+            ],
+            "vfxZh": [
+              "背后临时展开第 4 层金色虚环，由 24 枚旋转的“∵ / ∴”式思维符号组成；三枚常驻环加速自转，带出细长紫金拖尾。",
+              "屏幕边缘浮现金色细线回路，从四角汇向准星；尾巴表面电弧密度 ×1.5，残影拖尾由紫色渐变为紫金。"
+            ]
+          }
+        },
+        "blast1_up": {
+          "id": "r_causal_echo",
+          "form": "r",
+          "slot": "blast1_up",
+          "nameZh": "因果回响",
+          "nameEn": "CAUSAL ECHO",
+          "command": {
+            "display": "↑ + L + O",
+            "keys": [
+              "↑",
+              "L",
+              "O"
+            ],
+            "direction": "up",
+            "shortcut": null,
+            "gesture": "direction_chord"
+          },
+          "type": "counter",
+          "isUltimate": false,
+          "sparkingRequired": false,
+          "cost": {
+            "kiPoints": 0,
+            "kiBars": 0,
+            "blastStocks": 2,
+            "requiresSparking": false,
+            "endsSparkingOnCast": false
+          },
+          "frames": {
+            "startup": 6,
+            "active": 54,
+            "recovery": 24,
+            "total": 84
+          },
+          "damage": {
+            "total": 130,
+            "hits": 1,
+            "mode": "fixed",
+            "chipRatio": 0
+          },
+          "guard": {
+            "tag": "unblockable",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": false,
+            "kind": null,
+            "output": 0,
+            "tapGain": 0
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 3.5,
+            "angleDeg": 25,
+            "speedMps": 16,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 30,
+          "blockstunFrames": 0,
+          "cooldownMs": 6000,
+          "range": {
+            "shape": "self",
+            "maxDistanceM": 0
+          },
+          "motion": {},
+          "statusIds": [],
+          "counter": {
+            "kind": "causal_counter",
+            "windowMs": 900,
+            "counterDamage": 130,
+            "teleportBehindM": 1.8,
+            "triggers": [
+              "melee",
+              "ki_blast"
+            ],
+            "excludes": [
+              "beam",
+              "barrage_projectile",
+              "aoe",
+              "ultimate",
+              "unblockable"
+            ]
+          },
+          "specialRulesZh": [
+            "输入被接受即扣 2 颗气珠；6f 起手后进入 54f（900 ms）反制窗口，期间自身不能移动/出招。",
+            "窗口内首次受到可防御的近身攻击或单发气弹命中时：该次攻击无效，DEEPSEEK 消失并在攻击者背后 1.8m 重组成形，打出 130 固定伤害背击，不可防御、不参与连段修正。",
+            "不能反制光束、声纳弹幕弹丸、范围引爆、阵节点、终极奥义或不可防御技；只能由单次命中触发，持续光束的多段 tick 不会被触发。",
+            "未触发时 54f 后进入 24f 收招；触发后以独立背击演出结算并跳过剩余 stance。冷却 6 s，从动作结束起算；气珠不返还。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "6f 起手时镜头推近到半身并缓慢环绕 6°，FOV 52→47；反制触发瞬间切 2f 黑场再闪到对手背后的过肩位。",
+              "背击命中时镜头绕到双方侧面，金链断裂瞬间 1f 白闪；未触发则平静拉回过肩。"
+            ],
+            "animationZh": [
+              "侧身负手而立，左手食指轻触左耳鳍，像在聆听尚未发生的攻击；尾巴安静地卷在脚边。",
+              "触发：身体由下至上碎成发光字符条，在对手背后 1.8m 重组；右掌并指直刺其背心，腕部金链在命中后崩断。"
+            ],
+            "vfxZh": [
+              "起手时周身浮现一圈半透明金色“因果链”竖纹；触发时旧位置残留一枚竖瞳残影并沿一条金线连到背后位置。",
+              "背击点炸开暗紫水花与 8 枚金色锁链碎片；对手脚下短暂显示一枚被划掉的“预测命中”红色准星（纯视觉反馈）。"
+            ]
+          }
+        },
+        "blast2_primary": {
+          "id": "r_abyssal_singularity",
+          "form": "r",
+          "slot": "blast2_primary",
+          "nameZh": "深渊坍缩·鲸歌奇点",
+          "nameEn": "ABYSSAL SINGULARITY",
+          "command": {
+            "display": "L + I",
+            "keys": [
+              "L",
+              "I"
+            ],
+            "direction": null,
+            "shortcut": null,
+            "gesture": "chord"
+          },
+          "type": "energy_ball",
+          "isUltimate": false,
+          "sparkingRequired": false,
+          "cost": {
+            "kiPoints": 400,
+            "kiBars": 4,
+            "blastStocks": 0,
+            "requiresSparking": false,
+            "endsSparkingOnCast": false
+          },
+          "frames": {
+            "startup": 38,
+            "active": 22,
+            "recovery": 32,
+            "total": 92
+          },
+          "damage": {
+            "total": 330,
+            "hits": 1,
+            "mode": "scaled",
+            "chipRatio": 0.25,
+            "minFalloffRatio": 0.7
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": true
+          },
+          "clash": {
+            "enabled": true,
+            "kind": "orb",
+            "output": 68,
+            "tapGain": 8.7
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 6,
+            "angleDeg": 30,
+            "speedMps": 18,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 34,
+          "blockstunFrames": 24,
+          "cooldownMs": 2000,
+          "range": {
+            "shape": "projectile",
+            "maxDistanceM": 18.7,
+            "radiusM": 6
+          },
+          "motion": {},
+          "statusIds": [],
+          "projectiles": [
+            {
+              "count": 1,
+              "spawnIntervalFrames": 0,
+              "speedMps": 8.5,
+              "homingDegPerSec": 8,
+              "homingDurationMs": 1000,
+              "lifetimeMs": 2200,
+              "hitRadiusM": 2,
+              "pierce": false,
+              "target": "locked_target"
+            }
+          ],
+          "aoe": {
+            "center": "projectile",
+            "trigger": "projectile_impact_or_timeout",
+            "radiusM": 6,
+            "delayFrames": 14,
+            "maxTargets": 1,
+            "falloffMin": 0.7,
+            "pullSpeedMps": 3.5
+          },
+          "specialRulesZh": [
+            "38f 起手后掷出 1 枚巨型奇点球：球体碰撞半径 2.0m，初速 8.5 m/s，以 8°/s 追踪锁定目标 1 s，最长存活 2.2 s，最大飞行距离约 18.7m（8.5 m/s × 2.2 s）。",
+            "球体碰到对手、可防御弹丸或寿命耗尽时停下并进入 14f 坍缩预警：以球心 6m 内的对手被以 3.5 m/s 拉向中心；预警结束引爆。",
+            "引爆为单段范围伤害：中心 330 基础，沿半径线性衰减至边缘 70%（231）；可防御，削血 25%，并 guardCrush（击碎普通防御）。命中后 30° 吹飞。",
+            "支持对波（orb）：基础输出 68、每次有效 I 连打 +8.7；对波胜利时以总伤 65%（215 基础）结算一次必中引爆；败北则吃对方光束的 65%。",
+            "可被对手的普通攻击/弹丸打散吗？不可；只通过防御、无敌帧/离开范围、对波或光束拼赢来处理。起手被断时 4 格 Ki 不返还。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "38f 蓄力：镜头从侧后方 3/4 角度缓慢下摇，从双手间的球体向上带到瞳孔，FOV 56→47；球体成形后回到斜后方的广角。",
+              "球体飞行：镜头在角色左后 1.8m 跟随，球体占画面右侧 1/3；14f 坍缩预警时镜头沿半径向外拉 0.5m，FOV 反向收紧 4°。",
+              "引爆：2f 白闪 + 10f 强震屏，切到角色正面低机位 0.5 s，背后三环因冲击反向旋转。"
+            ],
+            "animationZh": [
+              "起手：右手在上、左手在下，于胸腹前合出一个球形空隙；鲸尾绕到体前从下向上托住，像怀抱一颗极小的黑色珍珠。",
+              "38f：球体被双掌推出，双臂完全伸直；头发、裙摆与尾巴被向内的引力吸得反向飘起，随后被爆发推开。",
+              "收招：右手向内握拳“捏碎”残余引力线，尾巴重拍地面，稳住后退半步的重心。"
+            ],
+            "vfxZh": [
+              "奇点球：中心近黑（#040818）、以紫金吸积环勾边，半径由 1.2m 缓慢膨胀到 2.0m；表面有 3 层同心声纳环逆向旋转。",
+              "坍缩预警：球体表面出现 14 格金色倒计时刻度，6m 边缘生成向内吸的 2 层紫色水膜环，气泡与碎片被拉成向心长条。",
+              "引爆：黑紫球面先内收 15%，再炸成 12m 直径（判定半径 6m）的暗紫冲击泡，内层为 9m 亮泡与白金色中心闪；外围 24 枚鲸歌符文随震波环射。"
+            ]
+          }
+        },
+        "blast2_up": {
+          "id": "r_requiem_array",
+          "form": "r",
+          "slot": "blast2_up",
+          "nameZh": "万籁葬潮·鲸落阵",
+          "nameEn": "REQUIEM ARRAY",
+          "command": {
+            "display": "↑ + L + I",
+            "keys": [
+              "↑",
+              "L",
+              "I"
+            ],
+            "direction": "up",
+            "shortcut": null,
+            "gesture": "direction_chord"
+          },
+          "type": "aoe_burst",
+          "isUltimate": false,
+          "sparkingRequired": false,
+          "cost": {
+            "kiPoints": 400,
+            "kiBars": 4,
+            "blastStocks": 0,
+            "requiresSparking": false,
+            "endsSparkingOnCast": false
+          },
+          "frames": {
+            "startup": 24,
+            "active": 64,
+            "recovery": 34,
+            "total": 122
+          },
+          "damage": {
+            "total": 300,
+            "hits": 5,
+            "mode": "scaled",
+            "chipRatio": 0.2
+          },
+          "guard": {
+            "tag": "blockable",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": false,
+            "kind": null,
+            "output": 0,
+            "tapGain": 0
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 4,
+            "angleDeg": 35,
+            "speedMps": 14,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 28,
+          "blockstunFrames": 16,
+          "cooldownMs": 2000,
+          "range": {
+            "shape": "sphere",
+            "maxDistanceM": 14,
+            "radiusM": 2.8
+          },
+          "motion": {},
+          "statusIds": [],
+          "aoe": {
+            "center": "target",
+            "trigger": "armed_proximity_or_timeout",
+            "radiusM": 2.8,
+            "delayFrames": 0,
+            "maxTargets": 1,
+            "nodeCount": 5,
+            "nodeRingRadiusM": 2.4,
+            "nodeArmFrames": 36,
+            "nodeLifeMs": 2400,
+            "nodeHp": 1
+          },
+          "specialRulesZh": [
+            "第 24f 在对手当时的位置部署 5 枚阵节点，环绕成半径 2.4m 的水平环（空中时保持水平，位于目标当时高度）；若目标超过 14m，则中心改为 DEEPSEEK 前方 8m。节点不随目标移动。",
+            "每枚节点 1 HP、可被任意攻击摧毁；光束扫过时摧毁路径上的全部节点。节点从部署起 36f（0.6 s）处于布阵期、不触发；之后存活至多 2.4 s。",
+            "布阵完成后，对手首次进入任一节点半径 2.8m 的球体，或 2.4 s 时限到达时，全部存活节点在下个 6f 结算点同时引爆；每枚对范围内对手造成 60 基础伤害，最多 5 枚共 300。",
+            "每枚独立结算命中与连段修正；可防御，削血 20%，不可破防。R 自身在节点留存期间已可自由行动；即使 R 被击倒，已部署节点仍会按时引爆。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "24f 部署后镜头升高 1.4m，俯视角从 20° 加至 42°，以 5 点阵与站在阵外的 R 同框；FOV 60→68。",
+              "任一节点被触发/时限到达时，切 0.18 s 的正上方俯视，5 点按顺时针依次亮起金边；然后迅速回到过肩并震屏 6f。"
+            ],
+            "animationZh": [
+              "单手结印于胸前，另一只手五指张开向地面虚按；鲸尾在身后摆动 5 次，每次尾尖甩出一枚墨色水滴。",
+              "24f 五枚水滴落在目标周围化作 5 枚半透明阵眼；之后角色保持单臂平举，五指微收，尾巴在空中缓慢画出一个“葬”字。",
+              "引爆时五指猛地握拳，头也不回地转身；背景中浮现一头俯冲入阵的巨鲸暗影。"
+            ],
+            "vfxZh": [
+              "5 枚阵眼：深紫水膜球，中心各悬一枚 0.4m 的金色声纳符文，相邻节点以水面金色思维链连成五芒星轮廓。",
+              "布阵期节点只发 0.35m 低矮水柱；激活预警时同时竖起 1.6m 的暗紫光柱与向内收缩的金环。",
+              "引爆：五道暗紫水柱同时冲天，柱内嵌金白闪电；阵面铺开一层墨色潮水，边缘翻起 0.8m 高的白浪并散成黑色水珠。"
+            ]
+          }
+        },
+        "ultimate": {
+          "id": "r_omniscience_abyssal_silence",
+          "form": "r",
+          "slot": "ultimate",
+          "nameZh": "全知·深渊寂灭",
+          "nameEn": "OMNISCIENCE: ABYSSAL SILENCE",
+          "command": {
+            "display": "↓ + L + I",
+            "keys": [
+              "↓",
+              "L",
+              "I"
+            ],
+            "direction": "down",
+            "shortcut": null,
+            "gesture": "direction_chord"
+          },
+          "type": "aoe_burst",
+          "isUltimate": true,
+          "sparkingRequired": true,
+          "cost": {
+            "kiPoints": 500,
+            "kiBars": 5,
+            "blastStocks": 0,
+            "requiresSparking": true,
+            "endsSparkingOnCast": true
+          },
+          "frames": {
+            "startup": 54,
+            "active": 68,
+            "recovery": 30,
+            "total": 152,
+            "hitstopFrames": 10
+          },
+          "damage": {
+            "total": 660,
+            "hits": 12,
+            "mode": "fixed",
+            "chipRatio": 0
+          },
+          "guard": {
+            "tag": "unblockable",
+            "guardCrush": false
+          },
+          "clash": {
+            "enabled": false,
+            "kind": null,
+            "output": 0,
+            "tapGain": 0
+          },
+          "knockback": {
+            "kind": "blowback",
+            "distanceM": 7,
+            "angleDeg": 30,
+            "speedMps": 20,
+            "wallBounce": false,
+            "groundBounce": false
+          },
+          "hitstunFrames": 55,
+          "blockstunFrames": 0,
+          "cooldownMs": 0,
+          "range": {
+            "shape": "sphere",
+            "maxDistanceM": 24,
+            "radiusM": 9
+          },
+          "motion": {
+            "invulnerableFromFrame": 1,
+            "invulnerableToFrame": 32
+          },
+          "statusIds": [],
+          "aoe": {
+            "center": "target",
+            "trigger": "immediate",
+            "radiusM": 9,
+            "delayFrames": 0,
+            "maxTargets": 1
+          },
+          "specialRulesZh": [
+            "仅 Sparking 中可用，且起手时必须已有锁定目标且距离 ≤24m，否则输入失败且不消耗资源。输入被接受即清空 Sparking 并扣 5 格 Ki。",
+            "54f 起手：1–32f 自身无敌；第 54f 以目标当前位置为球心闭合半径 9m 的“寂灭思考域”。目标若在闭合前离开 9m、进入无敌或消失，则完全挥空并进入 30f 收招。",
+            "闭合成功后进入不可防御的固定 12 段演出：3 段思维链束缚（3×55）+ 6 段残像裁断（6×55）+ 3 段深渊鲸落（3×55）= 660 基础伤害，不参与连段修正，仍乘增益与目标承伤。",
+            "球心确定后域内进入演出锁定，不能再闪避；终结后目标被 30° 吹飞 7m，R 回到地面进入 30f 收招。"
+          ],
+          "presentation": {
+            "cameraZh": [
+              "0–24f 超闪：左眼三环由外向内逐一锁合的极近特写，FOV 40→32，画面四角被拉成窄长方窗；24f 白闪切入全景。",
+              "24–54f：镜头从目标背后 180° 极慢环绕到 R 的正面，展示半径 9m 的球形领域逐渐闭合；最后 8f 速度加快并压成俯视。",
+              "54–121f：思维链束缚用对称正面平视；6 段裁断每次只给 2f 的残像剪影；深渊鲸落时切成巨大鲸影与渺小目标同框的远景，最后 6f 静音白屏。"
+            ],
+            "animationZh": [
+              "起手：右手抬到眼前，食指与拇指圈出一个小圆，像把整个世界框进瞳孔；左手负后，鲸尾沉静下垂。",
+              "24–54f：三枚轨道环依次停下并锁定，身体缓缓升空 0.5m，背后出现 6 个不同方向的深紫残影，各自摆出不同的手印。",
+              "束缚：双手十指一张一合，目标被金链拉成十字；裁断：6 个残影依次从六个方向掠过；鲸落：R 本体从正上方与巨鲸虚影重合，单掌按向地面。",
+              "终结：一切声音消失，R 背对镜头站在闭合的暗球前，只有鲸尾上的一缕金电还在流动。"
+            ],
+            "vfxZh": [
+              "思考域：半径 9m 的墨紫半透明球壳，内部有缓缓下沉的金色“思维链”网格与 24 枚旋转的金色瞳环；边界像水面一样折射背景。",
+              "束缚：6 条 1.5m 长的金色锁链从六面钉住目标；裁断：6 道紫白金边的巨大掌刃交叉，每刀延迟 2f 留下水墨般的黑色切痕；鲸落：巨鲸虚影与黑紫奇点向下压成 1 枚 1.5m 的黑色珍珠。",
+              "终结：黑珠向内坍缩成 1 条白金色细缝，随后整屏失声褪色 1s，再无声炸成向外扩散的暗紫水环；鲸尾电流在结束时闪了一次金色。"
+            ]
+          }
+        }
+      },
+      "visuals": {
+        "form": "r",
+        "labelZh": "深度推理终极档 · 深渊紫金思维链",
+        "palette": {
+          "hairRoot": "#080B2B",
+          "hairMid": "#3B2CCB",
+          "hairTip": "#C39BFF",
+          "hairSpecular": "#FFECC0",
+          "eyeCore": "#FFF0BE",
+          "eyeRing": "#B48CFF",
+          "outfitPrimary": "#080D24",
+          "outfitSecondary": "#ECE6FF",
+          "outfitAccent": "#FFE3A0",
+          "tailBase": "#07132E",
+          "tailPulsePrimary": "#A47DFF",
+          "tailPulseSecondary": "#FFE7A8",
+          "outlineInner": "#FFE9B0",
+          "outlineOuter": "#7B5CFF",
+          "auraCore": "#FFF8DF",
+          "auraMid": "#8E6DFF",
+          "auraEdge": "#210A5C",
+          "afterimageStart": "#D8B7FF",
+          "afterimageEnd": "#4B259E",
+          "afterimageThread": "#FFE6A0",
+          "sonarRingPrimary": "#9A7CFF",
+          "sonarRingSecondary": "#FFE7A8",
+          "sparkLightning": "#FFE9B0"
+        },
+        "shader": {
+          "hairTipMix": 0.64,
+          "hairEmissive": 2,
+          "hairPulseHz": 1.2,
+          "hairFlowSpeed": 1,
+          "eyeEmissive": 2.8,
+          "eyeRingCount": 3,
+          "eyeSpinDegPerSec": 48,
+          "tailPulseHz": 1.8,
+          "tailVeinCount": 14,
+          "tailFlowSpeed": 2.8,
+          "tailArcDensity": 1,
+          "tailEmissive": 2.8,
+          "rimFresnelPower": 1.9,
+          "rimIntensity": 1.45,
+          "rimFlowSpeedMps": 1.2,
+          "outlineWidthPx": 2.6,
+          "outlineFlowSpeedMps": 1.1,
+          "outlinePulseHz": 1.2,
+          "scanlineDensity": 14,
+          "scanlineSpeed": 0.45,
+          "waterDistortAmp": 0.25,
+          "auraTurbulence": 1.25
+        },
+        "aura": {
+          "particleCount": 460,
+          "densityScale": 1.9,
+          "lifetimeMs": 680,
+          "upwardSpeedMps": 1.9,
+          "spawnRadiusM": 0.95,
+          "shape": "abyssal_columns",
+          "additive": true,
+          "sparkEveryMs": 110
+        },
+        "rings": {
+          "backSonarRingCount": 3,
+          "radiiM": [
+            0.86,
+            1.12,
+            1.38
+          ],
+          "thicknessM": [
+            0.034,
+            0.03,
+            0.026
+          ],
+          "tiltsDeg": [
+            15,
+            75,
+            125
+          ],
+          "spinsDegPerSec": [
+            64,
+            -92,
+            136
+          ],
+          "segmentCounts": [
+            12,
+            24,
+            36
+          ],
+          "opacity": 0.76
+        },
+        "afterimage": {
+          "ghostCount": 9,
+          "intervalMs": 48,
+          "lifetimeMs": 420,
+          "additive": true,
+          "ghostScale": 0.992
+        },
+        "tail": {
+          "arcBranches": 7,
+          "electricBoltWidthM": 0.032
+        },
+        "postprocess": {
+          "bloomThreshold": 0.7,
+          "bloomStrength": 0.92,
+          "chromaticAberration": 0.3,
+          "vignette": 0.32
+        },
+        "budgets": {
+          "auraParticles": 460,
+          "ringMeshes": 3,
+          "ghostPoolSize": 10,
+          "beamParticles": 360,
+          "targetDpr": 1
+        },
+        "sparkingOverlay": {
+          "auraScale": 1.45,
+          "lightningHz": 8,
+          "haloScale": 1.42,
+          "screenVignette": 0.35
+        }
+      }
+    }
+  }
+}

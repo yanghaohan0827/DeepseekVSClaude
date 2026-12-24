@@ -1,0 +1,893 @@
+import CLAUDE_MOVESET from '../game/data/claudeMoveset';
+import {
+  DEEPSEEK_FORM_ORDER,
+  DEEPSEEK_SLOT_ORDER,
+  getDeepSeekForm,
+  type DeepSeekFormId,
+} from '../game/data/deepseekData';
+import type { FormId } from '../game/data/movesetTypes';
+import {
+  FIGHTER_PROFILES,
+  type AnyFormId,
+  type FighterHudState,
+  type FighterId,
+  type GameMode,
+  type HudSnapshot,
+  type MobileControlsMode,
+} from '../game/types';
+
+export type MenuPage = 'title' | 'home' | 'mode' | 'select' | 'movelist' | 'settings';
+
+export interface HudActions {
+  onSelectPlayer: (id: FighterId) => void;
+  onSelectMode: (mode: GameMode) => void;
+  onPreviewForm: (id: FighterId, form: AnyFormId) => void;
+  onStart: () => void;
+  onReturnMenu: () => void;
+  onToggleMute: () => void;
+  onToggleRicePersona: (enabled: boolean) => void;
+  onSetMobileControls: (mode: MobileControlsMode) => void;
+  onSetPaused: (paused: boolean) => void;
+}
+
+const CLAUDE_FORM_ORDER: FormId[] = ['haiku', 'sonnet', 'opus', 'fable'];
+
+export class HudView {
+  private root: HTMLElement;
+  private actions: HudActions;
+  private lastPhase = '';
+  private menuPage: MenuPage = 'title';
+  private lastRenderedPage = '';
+  private lastBannerKey = -1;
+  private lastSubtitleKey = -1;
+  private lastKiPopupKey = -1;
+  private movelistChar: FighterId = 'deepseek';
+  private movelistForm: AnyFormId = 'flash';
+  private returnToPause = false;
+  private pausedOverlayOpen = false;
+  private titleKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private latestSnap: HudSnapshot | null = null;
+
+  constructor(root: HTMLElement, actions: HudActions) {
+    this.root = root;
+    this.actions = actions;
+  }
+
+  public showLoading(pct: number, label: string): void {
+    this.root.innerHTML = `
+      <div class="loading-screen">
+        <div class="title-kicker">SPARKING! AI ARENA</div>
+        <h1 class="game-title" style="font-size:clamp(32px,6vw,52px);">AI 电光火石</h1>
+        <div class="loading-sub">${label}</div>
+        <div class="loading-bar">
+          <div class="loading-bar-fill" style="width:${Math.min(100, Math.max(0, pct))}%"></div>
+        </div>
+      </div>
+    `;
+  }
+
+  private detachTitleKey(): void {
+    if (this.titleKeyHandler) {
+      window.removeEventListener('keydown', this.titleKeyHandler);
+      this.titleKeyHandler = null;
+    }
+  }
+
+  private goPage(page: MenuPage): void {
+    this.detachTitleKey();
+    this.menuPage = page;
+    this.lastRenderedPage = '';
+    if (this.latestSnap) this.render(this.latestSnap);
+  }
+
+  public render(snap: HudSnapshot): void {
+    this.latestSnap = snap;
+
+    if (snap.phase === 'menu') {
+      if (this.lastPhase !== 'menu') {
+        this.pausedOverlayOpen = false;
+        this.returnToPause = false;
+        // 返回菜单默认回到主菜单页（首次启动从 title 页开始）
+        if (this.lastPhase === 'battle') {
+          this.menuPage = 'home';
+        }
+        this.lastRenderedPage = '';
+      }
+      this.lastPhase = 'menu';
+
+      if (this.lastRenderedPage !== this.menuPage) {
+        this.renderMenuPage(snap);
+        this.lastRenderedPage = this.menuPage;
+      } else if (this.menuPage === 'select') {
+        this.updateSelectHighlight(snap);
+      } else if (this.menuPage === 'settings') {
+        this.updateSettingsButtons(snap);
+      }
+      return;
+    }
+
+    // 进入战斗
+    this.detachTitleKey();
+    if (this.lastPhase !== 'battle') {
+      this.renderBattleShell(snap);
+      this.lastPhase = 'battle';
+      this.lastBannerKey = -1;
+      this.lastSubtitleKey = -1;
+      this.lastKiPopupKey = -1;
+      this.pausedOverlayOpen = false;
+      this.returnToPause = false;
+    }
+
+    this.updateFighterBar('p', snap.player, snap.ricePersonaEnabled);
+    this.updateFighterBar('e', snap.enemy, snap.ricePersonaEnabled);
+    this.updateSkillBar(snap.player);
+
+    // 致盲白屏 & 时停滤镜
+    const blindOverlay = this.root.querySelector('#fx-blind-overlay') as HTMLElement | null;
+    if (blindOverlay) blindOverlay.style.opacity = String(snap.playerBlindAlpha);
+    const tsOverlay = this.root.querySelector('#fx-timestop-overlay') as HTMLElement | null;
+    if (tsOverlay) tsOverlay.style.opacity = snap.timeStopActive ? '1' : '0';
+
+    const timerEl = this.root.querySelector('#hud-timer');
+    if (timerEl) timerEl.textContent = String(snap.timer).padStart(3, '0');
+
+    // 连击显示
+    this.updateCombo('p-combo', snap.player);
+    this.updateCombo('e-combo', snap.enemy);
+
+    // 干饭 +N 弹字
+    const kiPop = this.root.querySelector('#ki-popup-wrap') as HTMLElement | null;
+    if (kiPop) {
+      if (snap.kiPopupText && snap.kiPopupKey !== this.lastKiPopupKey) {
+        this.lastKiPopupKey = snap.kiPopupKey;
+        kiPop.innerHTML = `<div class="ki-popup" data-k="${snap.kiPopupKey}">🍚 ${snap.kiPopupText}</div>`;
+      } else if (!snap.kiPopupText && kiPop.innerHTML !== '') {
+        kiPop.innerHTML = '';
+      }
+    }
+
+    // 语音字幕气泡
+    const subWrap = this.root.querySelector('#subtitle-wrap') as HTMLElement | null;
+    if (subWrap) {
+      if (snap.subtitleText) {
+        if (snap.subtitleKey !== this.lastSubtitleKey) {
+          this.lastSubtitleKey = snap.subtitleKey;
+          subWrap.innerHTML = `
+            <div class="subtitle-toast" style="--sub-col:${snap.subtitleColor}">
+              <span class="sub-speaker">${snap.subtitleSpeaker}</span>
+              <span class="sub-text">${snap.subtitleText}</span>
+            </div>
+          `;
+        }
+      } else if (subWrap.innerHTML !== '') {
+        subWrap.innerHTML = '';
+      }
+    }
+
+    // 爆发横幅
+    const bannerWrap = this.root.querySelector('#banner-wrap') as HTMLElement | null;
+    if (bannerWrap) {
+      if (snap.bannerText) {
+        if (snap.bannerKey !== this.lastBannerKey) {
+          this.lastBannerKey = snap.bannerKey;
+          bannerWrap.innerHTML = `
+            <div class="center-banner" style="--banner-glow:${snap.bannerColor}">
+              <div class="banner-main">${snap.bannerText}</div>
+              <div class="banner-sub">${snap.bannerSub}</div>
+            </div>
+          `;
+        }
+      } else if (bannerWrap.innerHTML !== '') {
+        bannerWrap.innerHTML = '';
+      }
+    }
+
+    // 对波狂点条
+    const clashWrap = this.root.querySelector('#clash-wrap') as HTMLElement | null;
+    if (clashWrap) {
+      if (snap.clashActive) {
+        const pct = Math.round(snap.clashProgress * 100);
+        clashWrap.innerHTML = `
+          <div class="clash-overlay">
+            <div class="clash-title">⚡ 狂按 [J] / [SPACE] / 触控键顶开光束！ (${snap.clashMashCount})</div>
+            <div class="clash-bar-shell" style="background:linear-gradient(90deg, ${snap.enemy.primaryColor}, #102040);">
+              <div class="clash-bar-player" style="width:${pct}%;background:linear-gradient(90deg, ${snap.player.primaryColor}, #fff5a8);"></div>
+              <div class="clash-divider" style="left:${pct}%;"></div>
+            </div>
+          </div>
+        `;
+      } else if (clashWrap.innerHTML !== '') {
+        clashWrap.innerHTML = '';
+      }
+    }
+
+    // KO 结算面板
+    const koWrap = this.root.querySelector('#ko-wrap') as HTMLElement | null;
+    if (koWrap) {
+      if (snap.phase === 'ko' && snap.winner) {
+        if (!koWrap.querySelector('.ko-panel')) {
+          const wp = FIGHTER_PROFILES[snap.winner];
+          koWrap.innerHTML = `
+            <div class="ko-panel">
+              <div class="ko-quote">${wp.name}：${wp.winQuote}</div>
+              <div class="ko-btns">
+                <button class="bt3-primary-btn" id="btn-rematch">再来一局</button>
+                <button class="bt3-ghost-btn" id="btn-menu-ko">返回主菜单</button>
+              </div>
+            </div>
+          `;
+          koWrap.querySelector('#btn-rematch')?.addEventListener('click', () => this.actions.onStart());
+          koWrap.querySelector('#btn-menu-ko')?.addEventListener('click', () => this.actions.onReturnMenu());
+        }
+      } else if (koWrap.innerHTML !== '') {
+        koWrap.innerHTML = '';
+      }
+    }
+  }
+
+  private renderMenuPage(snap: HudSnapshot): void {
+    switch (this.menuPage) {
+      case 'title':
+        this.renderTitlePage();
+        break;
+      case 'home':
+        this.renderHomePage(snap);
+        break;
+      case 'mode':
+        this.renderModePage(snap);
+        break;
+      case 'select':
+        this.renderSelectPage(snap);
+        break;
+      case 'movelist':
+        this.renderMovelistPage(false);
+        break;
+      case 'settings':
+        this.renderSettingsPage(snap);
+        break;
+    }
+  }
+
+  /** 1) 主标题页（极简大气，绝不堆砌功能！） */
+  private renderTitlePage(): void {
+    this.root.innerHTML = `
+      <div class="page-overlay page-title" id="title-tap">
+        <div class="title-hero">
+          <div class="title-kicker">DRAGON-STYLE · 3D ARENA FIGHTER</div>
+          <h1 class="game-title">AI 电光火石</h1>
+          <div class="title-sub-line">星芒 × 深海 × 银翼</div>
+        </div>
+        <div class="press-start-wrap">
+          <button class="press-start-btn" id="btn-enter-menu">点击进入 · PRESS ANY KEY</button>
+        </div>
+      </div>
+    `;
+    const enter = () => this.goPage('home');
+    this.root.querySelector('#title-tap')?.addEventListener('click', enter);
+    this.titleKeyHandler = (e: KeyboardEvent) => {
+      if (['ShiftLeft', 'ShiftRight', 'ControlLeft', 'AltLeft'].includes(e.code)) return;
+      enter();
+    };
+    window.addEventListener('keydown', this.titleKeyHandler);
+  }
+
+  /** 2) 主菜单页（BT3 经典斜切竖排导航，右侧留给 3D 舞台） */
+  private renderHomePage(snap: HudSnapshot): void {
+    this.root.innerHTML = `
+      <div class="page-overlay page-home">
+        <div class="home-left">
+          <div class="home-brand">
+            <div class="title-kicker">SPARKING! AI ARENA</div>
+            <div class="home-logo">AI 电光火石</div>
+          </div>
+
+          <nav class="bt3-menu-list">
+            <button class="bt3-menu-item primary" id="nav-duel">
+              <span class="mi-idx">01</span>
+              <span class="mi-text"><strong>激战模式</strong><small>AI 对战 · 选择难度</small></span>
+              <span class="mi-arrow">›</span>
+            </button>
+            <button class="bt3-menu-item" id="nav-training">
+              <span class="mi-idx">02</span>
+              <span class="mi-text"><strong>自由练习</strong><small>木桩测试 · 自动回珠</small></span>
+              <span class="mi-arrow">›</span>
+            </button>
+            <button class="bt3-menu-item" id="nav-movelist">
+              <span class="mi-idx">03</span>
+              <span class="mi-text"><strong>招式图鉴</strong><small>连段派生 · 技能表</small></span>
+              <span class="mi-arrow">›</span>
+            </button>
+            <button class="bt3-menu-item" id="nav-settings">
+              <span class="mi-idx">04</span>
+              <span class="mi-text"><strong>游戏设置</strong><small>音效 · 鲸鱼娘皮肤 · 触控</small></span>
+              <span class="mi-arrow">›</span>
+            </button>
+          </nav>
+
+          <button class="back-chip" id="nav-back-title">‹ 返回标题</button>
+        </div>
+
+        <div class="home-badge-corner">
+          ${snap.ricePersonaEnabled ? '<span class="corner-pill rice">🍚 干饭魂皮肤已开启</span>' : ''}
+          <span class="corner-pill">${snap.muted ? '🔇 静音' : '🔊 音效开'}</span>
+        </div>
+      </div>
+    `;
+    this.root.querySelector('#nav-duel')?.addEventListener('click', () => {
+      if (snap.mode === 'training') this.actions.onSelectMode('pve');
+      this.goPage('mode');
+    });
+    this.root.querySelector('#nav-training')?.addEventListener('click', () => {
+      this.actions.onSelectMode('training');
+      this.goPage('select');
+    });
+    this.root.querySelector('#nav-movelist')?.addEventListener('click', () => {
+      this.movelistChar = snap.playerId;
+      this.movelistForm = snap.playerId === 'deepseek' ? 'flash' : 'haiku';
+      this.goPage('movelist');
+    });
+    this.root.querySelector('#nav-settings')?.addEventListener('click', () => this.goPage('settings'));
+    this.root.querySelector('#nav-back-title')?.addEventListener('click', () => this.goPage('title'));
+  }
+
+  /** 3) 对战模式页 */
+  private renderModePage(snap: HudSnapshot): void {
+    this.root.innerHTML = `
+      <div class="page-overlay page-sub">
+        <div class="sub-panel narrow">
+          <div class="sub-header">
+            <button class="back-chip" id="mode-back">‹ 返回</button>
+            <h2>选择对战难度</h2>
+          </div>
+
+          <div class="mode-cards">
+            <button class="mode-card ${snap.mode === 'pve' ? 'active' : ''}" data-mode="pve">
+              <div class="mc-tag">NORMAL</div>
+              <div class="mc-title">标准 AI 对战</div>
+              <div class="mc-desc">适合熟悉 BT3 连段派生、变身节奏与必杀对波</div>
+            </button>
+            <button class="mode-card hard ${snap.mode === 'hard' ? 'active' : ''}" data-mode="hard">
+              <div class="mc-tag">BRUTAL</div>
+              <div class="mc-title">狂暴 AI 对决</div>
+              <div class="mc-desc">高频进攻、闪避反击与激情对波，体验电光火石极限压力</div>
+            </button>
+          </div>
+
+          <div class="sub-footer">
+            <button class="bt3-primary-btn" id="mode-next">下一步：选择角色 ›</button>
+          </div>
+        </div>
+      </div>
+    `;
+    this.root.querySelector('#mode-back')?.addEventListener('click', () => this.goPage('home'));
+    this.root.querySelectorAll('.mode-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        const m = (card as HTMLElement).dataset.mode as GameMode;
+        this.actions.onSelectMode(m);
+        this.root.querySelectorAll('.mode-card').forEach((c) => c.classList.toggle('active', c === card));
+      });
+    });
+    this.root.querySelector('#mode-next')?.addEventListener('click', () => this.goPage('select'));
+  }
+
+  /** 4) 角色选择页（左右精简，中央 3D 展示无遮挡，支持实时形态预览！） */
+  private renderSelectPage(snap: HudSnapshot): void {
+    const ids: FighterId[] = ['deepseek', 'claude', 'dragon'];
+    const pProf = FIGHTER_PROFILES[snap.playerId];
+    const eProf = FIGHTER_PROFILES[snap.enemyId];
+    const modeLabel = snap.mode === 'training' ? '自由练习' : snap.mode === 'hard' ? '狂暴 AI' : '标准 AI';
+
+    const formTabs = (id: FighterId): string => {
+      if (id === 'deepseek') {
+        const cur = snap.previewForms.deepseek ?? 'flash';
+        return DEEPSEEK_FORM_ORDER.map(
+          (f) => `<button class="form-tab ${cur === f ? 'active' : ''}" data-char="deepseek" data-form="${f}">${f.toUpperCase()}</button>`
+        ).join('');
+      }
+      if (id === 'claude') {
+        const cur = snap.previewForms.claude ?? 'haiku';
+        return CLAUDE_FORM_ORDER.map(
+          (f) => `<button class="form-tab ${cur === f ? 'active' : ''}" data-char="claude" data-form="${f}">${f.toUpperCase()}</button>`
+        ).join('');
+      }
+      return '<span class="form-static">基础形态</span>';
+    };
+
+    const rosterHtml = ids
+      .map((id) => {
+        const p = FIGHTER_PROFILES[id];
+        const is1P = snap.playerId === id;
+        const isCpu = snap.enemyId === id;
+        return `
+          <button class="roster-pill ${id} ${is1P ? 'is-p1' : ''} ${isCpu ? 'is-cpu' : ''}" id="pick-${id}">
+            <span class="rp-dot" style="background:${p.primaryColor}"></span>
+            <span class="rp-name">${p.name}</span>
+            <span class="rp-badge">${is1P ? '1P' : isCpu ? 'CPU' : ''}</span>
+          </button>
+        `;
+      })
+      .join('');
+
+    this.root.innerHTML = `
+      <div class="page-overlay page-select">
+        <div class="sel-topbar">
+          <button class="back-chip" id="sel-back">‹ 返回</button>
+          <div class="sel-mode-tag">${modeLabel}</div>
+          <button class="back-chip" id="sel-movelist">出招表</button>
+        </div>
+
+        <div class="sel-sides">
+          <div class="sel-card left ${snap.playerId}" id="sel-p1-card">
+            <div class="sc-tag">1P · PLAYER</div>
+            <div class="sc-name">${pProf.name}</div>
+            <div class="sc-title">${pProf.title}</div>
+            <div class="sc-forms">${formTabs(snap.playerId)}</div>
+          </div>
+
+          <div class="sel-card right ${snap.enemyId}" id="sel-cpu-card">
+            <div class="sc-tag">${snap.mode === 'training' ? '木桩 · DUMMY' : '2P · CPU'}</div>
+            <div class="sc-name">${eProf.name}</div>
+            <div class="sc-title">${eProf.title}</div>
+          </div>
+        </div>
+
+        <div class="sel-bottom">
+          <div class="roster-row">${rosterHtml}</div>
+          <button class="bt3-primary-btn start-big" id="btn-start">▶ 确认出战</button>
+        </div>
+      </div>
+    `;
+
+    this.root.querySelector('#sel-back')?.addEventListener('click', () => {
+      this.goPage(snap.mode === 'training' ? 'home' : 'mode');
+    });
+    this.root.querySelector('#sel-movelist')?.addEventListener('click', () => {
+      this.movelistChar = snap.playerId;
+      this.movelistForm = snap.playerId === 'deepseek' ? (snap.previewForms.deepseek ?? 'flash') : (snap.previewForms.claude ?? 'haiku');
+      this.goPage('movelist');
+    });
+    for (const id of ids) {
+      this.root.querySelector(`#pick-${id}`)?.addEventListener('click', () => {
+        this.actions.onSelectPlayer(id);
+        this.lastRenderedPage = '';
+      });
+    }
+    this.root.querySelectorAll('.form-tab').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const el = btn as HTMLElement;
+        const cid = el.dataset.char as FighterId;
+        const fid = el.dataset.form as AnyFormId;
+        this.actions.onPreviewForm(cid, fid);
+        this.root.querySelectorAll('.form-tab').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+    this.root.querySelector('#btn-start')?.addEventListener('click', () => this.actions.onStart());
+  }
+
+  private updateSelectHighlight(snap: HudSnapshot): void {
+    const ids: FighterId[] = ['deepseek', 'claude', 'dragon'];
+    for (const id of ids) {
+      const el = this.root.querySelector(`#pick-${id}`);
+      if (!el) continue;
+      el.classList.toggle('is-p1', snap.playerId === id);
+      el.classList.toggle('is-cpu', snap.enemyId === id);
+      el.querySelector('.rp-badge')!.textContent = snap.playerId === id ? '1P' : snap.enemyId === id ? 'CPU' : '';
+    }
+  }
+
+  /** 5) 招式图鉴页（可从主菜单或战斗暂停随时打开） */
+  private renderMovelistPage(inBattle: boolean): void {
+    const tabs: Array<{ id: FighterId; label: string }> = [
+      { id: 'deepseek', label: 'DEEPSEEK（三阶）' },
+      { id: 'claude', label: 'CLAUDE（四阶）' },
+    ];
+    let formHtml = '';
+    let skillsHtml = '';
+
+    if (this.movelistChar === 'deepseek') {
+      const fid = (this.movelistForm === 'pro' || this.movelistForm === 'r' ? this.movelistForm : 'flash') as DeepSeekFormId;
+      formHtml = DEEPSEEK_FORM_ORDER.map(
+        (f) => `<button class="ml-form-btn ${fid === f ? 'active' : ''}" data-form="${f}">${f.toUpperCase()} · ${getDeepSeekForm(f).nameZh}</button>`
+      ).join('');
+      const df = getDeepSeekForm(fid);
+      skillsHtml = DEEPSEEK_SLOT_ORDER.map((slot) => {
+        const s = df.skills[slot];
+        const costText = s.isUltimate
+          ? `Sparking + ${s.cost.kiBars}格气`
+          : s.cost.blastStocks > 0
+          ? `${s.cost.blastStocks}颗气珠`
+          : `${s.cost.kiBars}格气`;
+        return `
+          <div class="ml-skill-card ${s.isUltimate ? 'ult' : ''}">
+            <div class="ml-sk-top"><kbd>${s.command.display}</kbd><span class="ml-sk-cost">${costText}</span></div>
+            <div class="ml-sk-name">${s.nameZh} <small>${s.nameEn}</small></div>
+            <div class="ml-sk-meta">类型：${s.type} · 伤害：${s.damage.total} · ${s.guard.tag === 'unblockable' ? '不可防御' : '可防御'}${s.clash.enabled ? ' · 可拼波' : ''}</div>
+          </div>
+        `;
+      }).join('');
+    } else {
+      const fid = (['haiku', 'sonnet', 'opus', 'fable'].includes(this.movelistForm) ? this.movelistForm : 'haiku') as FormId;
+      formHtml = CLAUDE_FORM_ORDER.map(
+        (f) => `<button class="ml-form-btn ${fid === f ? 'active' : ''}" data-form="${f}">${f.toUpperCase()} · ${CLAUDE_MOVESET.forms[f].nameZh}</button>`
+      ).join('');
+      const cf = CLAUDE_MOVESET.forms[fid];
+      const slotLabels: Record<string, string> = {
+        blast1_a: 'L + O',
+        blast1_b: '↑ + L + O',
+        blast2_a: 'L + I',
+        blast2_b: '↑ + L + I',
+        ultimate: '↓ + L + I',
+      };
+      skillsHtml = cf.skills
+        .map((s) => {
+          const costText = s.slot === 'ultimate' ? 'Sparking' : s.cost.blastStock ? `${s.cost.blastStock}颗气珠` : `${Math.round((s.cost.ki ?? 0) / 100)}格气`;
+          return `
+            <div class="ml-skill-card ${s.slot === 'ultimate' ? 'ult' : ''}">
+              <div class="ml-sk-top"><kbd>${slotLabels[s.slot] ?? ''}</kbd><span class="ml-sk-cost">${costText}</span></div>
+              <div class="ml-sk-name">${s.nameZh} <small>${s.nameEn}</small></div>
+              <div class="ml-sk-meta">类型：${s.type}${s.hit ? ` · 伤害：${s.hit.totalDamage}` : ''}${s.beamClash?.enabled ? ' · 可拼波' : ''}</div>
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    const panelHtml = `
+      <div class="page-overlay page-sub">
+        <div class="sub-panel wide">
+          <div class="sub-header">
+            <button class="back-chip" id="ml-back">‹ 返回</button>
+            <h2>BT3 招式图鉴</h2>
+          </div>
+
+          <div class="ml-tabs">
+            ${tabs.map((t) => `<button class="ml-tab ${this.movelistChar === t.id ? 'active' : ''}" data-char="${t.id}">${t.label}</button>`).join('')}
+          </div>
+          <div class="ml-forms">${formHtml}</div>
+
+          <div class="ml-basics">
+            <span><kbd>J</kbd> 普攻连击(5~7段)</span>
+            <span><kbd>K</kbd> 重击 / 长按破防</span>
+            <span><kbd>I</kbd> 气弹 / 长按强弹</span>
+            <span><kbd>O</kbd> 防御 / 受击Z反击</span>
+            <span><kbd>O+I</kbd> 识破弹反</span>
+            <span><kbd>L</kbd> 蓄气(满气进Sparking)</span>
+            <span><kbd>T</kbd> / <kbd>↓+L+O</kbd> 升阶(长按降阶)</span>
+          </div>
+
+          <div class="ml-grid">${skillsHtml}</div>
+        </div>
+      </div>
+    `;
+
+    if (inBattle) {
+      const wrap = this.root.querySelector('#pause-wrap');
+      if (wrap) wrap.innerHTML = panelHtml;
+    } else {
+      this.root.innerHTML = panelHtml;
+    }
+
+    const scope = inBattle ? (this.root.querySelector('#pause-wrap') as HTMLElement) : this.root;
+    scope.querySelector('#ml-back')?.addEventListener('click', () => {
+      if (inBattle && this.returnToPause) {
+        this.renderPauseOverlay();
+      } else {
+        this.goPage('home');
+      }
+    });
+    scope.querySelectorAll('.ml-tab').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.movelistChar = (btn as HTMLElement).dataset.char as FighterId;
+        this.movelistForm = this.movelistChar === 'deepseek' ? 'flash' : 'haiku';
+        this.renderMovelistPage(inBattle);
+      });
+    });
+    scope.querySelectorAll('.ml-form-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.movelistForm = (btn as HTMLElement).dataset.form as AnyFormId;
+        this.renderMovelistPage(inBattle);
+      });
+    });
+  }
+
+  /** 6) 游戏设置页 */
+  private renderSettingsPage(snap: HudSnapshot): void {
+    this.root.innerHTML = `
+      <div class="page-overlay page-sub">
+        <div class="sub-panel narrow">
+          <div class="sub-header">
+            <button class="back-chip" id="set-back">‹ 返回</button>
+            <h2>游戏设置</h2>
+          </div>
+
+          <div class="settings-list">
+            <div class="setting-row">
+              <div>
+                <div class="st-label">战斗音效</div>
+                <div class="st-desc">打击、光束、蓄气与爆发音效</div>
+              </div>
+              <button class="toggle-btn ${!snap.muted ? 'on' : ''}" id="set-mute">${!snap.muted ? '开启' : '静音'}</button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="st-label">🍚 白米饭鲸鱼娘皮肤（DeepSeek）</div>
+                <div class="st-desc">独立白米饭碗挂件、饭团气珠图标、干饭弹字与语音字幕（不影响战斗数值）</div>
+              </div>
+              <button class="toggle-btn ${snap.ricePersonaEnabled ? 'on' : ''}" id="set-rice">${snap.ricePersonaEnabled ? '开启' : '关闭'}</button>
+            </div>
+
+            <div class="setting-row">
+              <div>
+                <div class="st-label">手机端虚拟摇杆与按键</div>
+                <div class="st-desc">“自动”在触屏或窄屏设备显示；也可在桌面强开预览</div>
+              </div>
+              <div class="seg-btns">
+                <button class="seg-btn ${snap.mobileControlsMode === 'auto' ? 'active' : ''}" data-mc="auto">自动</button>
+                <button class="seg-btn ${snap.mobileControlsMode === 'on' ? 'active' : ''}" data-mc="on">显示</button>
+                <button class="seg-btn ${snap.mobileControlsMode === 'off' ? 'active' : ''}" data-mc="off">隐藏</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    this.root.querySelector('#set-back')?.addEventListener('click', () => this.goPage('home'));
+    this.root.querySelector('#set-mute')?.addEventListener('click', () => this.actions.onToggleMute());
+    this.root.querySelector('#set-rice')?.addEventListener('click', () => {
+      this.actions.onToggleRicePersona(!snap.ricePersonaEnabled);
+    });
+    this.root.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.actions.onSetMobileControls((btn as HTMLElement).dataset.mc as MobileControlsMode);
+      });
+    });
+  }
+
+  private updateSettingsButtons(snap: HudSnapshot): void {
+    const muteBtn = this.root.querySelector('#set-mute');
+    if (muteBtn) {
+      muteBtn.textContent = !snap.muted ? '开启' : '静音';
+      muteBtn.classList.toggle('on', !snap.muted);
+    }
+    const riceBtn = this.root.querySelector('#set-rice');
+    if (riceBtn) {
+      riceBtn.textContent = snap.ricePersonaEnabled ? '开启' : '关闭';
+      riceBtn.classList.toggle('on', snap.ricePersonaEnabled);
+    }
+    this.root.querySelectorAll('.seg-btn').forEach((btn) => {
+      btn.classList.toggle('active', (btn as HTMLElement).dataset.mc === snap.mobileControlsMode);
+    });
+  }
+
+  private renderBattleShell(snap: HudSnapshot): void {
+    const pProf = FIGHTER_PROFILES[snap.playerId];
+    const eProf = FIGHTER_PROFILES[snap.enemyId];
+    const renderFighterBlock = (prefix: 'p' | 'e', prof: typeof pProf, badgeText: string, cls: string) => `
+      <div class="fighter-hud ${cls}" id="hud-${prefix}">
+        <div class="name-row">
+          <span class="fighter-name" id="${prefix}-name" style="color:${prof.accentColor}">${prof.name}</span>
+          <span class="fighter-badge">${badgeText}</span>
+          <span class="form-pill" id="${prefix}-form" style="display:none;"></span>
+          <span class="sparking-pill ${prof.id}" id="${prefix}-spark" style="display:none;">SPARKING!</span>
+        </div>
+        <div class="hp-shell">
+          <div class="hp-trail" id="${prefix}-hp-trail" style="width:100%"></div>
+          <div class="hp-fill ${prof.id}" id="${prefix}-hp-fill" style="width:100%"></div>
+          <div class="hp-gloss"></div>
+          <div class="hp-num" id="${prefix}-hp-num">${prof.maxHp}</div>
+        </div>
+        <div class="ki-row">
+          <div class="ki-segments">
+            ${[0, 1, 2, 3, 4].map((i) => `<div class="ki-seg"><div class="ki-seg-fill" id="${prefix}-ki-${i}"></div></div>`).join('')}
+          </div>
+          <span class="ki-label" id="${prefix}-ki-label">KI 1.0</span>
+        </div>
+        <div class="stock-row">
+          <div class="stock-orbs" id="${prefix}-stock-orbs">
+            ${[0, 1, 2, 3, 4].map((i) => `<span class="stock-orb" id="${prefix}-orb-${i}"></span>`).join('')}
+          </div>
+          <div class="stock-prog"><div class="stock-prog-fill" id="${prefix}-stock-prog"></div></div>
+          <div class="status-badges" id="${prefix}-badges"></div>
+        </div>
+      </div>
+    `;
+
+    this.root.innerHTML = `
+      <div id="fx-blind-overlay" class="fx-screen-overlay blind" style="opacity:0;"></div>
+      <div id="fx-timestop-overlay" class="fx-screen-overlay timestop" style="opacity:0;"></div>
+
+      <div class="hud-top">
+        ${renderFighterBlock('p', pProf, '1P', 'player')}
+
+        <div class="timer-box">
+          <span class="timer-label">TIME</span>
+          <span class="timer-val" id="hud-timer">${snap.timer}</span>
+        </div>
+
+        ${renderFighterBlock('e', eProf, snap.mode === 'training' ? '木桩' : 'CPU', 'enemy')}
+      </div>
+
+      <div class="combo-badge" id="p-combo" style="display:none;">
+        <div class="combo-num">0</div>
+        <div class="combo-sub">HITS</div>
+      </div>
+      <div class="combo-badge enemy" id="e-combo" style="display:none;">
+        <div class="combo-num">0</div>
+        <div class="combo-sub">HITS</div>
+      </div>
+
+      <div id="ki-popup-wrap"></div>
+      <div id="subtitle-wrap"></div>
+      <div id="banner-wrap"></div>
+      <div id="clash-wrap"></div>
+      <div id="ko-wrap"></div>
+      <div id="pause-wrap"></div>
+
+      <div class="skill-dock desktop-only" id="p-skill-dock"></div>
+
+      <div class="hud-actions">
+        <button class="mini-btn" id="btn-pause">⏸ 菜单</button>
+      </div>
+    `;
+
+    this.root.querySelector('#btn-pause')?.addEventListener('click', () => {
+      if (this.pausedOverlayOpen) {
+        this.closePauseOverlay();
+      } else {
+        this.actions.onSetPaused(true);
+        this.renderPauseOverlay();
+      }
+    });
+  }
+
+  private renderPauseOverlay(): void {
+    this.pausedOverlayOpen = true;
+    this.returnToPause = true;
+    const wrap = this.root.querySelector('#pause-wrap');
+    if (!wrap || !this.latestSnap) return;
+    const snap = this.latestSnap;
+    wrap.innerHTML = `
+      <div class="page-overlay page-sub">
+        <div class="sub-panel narrow">
+          <div class="sub-header"><h2>战斗暂停</h2></div>
+          <div class="pause-menu">
+            <button class="bt3-primary-btn" id="pz-resume">继续战斗</button>
+            <button class="bt3-ghost-btn" id="pz-movelist">查看招式图鉴</button>
+            <button class="bt3-ghost-btn" id="pz-mute">${snap.muted ? '取消静音' : '静音音效'}</button>
+            <button class="bt3-ghost-btn" id="pz-rice">${snap.ricePersonaEnabled ? '关闭白米饭皮肤' : '开启白米饭皮肤'}</button>
+            <button class="bt3-ghost-btn" id="pz-restart">重新开始本局</button>
+            <button class="bt3-ghost-btn danger" id="pz-menu">返回主菜单</button>
+          </div>
+        </div>
+      </div>
+    `;
+    wrap.querySelector('#pz-resume')?.addEventListener('click', () => this.closePauseOverlay());
+    wrap.querySelector('#pz-movelist')?.addEventListener('click', () => {
+      this.movelistChar = snap.playerId;
+      this.movelistForm = snap.player.formId ?? (snap.playerId === 'deepseek' ? 'flash' : 'haiku');
+      this.renderMovelistPage(true);
+    });
+    wrap.querySelector('#pz-mute')?.addEventListener('click', () => {
+      this.actions.onToggleMute();
+      this.renderPauseOverlay();
+    });
+    wrap.querySelector('#pz-rice')?.addEventListener('click', () => {
+      this.actions.onToggleRicePersona(!snap.ricePersonaEnabled);
+      this.renderPauseOverlay();
+    });
+    wrap.querySelector('#pz-restart')?.addEventListener('click', () => {
+      this.closePauseOverlay();
+      this.actions.onStart();
+    });
+    wrap.querySelector('#pz-menu')?.addEventListener('click', () => {
+      this.closePauseOverlay();
+      this.actions.onReturnMenu();
+    });
+  }
+
+  private closePauseOverlay(): void {
+    this.pausedOverlayOpen = false;
+    this.returnToPause = false;
+    const wrap = this.root.querySelector('#pause-wrap');
+    if (wrap) wrap.innerHTML = '';
+    this.actions.onSetPaused(false);
+  }
+
+  private updateCombo(id: string, st: FighterHudState): void {
+    const el = this.root.querySelector(`#${id}`) as HTMLElement | null;
+    if (!el) return;
+    if (st.combo >= 2) {
+      el.style.display = 'flex';
+      el.querySelector('.combo-num')!.textContent = String(st.combo);
+      el.querySelector('.combo-sub')!.textContent = `HITS · ${st.comboDamage}`;
+    } else {
+      el.style.display = 'none';
+    }
+  }
+
+  private updateFighterBar(prefix: 'p' | 'e', st: FighterHudState, riceEnabled: boolean): void {
+    const hpPct = (st.hp / st.maxHp) * 100;
+    const trailPct = (st.hpTrail / st.maxHp) * 100;
+    const fill = this.root.querySelector(`#${prefix}-hp-fill`) as HTMLElement | null;
+    const trail = this.root.querySelector(`#${prefix}-hp-trail`) as HTMLElement | null;
+    const num = this.root.querySelector(`#${prefix}-hp-num`);
+    if (fill) fill.style.width = `${hpPct}%`;
+    if (trail) trail.style.width = `${trailPct}%`;
+    if (num) num.textContent = String(st.hp);
+
+    const formEl = this.root.querySelector(`#${prefix}-form`) as HTMLElement | null;
+    if (formEl) {
+      if (st.formName) {
+        formEl.style.display = 'inline-block';
+        formEl.textContent = st.fableTimer > 0 ? `${st.formName} ${st.fableTimer.toFixed(1)}s` : st.formName;
+        formEl.style.borderColor = st.formColor;
+        formEl.style.color = st.formColor;
+      } else {
+        formEl.style.display = 'none';
+      }
+    }
+
+    const spark = this.root.querySelector(`#${prefix}-spark`) as HTMLElement | null;
+    if (spark) {
+      spark.style.display = st.sparking ? 'inline-block' : 'none';
+      spark.textContent = st.id === 'deepseek' && riceEnabled ? '干饭魂!' : 'SPARKING!';
+    }
+
+    for (let i = 0; i < 5; i++) {
+      const segFill = this.root.querySelector(`#${prefix}-ki-${i}`) as HTMLElement | null;
+      if (!segFill) continue;
+      if (st.sparking) {
+        segFill.style.width = `${st.sparkingGauge}%`;
+        segFill.classList.add('sparking');
+      } else {
+        segFill.classList.remove('sparking');
+        const val = Math.max(0, Math.min(100, st.ki - i * 100));
+        segFill.style.width = `${val}%`;
+      }
+    }
+
+    const kiLabel = this.root.querySelector(`#${prefix}-ki-label`);
+    if (kiLabel) {
+      const tag = st.id === 'deepseek' && riceEnabled ? '饭力' : 'KI';
+      kiLabel.textContent = st.sparking ? `SP ${st.sparkingGauge}%` : `${tag} ${(st.ki / 100).toFixed(1)}`;
+    }
+
+    // 气珠槽（DeepSeek 开启白米饭皮肤时显示为饭团样式！）
+    const useRiceOrb = st.id === 'deepseek' && riceEnabled;
+    for (let i = 0; i < 5; i++) {
+      const orb = this.root.querySelector(`#${prefix}-orb-${i}`);
+      if (orb) {
+        orb.classList.toggle('filled', i < st.blastStock);
+        orb.classList.toggle('rice', useRiceOrb);
+      }
+    }
+    const prog = this.root.querySelector(`#${prefix}-stock-prog`) as HTMLElement | null;
+    if (prog) {
+      prog.style.width = st.blastStock >= 5 ? '100%' : `${Math.round(st.blastStockProgress * 100)}%`;
+    }
+
+    const badgesEl = this.root.querySelector(`#${prefix}-badges`);
+    if (badgesEl) {
+      badgesEl.innerHTML = st.statusBadges.map((b) => `<span class="status-tag">${b}</span>`).join('');
+    }
+  }
+
+  private updateSkillBar(st: FighterHudState): void {
+    const dock = this.root.querySelector('#p-skill-dock');
+    if (!dock) return;
+    dock.innerHTML = st.skillChips
+      .map(
+        (c) => `
+        <div class="skill-chip ${c.ready ? 'ready' : 'locked'} ${c.highlight ? 'highlight' : ''}">
+          <span class="skill-key">${c.key}</span>
+          <span class="skill-name">${c.name}</span>
+          <span class="skill-cost">${c.cost}</span>
+        </div>
+      `
+      )
+      .join('');
+  }
+}

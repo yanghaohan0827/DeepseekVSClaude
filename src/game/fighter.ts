@@ -1,0 +1,1370 @@
+import * as THREE from 'three';
+import CLAUDE_MOVESET from './data/claudeMoveset';
+import {
+  DEEPSEEK_CONFIG,
+  DEEPSEEK_FORM_ORDER,
+  DEEPSEEK_SLOT_ORDER,
+  getDeepSeekForm,
+  mapToDeepSeekSlot,
+  type DeepSeekFormId,
+} from './data/deepseekData';
+import type { FormDef, FormId, FormStats, SkillDef, SkillSlot } from './data/movesetTypes';
+import type { LoadedFighterRig } from './modelLoader';
+import type { AnyFormId, FighterHudState, FighterProfile, FighterState, HudSkillChip } from './types';
+
+export interface FighterInput {
+  moveForward: number; // -1..1
+  moveRight: number; // -1..1
+  moveUp: number; // -1..1
+  dash: boolean;
+  dashPressed: boolean;
+  charge: boolean; // L
+  guard: boolean; // O
+  guardPressed: boolean; // O just pressed (for Z-Counter)
+  attackPressed: boolean; // J
+  heavyPressed: boolean; // K just pressed
+  heavyHeld: boolean; // K held
+  heavyReleased: boolean; // K released
+  heavyHoldMs: number;
+  blastPressed: boolean; // I just pressed
+  blastHeld: boolean; // I held
+  blastReleased: boolean; // I released
+  blastHoldMs: number;
+  perceptionPressed: boolean; // O + I
+  skillSlotPressed: SkillSlot | null; // L+O, Up+L+O, L+I, Up+L+I, Down+L+I
+  transformAction: 'next' | 'skip' | 'revert' | null; // T or Down+L+O
+}
+
+const FORM_ORDER: FormId[] = ['haiku', 'sonnet', 'opus', 'fable'];
+
+const FORM_PRIMARY_HEX: Record<AnyFormId, string> = {
+  haiku: '#ff6f24',
+  sonnet: '#ffc93c',
+  opus: '#d8361f',
+  fable: '#b9a8ff',
+  flash: '#67e7ff',
+  pro: '#2f84e8',
+  r: '#b994ff',
+};
+
+export interface ActiveSkillCast {
+  skill: SkillDef;
+  elapsed: number;
+  duration: number;
+  fired: boolean;
+  hitCount: number;
+  phase: number;
+  rushTargetHit: boolean;
+}
+
+export class Fighter {
+  public readonly profile: FighterProfile;
+  public readonly rig: LoadedFighterRig;
+  public pos = new THREE.Vector3();
+  public vel = new THREE.Vector3();
+  public yaw = 0;
+
+  public hp: number;
+  public hpTrail: number;
+  public ki = 100; // 0..500 (5 bars × 100)
+  public readonly maxKi = 500;
+  public blastStock = 1; // 0..5
+  public blastStockGauge = 0; // 0..1 进度
+  public damageAccumForStock = 0;
+  public sparking = false;
+  public sparkingGauge = 0; // 0..100
+  public sparkingChargeHold = 0; // 满气按住 L 1.0s 进入 Sparking!
+
+  // 多形态系统（CLAUDE 四阶 / DEEPSEEK 三阶，Silveria 为 null）
+  public formId: AnyFormId | null = null;
+  public fableTimer = 0;
+  public opusZeroKiTimer = 0;
+  public opusFatigueTimer = 0;
+  public transformCooldown = 0;
+  public pendingTransformTarget: AnyFormId | null = null;
+  public pendingTransformIsRevert = false;
+  public transformShockwaveDone = false;
+
+  // DeepSeek 专属状态（潮汐壁垒、思考链超频、因果回响、饭碗演出）
+  public tidalBarrierTimer = 0;
+  public tidalBarrierCharges = 0;
+  public cotOverclockTimer = 0;
+  public causalCounterTimer = 0;
+  public riceIdleTimer = 0;
+  public riceEatingTimer = 0;
+  public riceBowlShowTimer = 0;
+  public ricePersonaEnabled = true;
+  public isMenuShowcase = false;
+
+  // 被动与战术 Buff / Debuff
+  public rhymeStacks = 0; // sonnet 押韵 0..5
+  public lastRhymeType: 'melee' | 'blast' | null = null;
+  public autoDodgeCharges = 0;
+  public autoDodgeTimer = 0;
+  public fableAutoDodgeCooldown = 0;
+  public counterType: 'none' | 'sonnet_sense' | 'fable_retcon' = 'none';
+  public counterTimer = 0;
+  public armorBuffTimer = 0;
+  public blindTimer = 0;
+  public timeStopTimer = 0;
+  public timeStopDamageTaken = 0;
+  public timeStopCooldown = 0;
+  public slowTimer = 0;
+  public markedTimer = 0;
+  public perceptionTimer = 0;
+  public invulnTimer = 0;
+  public superArmorTimer = 0;
+  public skillCooldowns: Record<string, number> = {};
+
+  // 战斗动作状态
+  public state: FighterState = 'idle';
+  public stateTimer = 0;
+  public comboStep = 0;
+  public comboResetTimer = 0;
+  public attackHasHit = false;
+  public attackCooldown = 0;
+  public blastCooldown = 0;
+  public vanishCooldown = 0;
+  public hitFlash = 0;
+  public comboCount = 0;
+  public comboDamage = 0;
+  public comboDisplayTimer = 0;
+  public pendingBeamIsUlt = false;
+  public activeBeamRef: unknown = null;
+  public activeSkillCast: ActiveSkillCast | null = null;
+  public activeDerivation: string | null = null;
+  public activeDerivationDamage = 0;
+  public activeDerivationHoldRatio = 0;
+  public afterimageTimer = 0;
+  public rockTimer = 0;
+
+  // Z 瞬移追击 & Z-Counter 反击对抗
+  public vanishChaseWindow = 0;
+  public vanishChaseCount = 0;
+  public vanishChaseFreeFirst = false;
+  public zCounterWindow = 0;
+  public zCounterChain = 0;
+
+  private auraIntensity = 0;
+  private activeClipName = '';
+  private lastComboStepPlayed = -1;
+  private lastHitFlashTrigger = 0;
+  private poseScale = 1.0;
+  private poseHoverOffset = 0.0;
+  private poseIdleBobAmp = 0.08;
+  private poseAnimTimeScale = 1.0;
+  private auraScaleMul = 1.0;
+  private emblemRotSpeed = 0.9;
+
+  constructor(profile: FighterProfile, rig: LoadedFighterRig) {
+    this.profile = profile;
+    this.rig = rig;
+    this.hp = profile.maxHp;
+    this.hpTrail = profile.maxHp;
+    if (profile.id === 'claude') {
+      this.formId = 'haiku';
+    } else if (profile.id === 'deepseek') {
+      this.formId = 'flash';
+    }
+  }
+
+  public get isClaude(): boolean {
+    return this.profile.id === 'claude';
+  }
+
+  public get isDeepSeek(): boolean {
+    return this.profile.id === 'deepseek';
+  }
+
+  public get deepSeekFormId(): DeepSeekFormId {
+    if (this.formId === 'pro' || this.formId === 'r') return this.formId;
+    return 'flash';
+  }
+
+  public getFormDef(): FormDef | null {
+    if (!this.isClaude || !this.formId) return null;
+    if (this.formId === 'haiku' || this.formId === 'sonnet' || this.formId === 'opus' || this.formId === 'fable') {
+      return CLAUDE_MOVESET.forms[this.formId];
+    }
+    return null;
+  }
+
+  public getSkillBySlot(slot: SkillSlot): SkillDef | null {
+    const form = this.getFormDef();
+    if (!form) return null;
+    return form.skills.find((s) => s.slot === slot) ?? null;
+  }
+
+  public getEffectiveStats(): FormStats {
+    const form = this.getFormDef();
+    if (form) {
+      const s = { ...form.stats };
+      if (this.armorBuffTimer > 0) {
+        s.attackMul *= 1.1;
+        s.kiDrainPerSec *= 2;
+      }
+      if (this.formId === 'sonnet' && this.rhymeStacks > 0) {
+        s.attackMul *= 1 + this.rhymeStacks * 0.04;
+      }
+      if (this.opusFatigueTimer > 0) {
+        s.kiChargeMul *= 0.5;
+      }
+      if (this.slowTimer > 0) {
+        s.moveSpeed *= 0.55;
+        s.dashSpeed *= 0.6;
+        s.attackSpeedMul *= 0.75;
+      }
+      return s;
+    }
+
+    if (this.isDeepSeek) {
+      const df = getDeepSeekForm(this.deepSeekFormId);
+      const r = df.combat.ratiosRelativeToPro;
+      const slowMul = this.slowTimer > 0 ? 0.55 : 1.0;
+      const cot = this.cotOverclockTimer > 0;
+      return {
+        attackMul: r.damageOutput * (cot ? 1.1 : 1.0),
+        damageTakenMul: df.combat.damageTakenMul * (cot ? 0.92 : 1.0),
+        moveSpeed: df.movement.freeRunSpeedMps * 1.55 * slowMul * (cot ? 1.1 : 1.0),
+        dashSpeed: df.movement.dragonDash.speedMps * 1.12 * slowMul * (cot ? 1.1 : 1.0),
+        kiChargeMul: (df.combat.kiChargePerSec / 60) * (cot ? 1.2 : 1.0),
+        attackSpeedMul: r.attackSpeed * slowMul * (cot ? 1.12 : 1.0),
+        reachMul: this.deepSeekFormId === 'r' ? 1.18 : this.deepSeekFormId === 'pro' ? 1.08 : 1.0,
+        hitstunDealtMul: this.deepSeekFormId === 'r' ? 1.15 : 1.0,
+        knockbackTakenMul: df.combat.damageTakenMul,
+        comboMaxHits: df.combat.maxJHitCount,
+        sparkingComboCap: 18,
+        blastStockRegenMul: 1.0,
+        kiDrainPerSec: 0,
+        sparkingDrainMul: 1.0,
+      };
+    }
+
+    const slowMul = this.slowTimer > 0 ? 0.55 : 1.0;
+    return {
+      attackMul: this.profile.attackPower,
+      damageTakenMul: 1.0,
+      moveSpeed: this.profile.moveSpeed * slowMul,
+      dashSpeed: this.profile.dashSpeed * slowMul,
+      kiChargeMul: this.profile.kiChargeRate,
+      attackSpeedMul: 1.0 * (this.slowTimer > 0 ? 0.75 : 1.0),
+      reachMul: 1.0,
+      hitstunDealtMul: 1.0,
+      knockbackTakenMul: 1.0,
+      comboMaxHits: 5,
+      sparkingComboCap: 15,
+      blastStockRegenMul: 1.0,
+      kiDrainPerSec: 0,
+      sparkingDrainMul: 1.0,
+    };
+  }
+
+  public getThemeColors(): { primary: string; core: string; outer: string } {
+    const form = this.getFormDef();
+    if (form) {
+      return {
+        primary: FORM_PRIMARY_HEX[form.id],
+        core: form.visual.aura.core,
+        outer: form.visual.aura.outer,
+      };
+    }
+    if (this.isDeepSeek) {
+      const df = getDeepSeekForm(this.deepSeekFormId);
+      return {
+        primary: FORM_PRIMARY_HEX[df.id],
+        core: df.visuals.palette.auraCore,
+        outer: df.visuals.palette.auraEdge,
+      };
+    }
+    return {
+      primary: this.profile.primaryColor,
+      core: this.profile.auraCoreColor,
+      outer: this.profile.auraOuterColor,
+    };
+  }
+
+  public applyFormVisuals(formId: FormId): void {
+    const form = CLAUDE_MOVESET.forms[formId];
+    const v = form.visual;
+    const { celMat, outlineMat, auraMat, groundRing, formEmblems, baseOutlineThickness } = this.rig;
+
+    // 1) 更新 celMat 形态 uniforms（默认重置回 haiku 原色再覆盖）
+    const baseDefaults: Record<string, string> = {
+      uPrimaryColor: '#dc7242',
+      uSecondaryColor: '#f6eedc',
+      uAccentColor: '#f4a236',
+      uDarkCloth: '#342c29',
+      uGoldTrim: '#d8b068',
+      uOrangeRibbon: '#d25b2a',
+      uHairTip: '#e89b8d',
+      uEyeLight: '#e8a238',
+      uShadowTint: '#d09686',
+      uAuraColor: '#ff6f24',
+      uOutlineColor: '#4a2e24',
+    };
+    for (const [k, hex] of Object.entries(baseDefaults)) {
+      if (celMat.uniforms[k]?.value?.set) {
+        celMat.uniforms[k].value.set(hex);
+      }
+    }
+    for (const [k, val] of Object.entries(v.celUniforms)) {
+      if (!celMat.uniforms[k]) continue;
+      if (typeof val === 'string' && celMat.uniforms[k].value?.set) {
+        celMat.uniforms[k].value.set(val);
+      } else if (typeof val === 'number') {
+        celMat.uniforms[k].value = val;
+      }
+    }
+    if (celMat.uniforms.uAuraColor?.value?.set) {
+      celMat.uniforms.uAuraColor.value.set(v.aura.outer);
+    }
+    if (celMat.uniforms.uHueCycle) {
+      celMat.uniforms.uHueCycle.value = v.aura.hueCycle ? 1.0 : 0.0;
+    }
+
+    // 2) 描边壳
+    if (outlineMat.uniforms.uColor?.value?.set) outlineMat.uniforms.uColor.value.set(v.outline.color);
+    if (outlineMat.uniforms.uGlowColor?.value?.set) outlineMat.uniforms.uGlowColor.value.set(v.outline.glowColor);
+    if (outlineMat.uniforms.uThickness) outlineMat.uniforms.uThickness.value = baseOutlineThickness * v.outline.thicknessMul;
+
+    // 3) 气焰外壳 & 脚底光环
+    if (auraMat.uniforms.uCoreColor?.value?.set) auraMat.uniforms.uCoreColor.value.set(v.aura.core);
+    if (auraMat.uniforms.uOuterColor?.value?.set) auraMat.uniforms.uOuterColor.value.set(v.aura.outer);
+    const ringMat = groundRing.material as THREE.MeshBasicMaterial;
+    ringMat.color.set(v.groundRingColor);
+
+    // 4) 背环切换
+    if (formEmblems) {
+      for (const [fid, grp] of Object.entries(formEmblems)) {
+        const active = fid === formId;
+        grp.visible = active;
+        if (!active) grp.scale.setScalar(0.01);
+      }
+      if (formEmblems[formId]) this.rig.emblemGroup = formEmblems[formId]!;
+    }
+
+    // 5) 姿态参数
+    this.poseScale = v.pose.bodyScale;
+    this.poseHoverOffset = v.pose.hoverOffset;
+    this.poseIdleBobAmp = v.pose.idleBobAmp;
+    this.poseAnimTimeScale = v.pose.animTimeScale;
+    this.auraScaleMul = v.aura.scale;
+    this.emblemRotSpeed = v.emblem.rotationSpeed;
+  }
+
+  public applyDeepSeekFormVisuals(formId: DeepSeekFormId): void {
+    const df = getDeepSeekForm(formId);
+    const pal = df.visuals.palette;
+    const { celMat, outlineMat, auraMat, groundRing, formEmblems, riceBowlRig, baseOutlineThickness } = this.rig;
+
+    // 1) 更新 celMat 形态 uniforms（保持模型几何不变，仅通过色彩/脉冲/描边/光环进化！）
+    const setColor = (key: string, hex: string) => {
+      if (celMat.uniforms[key]?.value?.set) celMat.uniforms[key].value.set(hex);
+    };
+    setColor('uPrimaryColor', pal.hairRoot);
+    setColor('uHairTip', pal.hairTip);
+    setColor('uEyeColor', pal.eyeCore);
+    setColor('uEyeLight', pal.eyeRing);
+    setColor('uDarkCloth', pal.outfitPrimary);
+    setColor('uSecondaryColor', pal.outfitSecondary);
+    setColor('uGoldTrim', formId === 'r' ? '#ffe6a6' : '#d2bc8c');
+    setColor('uOrangeRibbon', pal.tailPulsePrimary);
+    setColor('uTailBelly', formId === 'r' ? '#e6dcff' : '#d6e6f5');
+    setColor('uTailDeep', pal.tailBase);
+    setColor('uAuraColor', pal.auraEdge);
+    setColor('uOutlineColor', pal.outlineInner);
+    if (celMat.uniforms.uHueCycle) {
+      celMat.uniforms.uHueCycle.value = formId === 'r' ? 0.45 : 0.0;
+    }
+
+    // 2) 描边壳
+    if (outlineMat.uniforms.uColor?.value?.set) outlineMat.uniforms.uColor.value.set(pal.outlineInner);
+    if (outlineMat.uniforms.uGlowColor?.value?.set) outlineMat.uniforms.uGlowColor.value.set(pal.outlineOuter);
+    if (outlineMat.uniforms.uThickness) {
+      const mul = formId === 'r' ? 1.25 : formId === 'pro' ? 1.12 : 1.0;
+      outlineMat.uniforms.uThickness.value = baseOutlineThickness * mul;
+    }
+
+    // 3) 气焰外壳 & 脚底光环
+    if (auraMat.uniforms.uCoreColor?.value?.set) auraMat.uniforms.uCoreColor.value.set(pal.auraCore);
+    if (auraMat.uniforms.uOuterColor?.value?.set) auraMat.uniforms.uOuterColor.value.set(pal.auraEdge);
+    const ringMat = groundRing.material as THREE.MeshBasicMaterial;
+    ringMat.color.set(pal.sonarRingPrimary);
+
+    // 4) 背环切换（Flash 1环 / Pro 2环 / R 3环！）
+    if (formEmblems) {
+      for (const [fid, grp] of Object.entries(formEmblems)) {
+        if (!grp) continue;
+        const active = fid === formId;
+        grp.visible = active;
+        if (!active) grp.scale.setScalar(0.01);
+      }
+      if (formEmblems[formId]) this.rig.emblemGroup = formEmblems[formId]!;
+    }
+
+    // 5) 白米饭碗挂件外观切换（白瓷冰青小碗 / 青花海浪大碗 / 黑釉金缮碗）
+    if (riceBowlRig) {
+      const motif = DEEPSEEK_CONFIG.ricePersona.formMotifs[formId];
+      riceBowlRig.bowlMat.color.set(motif.bowlColor);
+      riceBowlRig.rimMat.color.set(motif.rimColor);
+      riceBowlRig.accentMat.color.set(motif.accentColor);
+      riceBowlRig.riceMat.color.set(motif.grainColor);
+      riceBowlRig.steamMat.color.set(motif.steamColor);
+      const scaleMul = formId === 'r' ? 1.26 : formId === 'pro' ? 1.12 : 0.96;
+      riceBowlRig.group.scale.setScalar(scaleMul);
+    }
+
+    // 6) 姿态参数
+    this.poseScale = 1.0;
+    this.poseHoverOffset = formId === 'r' ? 0.14 : formId === 'pro' ? 0.05 : 0.0;
+    this.poseIdleBobAmp = formId === 'r' ? 0.12 : 0.08;
+    this.poseAnimTimeScale = df.combat.ratiosRelativeToPro.attackSpeed;
+    this.auraScaleMul = formId === 'r' ? 1.26 : formId === 'pro' ? 1.1 : 1.0;
+    this.emblemRotSpeed = formId === 'r' ? 1.35 : formId === 'pro' ? 1.05 : 1.5;
+  }
+
+  public setForm(newForm: AnyFormId): void {
+    if (this.isDeepSeek && (newForm === 'flash' || newForm === 'pro' || newForm === 'r')) {
+      this.formId = newForm;
+      this.tidalBarrierTimer = 0;
+      this.tidalBarrierCharges = 0;
+      this.causalCounterTimer = 0;
+      this.applyDeepSeekFormVisuals(newForm);
+      return;
+    }
+    if (!this.isClaude) return;
+    if (newForm !== 'haiku' && newForm !== 'sonnet' && newForm !== 'opus' && newForm !== 'fable') return;
+    this.formId = newForm;
+    this.rhymeStacks = 0;
+    this.lastRhymeType = null;
+    this.opusZeroKiTimer = 0;
+    if (newForm === 'fable') {
+      this.fableTimer = 25.0;
+    } else {
+      this.fableTimer = 0;
+    }
+    if (newForm !== 'opus') {
+      this.armorBuffTimer = 0;
+    }
+    this.applyFormVisuals(newForm);
+  }
+
+  public reset(x: number, y: number, z: number, yaw: number): void {
+    this.pos.set(x, y, z);
+    this.vel.set(0, 0, 0);
+    this.yaw = yaw;
+    this.hp = this.profile.maxHp;
+    this.hpTrail = this.profile.maxHp;
+    this.ki = 100;
+    this.blastStock = this.isDeepSeek ? 2 : 1; // DeepSeek 开局 2 气珠对齐设计书 §1.1
+    this.blastStockGauge = 0;
+    this.damageAccumForStock = 0;
+    this.sparking = false;
+    this.sparkingGauge = 0;
+    this.sparkingChargeHold = 0;
+
+    this.fableTimer = 0;
+    this.opusZeroKiTimer = 0;
+    this.opusFatigueTimer = 0;
+    this.transformCooldown = 0;
+    this.pendingTransformTarget = null;
+    this.pendingTransformIsRevert = false;
+    this.transformShockwaveDone = false;
+
+    this.tidalBarrierTimer = 0;
+    this.tidalBarrierCharges = 0;
+    this.cotOverclockTimer = 0;
+    this.causalCounterTimer = 0;
+    this.riceIdleTimer = 0;
+    this.riceEatingTimer = 0;
+    this.riceBowlShowTimer = 0;
+
+    this.rhymeStacks = 0;
+    this.lastRhymeType = null;
+    this.autoDodgeCharges = 0;
+    this.autoDodgeTimer = 0;
+    this.fableAutoDodgeCooldown = 0;
+    this.counterType = 'none';
+    this.counterTimer = 0;
+    this.armorBuffTimer = 0;
+    this.blindTimer = 0;
+    this.timeStopTimer = 0;
+    this.timeStopDamageTaken = 0;
+    this.timeStopCooldown = 0;
+    this.slowTimer = 0;
+    this.markedTimer = 0;
+    this.perceptionTimer = 0;
+    this.invulnTimer = 0;
+    this.superArmorTimer = 0;
+    this.skillCooldowns = {};
+
+    this.state = 'idle';
+    this.stateTimer = 0;
+    this.comboStep = 0;
+    this.comboResetTimer = 0;
+    this.attackHasHit = false;
+    this.attackCooldown = 0;
+    this.blastCooldown = 0;
+    this.vanishCooldown = 0;
+    this.hitFlash = 0;
+    this.comboCount = 0;
+    this.comboDamage = 0;
+    this.comboDisplayTimer = 0;
+    this.activeBeamRef = null;
+    this.activeSkillCast = null;
+    this.activeDerivation = null;
+    this.vanishChaseWindow = 0;
+    this.vanishChaseCount = 0;
+    this.vanishChaseFreeFirst = false;
+    this.zCounterWindow = 0;
+    this.zCounterChain = 0;
+    this.auraIntensity = 0;
+    this.activeClipName = '';
+    this.lastComboStepPlayed = -1;
+    this.lastHitFlashTrigger = 0;
+
+    if (this.isClaude) {
+      this.setForm('haiku');
+    } else if (this.isDeepSeek) {
+      this.setForm('flash');
+    }
+
+    if (this.rig.mixer && this.rig.actions.idle) {
+      this.rig.mixer.stopAllAction();
+      this.rig.actions.idle.reset().play();
+      this.activeClipName = 'idle';
+      this.rig.mixer.update(0);
+    }
+    this.syncVisuals(0.016, 0, new THREE.Vector3(0, 0, 1));
+  }
+
+  public get forward(): THREE.Vector3 {
+    return new THREE.Vector3(Math.sin(this.yaw), 0, Math.cos(this.yaw));
+  }
+
+  public get chestPos(): THREE.Vector3 {
+    return new THREE.Vector3(this.pos.x, this.pos.y + 1.15, this.pos.z);
+  }
+
+  public isBusyLocked(): boolean {
+    return (
+      this.state === 'hitstun' ||
+      this.state === 'guard_broken' ||
+      this.state === 'knockback' ||
+      this.state === 'time_stopped' ||
+      this.state === 'transform' ||
+      this.state === 'skill_cast' ||
+      this.state === 'rush_cinematic' ||
+      this.state === 'super_charge' ||
+      this.state === 'super_fire' ||
+      this.state === 'ult_charge' ||
+      this.state === 'ult_fire' ||
+      this.state === 'clash' ||
+      this.state === 'ko' ||
+      this.state === 'win'
+    );
+  }
+
+  public faceTowards(target: THREE.Vector3, lerpRate = 1): void {
+    const dx = target.x - this.pos.x;
+    const dz = target.z - this.pos.z;
+    if (dx * dx + dz * dz < 1e-4) return;
+    const targetYaw = Math.atan2(dx, dz);
+    if (lerpRate >= 1) {
+      this.yaw = targetYaw;
+      return;
+    }
+    let diff = targetYaw - this.yaw;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    this.yaw += diff * Math.min(1, lerpRate);
+  }
+
+  public addKi(amount: number): void {
+    this.ki = Math.max(0, Math.min(this.maxKi, this.ki + amount));
+  }
+
+  public addBlastStock(amount: number): void {
+    this.blastStock = Math.max(0, Math.min(5, this.blastStock + amount));
+    if (this.blastStock >= 5) this.blastStockGauge = 0;
+  }
+
+  public spendBlastStock(amount: number): boolean {
+    if (this.blastStock < amount) return false;
+    this.blastStock -= amount;
+    return true;
+  }
+
+  /** BT3 连段补正 */
+  public getProration(isSkill = false): number {
+    let p = 1.0;
+    if (this.comboCount >= 16) p = 0.55;
+    else if (this.comboCount >= 11) p = 0.7;
+    else if (this.comboCount >= 6) p = 0.85;
+    if (isSkill && this.comboCount > 0) p *= 0.85;
+    return p;
+  }
+
+  public registerHitDealt(dmg: number, source: 'melee' | 'blast' | 'skill' = 'melee'): void {
+    this.comboCount += 1;
+    this.comboDamage += Math.round(dmg);
+    this.comboDisplayTimer = 2.6;
+
+    // sonnet 押韵被动：近战与气弹交替命中，每次 +4%（最高 5 层）
+    if (this.formId === 'sonnet' && (source === 'melee' || source === 'blast')) {
+      if (this.lastRhymeType && this.lastRhymeType !== source) {
+        this.rhymeStacks = Math.min(5, this.rhymeStacks + 1);
+      }
+      this.lastRhymeType = source;
+    }
+    // fable 命中延长篇章计时 +0.5s（上限 40s）
+    if (this.formId === 'fable' && this.fableTimer > 0) {
+      this.fableTimer = Math.min(40, this.fableTimer + 0.5);
+    }
+  }
+
+  public hasSuperArmor(isHeavyOrSkill = false): boolean {
+    if (this.armorBuffTimer > 0 || this.superArmorTimer > 0) return true;
+    if (this.sparking && !isHeavyOrSkill) return true;
+    return false;
+  }
+
+  public takeDamage(
+    dmg: number,
+    stunSec: number,
+    knockVel: THREE.Vector3 | null,
+    opts?: {
+      guardable?: boolean;
+      chipRatio?: number;
+      guardCrush?: boolean;
+      isHeavyOrSkill?: boolean;
+      isSkill?: boolean;
+    }
+  ): { dealt: number; guarded: boolean; guardBroken: boolean } {
+    if (this.state === 'ko' || this.invulnTimer > 0) {
+      return { dealt: 0, guarded: false, guardBroken: false };
+    }
+
+    const stats = this.getEffectiveStats();
+    let mult = stats.damageTakenMul;
+    if (this.timeStopTimer > 0) mult *= 0.7;
+    if (opts?.isSkill && this.markedTimer > 0) {
+      mult *= 1.15;
+      this.markedTimer = 0;
+    }
+
+    const guardable = opts?.guardable !== false;
+    const guarded = this.state === 'guard' && guardable;
+    const chipRatio = opts?.chipRatio ?? 0.25;
+
+    if (guarded && opts?.guardCrush) {
+      // 破防！
+      const finalDmg = dmg * mult * 0.45;
+      this.hp = Math.max(0, this.hp - finalDmg);
+      this.hitFlash = 1.0;
+      this.state = 'guard_broken';
+      this.stateTimer = Math.max(0.75, stunSec);
+      this.accumulateStockFromDamage(finalDmg);
+      if (this.hp <= 0) this.triggerKO(knockVel);
+      return { dealt: finalDmg, guarded: false, guardBroken: true };
+    }
+
+    const finalDmg = guarded ? dmg * mult * chipRatio : dmg * mult;
+    this.hp = Math.max(0, this.hp - finalDmg);
+    this.hitFlash = guarded ? 0.35 : 1.0;
+    if (!guarded) {
+      this.lastHitFlashTrigger += 1;
+    }
+    this.accumulateStockFromDamage(finalDmg);
+
+    // 时停累计 120 伤提前解冻
+    if (this.timeStopTimer > 0) {
+      this.timeStopDamageTaken += finalDmg;
+      if (this.timeStopDamageTaken >= 120) {
+        this.timeStopTimer = 0;
+        this.state = 'hitstun';
+        this.stateTimer = 0.25;
+      }
+      if (this.hp <= 0) this.triggerKO(knockVel);
+      return { dealt: finalDmg, guarded: false, guardBroken: false };
+    }
+
+    if (!guarded) {
+      const armored = this.hasSuperArmor(opts?.isHeavyOrSkill);
+      if (!armored) {
+        if (knockVel) {
+          this.vel.copy(knockVel).multiplyScalar(stats.knockbackTakenMul);
+          this.state = 'knockback';
+          this.stateTimer = Math.max(0.45, stunSec);
+        } else if (
+          this.state !== 'super_fire' &&
+          this.state !== 'ult_fire' &&
+          this.state !== 'transform' &&
+          this.state !== 'rush_cinematic'
+        ) {
+          this.state = 'hitstun';
+          this.stateTimer = stunSec;
+        }
+      }
+      if (this.hp <= 0) {
+        this.triggerKO(knockVel);
+      }
+    } else if (knockVel) {
+      this.vel.addScaledVector(knockVel, 0.22);
+    }
+
+    return { dealt: finalDmg, guarded, guardBroken: false };
+  }
+
+  private triggerKO(knockVel: THREE.Vector3 | null): void {
+    this.state = 'ko';
+    this.stateTimer = 999;
+    this.sparking = false;
+    this.timeStopTimer = 0;
+    if (knockVel) this.vel.copy(knockVel).multiplyScalar(1.2);
+  }
+
+  private accumulateStockFromDamage(dmg: number): void {
+    const regenMul = this.getEffectiveStats().blastStockRegenMul;
+    if (regenMul <= 0 || this.blastStock >= 5) return;
+    this.damageAccumForStock += dmg * regenMul;
+    while (this.damageAccumForStock >= 150 && this.blastStock < 5) {
+      this.damageAccumForStock -= 150;
+      this.addBlastStock(1);
+    }
+  }
+
+  public canTransform(mode: 'next' | 'skip' | 'revert'): { ok: boolean; target: AnyFormId | null; cost: number; reason?: string } {
+    if (
+      this.state === 'hitstun' ||
+      this.state === 'knockback' ||
+      this.state === 'guard_broken' ||
+      this.state === 'clash' ||
+      this.state === 'ult_charge' ||
+      this.state === 'ult_fire' ||
+      this.state === 'time_stopped' ||
+      this.state === 'transform' ||
+      this.blindTimer > 0
+    ) {
+      return { ok: false, target: null, cost: 0, reason: '当前状态不可变身' };
+    }
+
+    // DeepSeek 三阶变身：Flash -> Pro (1珠) -> R (2珠)；双击 skip 从 Flash 直跃 R (3珠)
+    if (this.isDeepSeek) {
+      const idx = DEEPSEEK_FORM_ORDER.indexOf(this.deepSeekFormId);
+      if (mode === 'revert') {
+        if (idx <= 0) return { ok: false, target: null, cost: 0, reason: '已是常态' };
+        return { ok: true, target: DEEPSEEK_FORM_ORDER[idx - 1], cost: 0 };
+      }
+      if (this.transformCooldown > 0) {
+        return { ok: false, target: null, cost: 0, reason: '变身冷却中' };
+      }
+      if (mode === 'skip' && this.deepSeekFormId === 'flash' && this.blastStock >= 3) {
+        return { ok: true, target: 'r', cost: 3 };
+      }
+      if (idx >= DEEPSEEK_FORM_ORDER.length - 1) {
+        return { ok: false, target: null, cost: 0, reason: '已达终极档位 R' };
+      }
+      const step = DEEPSEEK_CONFIG.transformation.upgradeSteps[idx];
+      const nextForm = step?.to ?? DEEPSEEK_FORM_ORDER[idx + 1];
+      const cost = step?.blastStockCost ?? (nextForm === 'pro' ? 1 : 2);
+      if (this.blastStock < cost) {
+        return { ok: false, target: nextForm, cost, reason: `需要 ${cost} 颗气珠` };
+      }
+      return { ok: true, target: nextForm, cost };
+    }
+
+    if (!this.isClaude || !this.formId) return { ok: false, target: null, cost: 0, reason: '非变身角色' };
+    const idx = FORM_ORDER.indexOf(this.formId as FormId);
+    if (mode === 'revert') {
+      if (idx <= 0) return { ok: false, target: null, cost: 0, reason: '已是常态' };
+      return { ok: true, target: FORM_ORDER[idx - 1], cost: 0 };
+    }
+
+    if (this.transformCooldown > 0) {
+      return { ok: false, target: null, cost: 0, reason: '变身冷却中' };
+    }
+
+    const fableUnlocked = this.hp <= this.profile.maxHp * 0.5 || this.sparking;
+
+    if (mode === 'skip') {
+      if (this.formId === 'haiku' && this.blastStock >= 4) {
+        return { ok: true, target: 'opus', cost: 4 };
+      }
+      if (this.formId === 'sonnet' && this.blastStock >= 4 && fableUnlocked) {
+        return { ok: true, target: 'fable', cost: 4 };
+      }
+    }
+
+    if (idx >= FORM_ORDER.length - 1) return { ok: false, target: null, cost: 0, reason: '已达终极形态' };
+    const nextForm = FORM_ORDER[idx + 1];
+    if (nextForm === 'fable' && !fableUnlocked) {
+      return { ok: false, target: nextForm, cost: 2, reason: '需 HP≤50% 或 Sparking' };
+    }
+    if (this.blastStock < 2) {
+      return { ok: false, target: nextForm, cost: 2, reason: '需要 2 颗气珠' };
+    }
+    return { ok: true, target: nextForm, cost: 2 };
+  }
+
+  public updateTimers(dt: number): { autoRevertTo: FormId | null; reason: string } {
+    let autoRevertTo: FormId | null = null;
+    let reason = '';
+
+    this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+    this.blastCooldown = Math.max(0, this.blastCooldown - dt);
+    this.vanishCooldown = Math.max(0, this.vanishCooldown - dt);
+    this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
+    if (this.comboResetTimer <= 0) {
+      this.comboStep = 0;
+    }
+    this.hitFlash = Math.max(0, this.hitFlash - dt * 6.5);
+    this.afterimageTimer = Math.max(0, this.afterimageTimer - dt);
+    this.rockTimer = Math.max(0, this.rockTimer - dt);
+
+    this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    this.superArmorTimer = Math.max(0, this.superArmorTimer - dt);
+    this.transformCooldown = Math.max(0, this.transformCooldown - dt);
+    this.opusFatigueTimer = Math.max(0, this.opusFatigueTimer - dt);
+    this.fableAutoDodgeCooldown = Math.max(0, this.fableAutoDodgeCooldown - dt);
+    this.armorBuffTimer = Math.max(0, this.armorBuffTimer - dt);
+    this.blindTimer = Math.max(0, this.blindTimer - dt);
+    this.timeStopCooldown = Math.max(0, this.timeStopCooldown - dt);
+    this.slowTimer = Math.max(0, this.slowTimer - dt);
+    this.markedTimer = Math.max(0, this.markedTimer - dt);
+    this.perceptionTimer = Math.max(0, this.perceptionTimer - dt);
+    this.vanishChaseWindow = Math.max(0, this.vanishChaseWindow - dt);
+    if (this.vanishChaseWindow <= 0) {
+      this.vanishChaseCount = 0;
+      this.vanishChaseFreeFirst = false;
+    }
+    this.zCounterWindow = Math.max(0, this.zCounterWindow - dt);
+
+    if (this.autoDodgeTimer > 0) {
+      this.autoDodgeTimer -= dt;
+      if (this.autoDodgeTimer <= 0) this.autoDodgeCharges = 0;
+    }
+    if (this.counterTimer > 0) {
+      this.counterTimer -= dt;
+      if (this.counterTimer <= 0) this.counterType = 'none';
+    }
+    if (this.timeStopTimer > 0) {
+      this.timeStopTimer -= dt;
+      if (this.timeStopTimer <= 0 && this.state === 'time_stopped') {
+        this.state = 'idle';
+      }
+    }
+
+    // DeepSeek 专属状态计时
+    if (this.tidalBarrierTimer > 0) {
+      this.tidalBarrierTimer -= dt;
+      if (this.tidalBarrierTimer <= 0) this.tidalBarrierCharges = 0;
+    }
+    this.cotOverclockTimer = Math.max(0, this.cotOverclockTimer - dt);
+    this.causalCounterTimer = Math.max(0, this.causalCounterTimer - dt);
+    this.riceBowlShowTimer = Math.max(0, this.riceBowlShowTimer - dt);
+    this.riceEatingTimer = Math.max(0, this.riceEatingTimer - dt);
+    // 待机干饭触发（仅非受击/非锁定 idle 且开启 ricePersona）
+    if (this.isDeepSeek && this.ricePersonaEnabled && this.state === 'idle' && !this.isMenuShowcase) {
+      this.riceIdleTimer += dt;
+      if (this.riceIdleTimer >= 3.2 && this.riceEatingTimer <= 0) {
+        this.riceIdleTimer = 0;
+        this.riceEatingTimer = 1.6;
+      }
+    } else if (this.state !== 'idle') {
+      this.riceIdleTimer = 0;
+      if (this.state === 'hitstun' || this.state === 'knockback' || this.state === 'guard_broken') {
+        this.riceEatingTimer = 0;
+        this.riceBowlShowTimer = 0;
+      }
+    }
+
+    for (const k of Object.keys(this.skillCooldowns)) {
+      this.skillCooldowns[k] = Math.max(0, this.skillCooldowns[k] - dt);
+    }
+
+    if (this.comboDisplayTimer > 0) {
+      this.comboDisplayTimer -= dt;
+      if (this.comboDisplayTimer <= 0) {
+        this.comboCount = 0;
+        this.comboDamage = 0;
+        this.zCounterChain = 0;
+      }
+    }
+
+    // 血条滞后尾迹
+    if (this.hpTrail > this.hp) {
+      this.hpTrail = Math.max(this.hp, this.hpTrail - dt * 240);
+    } else {
+      this.hpTrail = this.hp;
+    }
+
+    // 气珠自然回复（每 15s +1 颗 × 形态倍率）
+    const stats = this.getEffectiveStats();
+    if (this.state !== 'ko' && this.blastStock < 5 && stats.blastStockRegenMul > 0) {
+      this.blastStockGauge += (dt / 15) * stats.blastStockRegenMul;
+      if (this.blastStockGauge >= 1) {
+        this.blastStockGauge -= 1;
+        this.addBlastStock(1);
+      }
+    }
+
+    // Sparking 爆气衰减
+    if (this.sparking) {
+      this.sparkingGauge -= dt * 7.8 * stats.sparkingDrainMul;
+      if (this.sparkingGauge <= 0) {
+        this.sparking = false;
+        this.sparkingGauge = 0;
+      }
+    }
+
+    // 形态维持机制（opus Ki -3/s，归零 2s 强制降阶；fable 25s 篇章计时）
+    if (this.formId === 'opus' && this.state !== 'ko' && this.state !== 'transform') {
+      if (this.state !== 'charge' && !this.sparking) {
+        this.addKi(-stats.kiDrainPerSec * dt);
+      }
+      if (this.ki <= 0.1 && !this.sparking) {
+        this.opusZeroKiTimer += dt;
+        if (this.opusZeroKiTimer >= 2.0) {
+          this.setForm('sonnet');
+          this.opusFatigueTimer = 2.0;
+          autoRevertTo = 'sonnet';
+          reason = '气力耗尽 · 退回十四行诗';
+        }
+      } else {
+        this.opusZeroKiTimer = 0;
+      }
+    } else if (this.formId === 'fable' && this.state !== 'ko' && this.state !== 'transform') {
+      this.fableTimer -= dt;
+      if (this.fableTimer <= 0) {
+        this.setForm('opus');
+        this.ki = 100;
+        this.sparking = false;
+        this.sparkingGauge = 0;
+        autoRevertTo = 'opus';
+        reason = '篇章终结 · 退回巨著';
+      }
+    }
+
+    return { autoRevertTo, reason };
+  }
+
+  private resolveAnimationClip(): { name: string; fade: number; speed: number; forceRestart: boolean } {
+    const spdMul = this.poseAnimTimeScale;
+    switch (this.state) {
+      case 'idle':
+        return { name: 'idle', fade: 0.16, speed: 1.0 * spdMul, forceRestart: false };
+      case 'move':
+        return { name: 'move', fade: 0.12, speed: 1.15 * spdMul, forceRestart: false };
+      case 'dash':
+        return { name: 'dash', fade: 0.08, speed: 1.35 * spdMul, forceRestart: false };
+      case 'charge':
+      case 'transform':
+        return { name: 'charge', fade: 0.1, speed: (this.sparking ? 1.5 : 1.2) * spdMul, forceRestart: false };
+      case 'attack': {
+        const idx = ((Math.max(1, this.comboStep) - 1) % 4) + 1;
+        const restarted = this.comboStep !== this.lastComboStepPlayed;
+        this.lastComboStepPlayed = this.comboStep;
+        return { name: `attack_${idx}`, fade: 0.04, speed: (this.sparking ? 1.28 : 1.12) * spdMul, forceRestart: restarted };
+      }
+      case 'heavy_attack':
+        return { name: 'attack_4', fade: 0.05, speed: 1.05 * spdMul, forceRestart: false };
+      case 'rush_cinematic':
+        return { name: `attack_${((Math.floor(performance.now() / 110) % 4) + 1)}`, fade: 0.04, speed: 1.65, forceRestart: false };
+      case 'skill_cast': {
+        const clip = this.activeSkillCast?.skill.presentation.animClips[0] ?? 'super_charge';
+        return { name: clip, fade: 0.06, speed: 1.15 * spdMul, forceRestart: false };
+      }
+      case 'blast':
+        return { name: 'blast', fade: 0.04, speed: 1.25 * spdMul, forceRestart: this.activeClipName !== 'blast' };
+      case 'super_charge':
+        return { name: 'super_charge', fade: 0.1, speed: 1.2, forceRestart: false };
+      case 'super_fire':
+        return { name: 'super_fire', fade: 0.06, speed: 1.25, forceRestart: false };
+      case 'ult_charge':
+        return { name: 'ult_charge', fade: 0.1, speed: 1.25, forceRestart: false };
+      case 'ult_fire':
+        return { name: 'ult_fire', fade: 0.06, speed: 1.3, forceRestart: false };
+      case 'clash':
+        return { name: 'clash', fade: 0.06, speed: 1.6, forceRestart: false };
+      case 'guard':
+      case 'perception':
+        return { name: 'guard', fade: 0.06, speed: 1.0, forceRestart: false };
+      case 'vanish':
+        return { name: 'dash', fade: 0.04, speed: 1.6, forceRestart: false };
+      case 'hitstun':
+      case 'guard_broken':
+      case 'blind':
+        return { name: 'hitstun', fade: 0.04, speed: 1.15, forceRestart: false };
+      case 'knockback':
+        return { name: 'knockback', fade: 0.08, speed: 1.3, forceRestart: false };
+      case 'ko':
+        return { name: 'ko', fade: 0.08, speed: 1.0, forceRestart: false };
+      case 'win':
+        return { name: 'win', fade: 0.2, speed: 1.0, forceRestart: false };
+      default:
+        return { name: 'idle', fade: 0.16, speed: 1.0, forceRestart: false };
+    }
+  }
+
+  public syncVisuals(dt: number, elapsed: number, targetDir: THREE.Vector3): void {
+    const { root, body, mixer, actions, celMat, outlineMat, auraMat, auraMesh, groundRing, emblemGroup } = this.rig;
+
+    root.position.copy(this.pos);
+    root.rotation.y = this.yaw;
+
+    // 计算目标气焰强度
+    let targetAura = this.sparking ? 0.98 : 0.08;
+    if (this.formId === 'sonnet') targetAura = Math.max(targetAura, 0.38);
+    if (this.formId === 'opus') targetAura = Math.max(targetAura, 0.62);
+    if (this.formId === 'fable') targetAura = Math.max(targetAura, 0.52);
+    if (this.armorBuffTimer > 0) targetAura = Math.max(targetAura, 1.15);
+    if (this.state === 'charge' || this.state === 'transform') targetAura = 1.15;
+    if (this.state === 'dash' || this.state === 'rush_cinematic') targetAura = 0.85;
+    if (this.state === 'super_charge' || this.state === 'ult_charge' || this.state === 'skill_cast') targetAura = 1.3;
+    if (this.state === 'super_fire' || this.state === 'ult_fire' || this.state === 'clash') targetAura = 1.45;
+    if (this.state === 'ko') targetAura = 0;
+    this.auraIntensity = THREE.MathUtils.lerp(this.auraIntensity, targetAura, Math.min(1, dt * 10));
+
+    // 骨骼动画混合驱动（时停时冻结动画！）
+    const hasSkeletalAnim = mixer !== null && Object.keys(actions).length > 0;
+    if (hasSkeletalAnim && this.state !== 'time_stopped') {
+      if (this.state !== 'attack') {
+        this.lastComboStepPlayed = -1;
+      }
+      const { name, fade, speed, forceRestart } = this.resolveAnimationClip();
+      const targetAction = actions[name] ?? actions.idle;
+      if (targetAction) {
+        targetAction.setEffectiveTimeScale(speed);
+        const needRetriggerHit =
+          name === 'hitstun' && this.lastHitFlashTrigger > 0 && this.activeClipName === 'hitstun';
+        if (needRetriggerHit) {
+          this.lastHitFlashTrigger = 0;
+          targetAction.reset().play();
+        } else if (name !== this.activeClipName || forceRestart) {
+          const prevAction = this.activeClipName ? actions[this.activeClipName] : undefined;
+          targetAction.reset().play();
+          if (prevAction && prevAction !== targetAction) {
+            prevAction.crossFadeTo(targetAction, fade, false);
+          }
+          this.activeClipName = name;
+          if (name === 'hitstun') this.lastHitFlashTrigger = 0;
+        }
+      }
+      mixer.update(dt);
+    }
+
+    // 轻量程序化打击感增强 + 形态姿态偏移
+    let rx = 0, ry = 0, rz = 0;
+    const baseS = this.poseScale * (this.armorBuffTimer > 0 ? 1.04 : 1.0);
+    let sx = baseS, sy = baseS, sz = baseS;
+    let ox = 0;
+    let oy = this.poseHoverOffset;
+    let oz = 0;
+
+    const bob = Math.sin(elapsed * 4.5 + (this.profile.id === 'claude' ? 0 : 1.7)) * this.poseIdleBobAmp;
+
+    if (hasSkeletalAnim) {
+      switch (this.state) {
+        case 'idle':
+          oy += this.pos.y > 0.25 || this.poseHoverOffset > 0.01 ? bob : 0;
+          break;
+        case 'charge':
+        case 'transform':
+          ox = (Math.random() - 0.5) * 0.036;
+          oz = (Math.random() - 0.5) * 0.036;
+          oy += 0.05 + Math.sin(elapsed * 28) * 0.02;
+          break;
+        case 'attack':
+        case 'heavy_attack': {
+          const phase = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.24));
+          const swing = Math.sin(phase * Math.PI);
+          oz = 0.26 * swing;
+          if (this.comboStep === 5) {
+            ry = phase * Math.PI * 2;
+          }
+          break;
+        }
+        case 'super_charge':
+        case 'ult_charge':
+        case 'skill_cast':
+          ox = (Math.random() - 0.5) * 0.042;
+          oz = (Math.random() - 0.5) * 0.042;
+          oy += 0.08;
+          break;
+        case 'super_fire':
+        case 'ult_fire':
+        case 'clash':
+          ox = (Math.random() - 0.5) * 0.028;
+          oz = -0.08 + Math.sin(elapsed * 48) * 0.035;
+          break;
+        case 'hitstun':
+        case 'guard_broken':
+          ox = (Math.random() - 0.5) * 0.065;
+          oz = -0.08;
+          break;
+        case 'knockback':
+          rx = -elapsed * 8.5;
+          rz = Math.sin(elapsed * 7.5) * 0.35;
+          break;
+        default:
+          break;
+      }
+    }
+
+    if ((this.state === 'move' || this.state === 'dash') && targetDir.lengthSq() > 0.01) {
+      const right = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+      const sideVel = this.vel.dot(right);
+      rz = THREE.MathUtils.clamp(-sideVel * 0.015, -0.34, 0.34);
+    }
+
+    body.position.set(ox, oy, oz);
+    body.rotation.set(rx, ry, rz);
+    body.scale.set(sx, sy, sz);
+
+    // 材质 uniform 更新
+    celMat.uniforms.uTime.value = elapsed;
+    celMat.uniforms.uAuraIntensity.value = this.auraIntensity;
+    celMat.uniforms.uHitFlash.value = this.hitFlash;
+    outlineMat.uniforms.uAuraIntensity.value = this.auraIntensity;
+
+    // 气焰外壳
+    auraMat.uniforms.uTime.value = elapsed;
+    auraMat.uniforms.uOpacity.value = Math.min(1, Math.max(0, (this.auraIntensity - 0.14) * 0.85));
+    auraMesh.visible = auraMat.uniforms.uOpacity.value > 0.02;
+    const auraScale = (this.sparking ? 1.22 : 1.0 + this.auraIntensity * 0.14) * this.auraScaleMul;
+    auraMesh.scale.set(auraScale, auraScale * (0.95 + Math.sin(elapsed * 22) * 0.08), auraScale);
+
+    // 脚下聚气光环
+    const ringMat = groundRing.material as THREE.MeshBasicMaterial;
+    ringMat.opacity = Math.min(0.85, Math.max(0, (this.auraIntensity - 0.2) * 0.65));
+    const ringScale = 0.85 + Math.sin(elapsed * 14) * 0.12 + this.auraIntensity * 0.35;
+    groundRing.scale.setScalar(ringScale);
+    groundRing.visible = ringMat.opacity > 0.02 && this.pos.y < 6.0;
+    groundRing.position.y = Math.max(0.08, -this.pos.y + 0.08);
+
+    // 背后专属能量光环（变身形态常驻可见！）
+    const alwaysEmblem =
+      this.formId === 'sonnet' ||
+      this.formId === 'opus' ||
+      this.formId === 'fable' ||
+      this.formId === 'pro' ||
+      this.formId === 'r';
+    const emblemTarget = alwaysEmblem || this.auraIntensity > 0.45 || this.state === 'win'
+      ? 0.95 + this.auraIntensity * 0.35
+      : 0.01;
+    const curS = THREE.MathUtils.lerp(emblemGroup.scale.x, emblemTarget, Math.min(1, dt * 10));
+    emblemGroup.scale.setScalar(curS);
+    emblemGroup.rotation.z = elapsed * (this.sparking ? this.emblemRotSpeed * 2.2 : this.emblemRotSpeed);
+    emblemGroup.visible = curS > 0.05;
+
+    // 独立可拆卸白米饭碗挂件（仅 DeepSeek 且开启 ricePersona 时显示，绝不参与判定！）
+    const bowlRig = this.rig.riceBowlRig;
+    if (bowlRig) {
+      const wantShow =
+        this.ricePersonaEnabled &&
+        this.state !== 'ko' &&
+        (this.isMenuShowcase ||
+          this.state === 'win' ||
+          this.riceEatingTimer > 0 ||
+          this.riceBowlShowTimer > 0);
+      bowlRig.group.visible = wantShow;
+      if (wantShow) {
+        // 菜单/胜利/干饭/技能起手端到胸前左手旁，轻盈浮动；热汽向上飘散
+        const bobB = Math.sin(elapsed * 4.2) * 0.035;
+        if (this.state === 'win') {
+          bowlRig.group.position.set(0.28, 0.98 + bobB, 0.36);
+        } else {
+          bowlRig.group.position.set(0.36, 0.94 + bobB, 0.34);
+        }
+        bowlRig.group.rotation.set(0.08, elapsed * 0.4, Math.sin(elapsed * 2.4) * 0.06);
+
+        const posAttr = bowlRig.steamPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+        const baseOff = bowlRig.steamBaseOffsets;
+        const maxSteam = this.deepSeekFormId === 'r' ? 22 : this.deepSeekFormId === 'pro' ? 14 : 8;
+        for (let i = 0; i < posAttr.count; i++) {
+          if (i >= maxSteam) {
+            posAttr.setXYZ(i, 0, -99, 0);
+            continue;
+          }
+          const phase = (elapsed * 0.8 + i * 0.23) % 1;
+          posAttr.setXYZ(
+            i,
+            baseOff[i * 3 + 0] + Math.sin(elapsed * 3 + i) * 0.025,
+            0.20 + phase * 0.34,
+            baseOff[i * 3 + 2] + Math.cos(elapsed * 2.6 + i) * 0.025
+          );
+        }
+        posAttr.needsUpdate = true;
+      }
+    }
+  }
+
+  private buildSkillChips(): HudSkillChip[] {
+    // 1) Claude 四形态技能条
+    const form = this.getFormDef();
+    if (form) {
+      const slotKeys: Record<SkillSlot, string> = {
+        blast1_a: 'L+O',
+        blast1_b: '↑+L+O',
+        blast2_a: 'L+I',
+        blast2_b: '↑+L+I',
+        ultimate: '↓+L+I',
+      };
+      const chips: HudSkillChip[] = form.skills.map((s) => {
+        const cd = this.skillCooldowns[s.id] ?? 0;
+        let cost = '';
+        let ready = cd <= 0;
+        if (s.slot === 'ultimate') {
+          cost = 'SP';
+          ready = ready && this.sparking;
+        } else if (s.cost.blastStock) {
+          cost = `${s.cost.blastStock}珠`;
+          ready = ready && this.blastStock >= s.cost.blastStock && !(s.requirement.notWhileSparking && this.sparking);
+        } else if (s.cost.ki) {
+          const bars = Math.round(s.cost.ki / 100);
+          cost = this.sparking ? `SP` : `${bars}气`;
+          ready = ready && (this.sparking || this.ki >= s.cost.ki);
+        }
+        return {
+          key: slotKeys[s.slot],
+          name: s.nameZh,
+          cost: cd > 0 ? `${Math.ceil(cd)}s` : cost,
+          ready,
+          highlight: s.slot === 'ultimate' && this.sparking,
+          slot: s.slot,
+        };
+      });
+
+      const tx = this.canTransform('next');
+      chips.push({
+        key: 'T / ↓+L+O',
+        name: tx.target ? `变身·${CLAUDE_MOVESET.forms[tx.target as FormId].nameZh}` : '已达终极',
+        cost: tx.target ? `${tx.cost}珠` : '长按降阶',
+        ready: tx.ok,
+        highlight: tx.ok,
+        slot: 'transform',
+      });
+      return chips;
+    }
+
+    // 2) DeepSeek 三阶形态技能条（严格 2+2+1 + 变身！）
+    if (this.isDeepSeek) {
+      const df = getDeepSeekForm(this.deepSeekFormId);
+      const slotMap: Record<typeof DEEPSEEK_SLOT_ORDER[number], SkillSlot> = {
+        blast1_primary: 'blast1_a',
+        blast1_up: 'blast1_b',
+        blast2_primary: 'blast2_a',
+        blast2_up: 'blast2_b',
+        ultimate: 'ultimate',
+      };
+      const stockUnit = this.ricePersonaEnabled ? '饭团' : '珠';
+      const chips: HudSkillChip[] = DEEPSEEK_SLOT_ORDER.map((dsSlot) => {
+        const s = df.skills[dsSlot];
+        const cd = this.skillCooldowns[s.id] ?? 0;
+        let cost = '';
+        let ready = cd <= 0;
+        if (s.isUltimate) {
+          cost = 'SP';
+          ready = ready && this.sparking && this.ki >= s.cost.kiPoints;
+        } else if (s.cost.blastStocks > 0) {
+          cost = `${s.cost.blastStocks}${stockUnit}`;
+          ready = ready && this.blastStock >= s.cost.blastStocks;
+          if (s.instantSparking) {
+            ready = ready && this.ki >= s.instantSparking.minKiBeforeCast;
+          }
+        } else {
+          cost = `${s.cost.kiBars}气`;
+          ready = ready && this.ki >= s.cost.kiPoints;
+        }
+        return {
+          key: s.command.display.replace(/\s+/g, ''),
+          name: s.nameZh,
+          cost: cd > 0 ? `${Math.ceil(cd)}s` : cost,
+          ready,
+          highlight: s.isUltimate && this.sparking,
+          slot: slotMap[dsSlot],
+        };
+      });
+
+      const tx = this.canTransform('next');
+      chips.push({
+        key: 'T / ↓+L+O',
+        name: tx.target ? `升阶·${getDeepSeekForm(tx.target as DeepSeekFormId).nameZh}` : '已达终极 R',
+        cost: tx.target ? `${tx.cost}${stockUnit}` : '长按降阶',
+        ready: tx.ok,
+        highlight: tx.ok,
+        slot: 'transform',
+      });
+      return chips;
+    }
+
+    return [
+      { key: 'L+I', name: this.profile.superName, cost: '2气', ready: this.sparking || this.ki >= 200, slot: 'blast2_a' },
+      { key: '↑+L+I', name: `${this.profile.vanishName}·乱舞`, cost: '2气', ready: this.sparking || this.ki >= 200, slot: 'blast2_b' },
+      { key: '↓+L+I', name: this.profile.ultName, cost: 'SP', ready: this.sparking, highlight: this.sparking, slot: 'ultimate' },
+    ];
+  }
+
+  public getHudState(): FighterHudState {
+    const form = this.getFormDef();
+    const df = this.isDeepSeek ? getDeepSeekForm(this.deepSeekFormId) : null;
+    const badges: string[] = [];
+    if (this.autoDodgeCharges > 0 && this.autoDodgeTimer > 0) badges.push(`残影×${this.autoDodgeCharges}`);
+    if (this.counterType === 'sonnet_sense') badges.push('韵律感知');
+    if (this.counterType === 'fable_retcon') badges.push('故事改写');
+    if (this.tidalBarrierCharges > 0 && this.tidalBarrierTimer > 0) badges.push(`潮汐壁垒×${this.tidalBarrierCharges}`);
+    if (this.cotOverclockTimer > 0) badges.push(`思考链超频 ${this.cotOverclockTimer.toFixed(0)}s`);
+    if (this.causalCounterTimer > 0) badges.push('因果回响');
+    if (this.armorBuffTimer > 0) badges.push(`巨著霸体 ${this.armorBuffTimer.toFixed(0)}s`);
+    if (this.formId === 'sonnet' && this.rhymeStacks > 0) badges.push(`韵×${this.rhymeStacks}`);
+    if (this.markedTimer > 0) badges.push('已标记 +15%');
+    if (this.blindTimer > 0) badges.push('致盲');
+    if (this.timeStopTimer > 0) badges.push('时停');
+    if (this.opusFatigueTimer > 0) badges.push('疲劳');
+    if (this.vanishChaseWindow > 0) badges.push('追击 [J/Shift]!');
+    if (this.riceEatingTimer > 0) badges.push('干饭中🍚');
+
+    let formName = '';
+    let formColor = this.profile.primaryColor;
+    let primaryColor = this.profile.primaryColor;
+    let accentColor = this.profile.accentColor;
+    if (form) {
+      formName = `${form.id.toUpperCase()} · ${form.nameZh}`;
+      formColor = FORM_PRIMARY_HEX[form.id];
+      primaryColor = FORM_PRIMARY_HEX[form.id];
+      accentColor = form.visual.emblem.accent;
+    } else if (df) {
+      formName = `${df.nameZh} · ${df.tierLabelZh}`;
+      formColor = FORM_PRIMARY_HEX[df.id];
+      primaryColor = FORM_PRIMARY_HEX[df.id];
+      accentColor = df.visuals.palette.sonarRingPrimary;
+    }
+
+    return {
+      id: this.profile.id,
+      name: this.profile.name,
+      hp: Math.round(this.hp),
+      maxHp: this.profile.maxHp,
+      hpTrail: Math.round(this.hpTrail),
+      ki: Math.round(this.ki),
+      maxKi: this.maxKi,
+      blastStock: this.blastStock,
+      blastStockProgress: this.blastStockGauge,
+      sparking: this.sparking,
+      sparkingGauge: Math.round(this.sparkingGauge),
+      combo: this.comboCount,
+      comboDamage: this.comboDamage,
+      state: this.state,
+      primaryColor,
+      accentColor,
+      formId: this.formId,
+      formName,
+      formColor,
+      fableTimer: this.fableTimer,
+      rhymeStacks: this.rhymeStacks,
+      statusBadges: badges,
+      skillChips: this.buildSkillChips(),
+    };
+  }
+}

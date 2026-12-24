@@ -1,0 +1,22 @@
+{
+  "name": "sparking-ai-arena",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "convert-models": "node scripts/convert-stl.mjs",
+    "rig-models": "node scripts/rig-and-animate.mjs"
+  },
+  "dependencies": {
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0",
+    "meshoptimizer": "^0.22.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2"
+  }
+}

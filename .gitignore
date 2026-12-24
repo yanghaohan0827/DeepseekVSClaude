@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.vite/
+*.log
+.DS_Store
+Thumbs.db
+
+# 原始未减面高精源文件（体积极大，不上传至 GitHub）
+/*.stl
+/20261224*.glb
+public/models/.static/
