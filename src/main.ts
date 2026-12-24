@@ -66,6 +66,7 @@ let engine: SparkingEngine;
 const hud = new HudView(uiRoot, {
   onSelectPlayer: (id) => engine.selectPlayer(id),
   onSelectMode: (mode) => engine.selectMode(mode),
+  onSelectMap: (mapId) => engine.selectMap(mapId),
   onPreviewForm: (id, form) => engine.setPreviewForm(id, form),
   onStart: () => engine.startBattle(),
   onReturnMenu: () => engine.returnToMenu(),
@@ -81,6 +82,8 @@ const hud = new HudView(uiRoot, {
   onToggleFullscreen: () => {
     toggleFullscreen();
   },
+  onSetTrainingSandbox: (patch) => engine.setTrainingSandbox(patch),
+  onResetBuildings: () => engine.resetArenaBuildings(),
 });
 
 const mobile = new MobileControlsView(mobileRoot, {

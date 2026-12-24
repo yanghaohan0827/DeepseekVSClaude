@@ -22,6 +22,18 @@ export interface RiceBowlRig {
   steamBaseOffsets: Float32Array;
 }
 
+export interface StatusVfxRig {
+  group: THREE.Group;
+  chargeRing: THREE.Mesh;
+  chargeRingMat: THREE.MeshBasicMaterial;
+  breakRing: THREE.Mesh;
+  armorHex: THREE.Mesh;
+  tidalDome: THREE.Mesh;
+  dodgeOrbs: THREE.Mesh[];
+  counterSigil: THREE.Group;
+  overclockRings: THREE.Group;
+}
+
 export interface LoadedFighterRig {
   root: THREE.Group; // 整体位置与朝向
   body: THREE.Group; // 轻量位移/侧倾/震颤增强（主动作由骨骼动画驱动）
@@ -37,6 +49,7 @@ export interface LoadedFighterRig {
   emblemGroup: THREE.Group; // 当前激活的背后能量光环
   formEmblems?: Partial<Record<AnyFormId, THREE.Group>>; // CLAUDE 四形态 / DEEPSEEK 三形态专属背环
   riceBowlRig?: RiceBowlRig; // DeepSeek 独立可拆卸白米饭碗挂件
+  statusVfx: StatusVfxRig; // 常驻 3D Buff / Counter / 蓄力进度 / 碎盾标记
   ghostGeometry: THREE.BufferGeometry; // 供残影复用
 }
 
@@ -82,6 +95,122 @@ function createDragonEmblem(color: string, accent: string): THREE.Group {
   return g;
 }
 
+/** 高精度绘制 Claude 放射星标 Canvas 贴图（coral/amber 圆头不对称 12 芒特征） */
+function makeClaudeStarTexture(tintHex: string, coreHex: string, rayCount: number): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  const cx = 256;
+  const cy = 256;
+
+  // 柔和放射底晕
+  const glow = ctx.createRadialGradient(cx, cy, 12, cx, cy, 220);
+  glow.addColorStop(0, coreHex);
+  glow.addColorStop(0.42, tintHex);
+  glow.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 220, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 标志性圆头放射条纹（带微自然长度差）
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.lineCap = 'round';
+  for (let i = 0; i < rayCount; i++) {
+    const a = (i / rayCount) * Math.PI * 2 + (i % 3) * 0.04;
+    const len = i % 2 === 0 ? 182 : 148;
+    const w = i % 2 === 0 ? 30 : 24;
+    ctx.save();
+    ctx.rotate(a);
+    ctx.strokeStyle = i % 2 === 0 ? coreHex : tintHex;
+    ctx.lineWidth = w;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(len, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+  // 中心圆融核心
+  ctx.fillStyle = coreHex;
+  ctx.beginPath();
+  ctx.arc(0, 0, 42, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/** 高精度绘制 DeepSeek 游弋蓝鲸轮廓徽记 Canvas 贴图 */
+function makeDeepSeekWhaleTexture(bodyHex: string, glowHex: string): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d')!;
+  const cx = 256;
+  const cy = 266;
+
+  // 外围声纳柔光
+  const bg = ctx.createRadialGradient(cx, cy, 18, cx, cy, 215);
+  bg.addColorStop(0, glowHex);
+  bg.addColorStop(0.5, 'rgba(40, 140, 255, 0.35)');
+  bg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = bg;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 215, 0, Math.PI * 2);
+  ctx.fill();
+
+  // 圆润鲸鱼剪影（头部向左下，尾部向右上方翘起）
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = bodyHex;
+  ctx.shadowColor = glowHex;
+  ctx.shadowBlur = 18;
+  ctx.beginPath();
+  ctx.moveTo(-148, 22);
+  ctx.bezierCurveTo(-150, -78, -50, -118, 42, -74);
+  ctx.bezierCurveTo(86, -52, 108, -10, 134, -22);
+  // 上翘鲸尾双叶
+  ctx.bezierCurveTo(148, -68, 178, -92, 198, -66);
+  ctx.bezierCurveTo(176, -34, 162, -16, 158, -4);
+  ctx.bezierCurveTo(186, 14, 196, 48, 172, 62);
+  ctx.bezierCurveTo(146, 52, 134, 24, 118, 20);
+  // 圆润肚腹曲线
+  ctx.bezierCurveTo(72, 92, -46, 114, -124, 66);
+  ctx.bezierCurveTo(-142, 54, -148, 38, -148, 22);
+  ctx.closePath();
+  ctx.fill();
+
+  // 腹侧亮白鳍弧与萌眼高光
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#e8f9ff';
+  ctx.beginPath();
+  ctx.arc(-84, 6, 14, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(232, 249, 255, 0.8)';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(-18, 18, 72, 0.35, 1.55);
+  ctx.stroke();
+
+  // 头顶喷泉水珠星点
+  ctx.fillStyle = glowHex;
+  for (const [px, py, pr] of [[-48, -112, 11], [-22, -138, 15], [10, -122, 9]]) {
+    ctx.beginPath();
+    ctx.arc(px, py, pr, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function createClaudeFormEmblems(): Record<FormId, THREE.Group> {
   const mkMat = (color: string, opacity: number) =>
     new THREE.MeshBasicMaterial({
@@ -93,79 +222,67 @@ function createClaudeFormEmblems(): Record<FormId, THREE.Group> {
       side: THREE.DoubleSide,
     });
 
-  // 1) haiku: 三段 5:7:5 弧 + 四芒星
+  // 1) haiku: 简约暖橙色单环圆圈
   const haiku = new THREE.Group();
-  const hMain = mkMat('#ff6f24', 0.78);
-  const hAcc = mkMat('#ffd466', 0.92);
-  const arcLens = [(5 / 17) * Math.PI * 1.7, (7 / 17) * Math.PI * 1.7, (5 / 17) * Math.PI * 1.7];
-  let startA = 0;
-  for (const len of arcLens) {
-    haiku.add(new THREE.Mesh(new THREE.RingGeometry(0.56, 0.63, 24, 1, startA, len), hMain));
-    startA += len + 0.28;
-  }
-  for (let i = 0; i < 4; i++) {
-    const bar = new THREE.Mesh(new THREE.PlaneGeometry(0.075, 1.15), hAcc);
-    bar.rotation.z = (i * Math.PI) / 4;
-    haiku.add(bar);
-  }
+  haiku.add(new THREE.Mesh(new THREE.RingGeometry(0.60, 0.68, 48), mkMat('#ff7a2b', 0.86)));
+  haiku.add(new THREE.Mesh(new THREE.RingGeometry(0.73, 0.755, 48), mkMat('#ffd480', 0.55)));
   haiku.position.set(0, 1.28, -0.58);
 
-  // 2) sonnet: 14 道光芒日轮
+  // 2) sonnet: 橙圈内逐渐生长出 Claude 标志放射星芒（6 瓣雏形）
   const sonnet = new THREE.Group();
-  const sMain = mkMat('#ffc93c', 0.85);
-  const sAcc = mkMat('#fff6d2', 0.94);
-  for (let i = 0; i < 14; i++) {
-    const ray = new THREE.Mesh(new THREE.PlaneGeometry(0.06, i % 2 === 0 ? 1.55 : 1.18), i % 2 === 0 ? sAcc : sMain);
-    ray.rotation.z = (i * Math.PI) / 7;
-    sonnet.add(ray);
-  }
-  sonnet.add(new THREE.Mesh(new THREE.RingGeometry(0.52, 0.60, 40), sMain));
-  sonnet.add(new THREE.Mesh(new THREE.RingGeometry(0.74, 0.79, 40), sAcc));
-  sonnet.position.set(0, 1.30, -0.58);
+  sonnet.add(new THREE.Mesh(new THREE.RingGeometry(0.68, 0.76, 48), mkMat('#ff9933', 0.88)));
+  const sStarMat = new THREE.MeshBasicMaterial({
+    map: makeClaudeStarTexture('#ff8b2e', '#fff2c2', 6),
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  sonnet.add(new THREE.Mesh(new THREE.PlaneGeometry(1.16, 1.16), sStarMat));
+  sonnet.position.set(0, 1.30, -0.60);
 
-  // 3) opus: 双反向环 + 8 块环绕书板 + 王冠尖刺
+  // 3) opus: 完整 Claude 12 芒标志徽章！
   const opus = new THREE.Group();
-  const oMain = mkMat('#d8361f', 0.88);
-  const oAcc = mkMat('#ffbe3b', 0.95);
-  opus.add(new THREE.Mesh(new THREE.RingGeometry(0.55, 0.65, 48), oMain));
-  opus.add(new THREE.Mesh(new THREE.RingGeometry(0.84, 0.92, 48), oAcc));
-  for (let i = 0; i < 8; i++) {
-    const a = (i * Math.PI) / 4;
-    const tablet = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.24), i % 2 === 0 ? oAcc : oMain);
-    tablet.position.set(Math.cos(a) * 0.78, Math.sin(a) * 0.78, 0);
-    tablet.rotation.z = a;
-    opus.add(tablet);
-  }
-  for (let i = 0; i < 5; i++) {
-    const a = Math.PI * 0.22 + (i - 2) * 0.24;
-    const spike = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.36, 4), oAcc);
-    spike.position.set(Math.cos(a + Math.PI * 0.28) * 0.96, Math.sin(a + Math.PI * 0.28) * 0.96, 0);
-    spike.rotation.z = a - Math.PI * 0.22;
-    opus.add(spike);
-  }
+  const oStarMat = new THREE.MeshBasicMaterial({
+    map: makeClaudeStarTexture('#e85f28', '#ffcf70', 12),
+    transparent: true,
+    opacity: 0.98,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  opus.add(new THREE.Mesh(new THREE.PlaneGeometry(1.58, 1.58), oStarMat));
+  opus.add(new THREE.Mesh(new THREE.RingGeometry(0.78, 0.87, 48), mkMat('#ff6a26', 0.88)));
   opus.position.set(0, 1.32, -0.62);
 
-  // 4) fable: 展开的书 + 6 张环绕书页 + 星座连线环
+  // 4) fable: 完整 Claude 12 芒星标 + 双层星轨细环 + 8 枚漂浮星尘菱晶华丽修饰！
   const fable = new THREE.Group();
-  const fMain = mkMat('#b9a8ff', 0.85);
-  const fAcc = mkMat('#9ff3ff', 0.95);
-  const leftPage = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.56), fAcc);
-  leftPage.position.set(-0.22, 0, 0);
-  leftPage.rotation.y = 0.28;
-  const rightPage = new THREE.Mesh(new THREE.PlaneGeometry(0.46, 0.56), fAcc);
-  rightPage.position.set(0.22, 0, 0);
-  rightPage.rotation.y = -0.28;
-  fable.add(leftPage, rightPage);
-  fable.add(new THREE.Mesh(new THREE.RingGeometry(0.76, 0.80, 6), fMain));
-  fable.add(new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.02, 8, 48), fAcc));
-  for (let i = 0; i < 6; i++) {
-    const a = (i * Math.PI) / 3;
-    const page = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 0.20), i % 2 === 0 ? fMain : fAcc);
-    page.position.set(Math.cos(a) * 0.82, Math.sin(a) * 0.82, 0.04);
-    page.rotation.z = a + 0.3;
-    fable.add(page);
+  const fStarMat = new THREE.MeshBasicMaterial({
+    map: makeClaudeStarTexture('#b88bff', '#fff1d2', 12),
+    transparent: true,
+    opacity: 0.98,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  fable.add(new THREE.Mesh(new THREE.PlaneGeometry(1.66, 1.66), fStarMat));
+  fable.add(new THREE.Mesh(new THREE.RingGeometry(0.84, 0.92, 48), mkMat('#ffd480', 0.92)));
+  const orbit1 = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.022, 8, 56), mkMat('#c5a3ff', 0.92));
+  orbit1.rotation.set(0.58, 0.35, 0.1);
+  const orbit2 = new THREE.Mesh(new THREE.TorusGeometry(1.14, 0.018, 8, 56), mkMat('#9ff3ff', 0.88));
+  orbit2.rotation.set(-0.52, -0.4, 0.25);
+  fable.add(orbit1, orbit2);
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    const gem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.08, 0),
+      mkMat(i % 2 === 0 ? '#ffe6a6' : '#9ff3ff', 0.95)
+    );
+    gem.position.set(Math.cos(a) * 1.06, Math.sin(a) * 1.06, 0.05);
+    fable.add(gem);
   }
-  fable.position.set(0, 1.36, -0.64);
+  fable.position.set(0, 1.36, -0.66);
 
   return { haiku, sonnet, opus, fable };
 }
@@ -181,55 +298,214 @@ function createDeepSeekFormEmblems(): Record<DeepSeekFormId, THREE.Group> {
       side: THREE.DoubleSide,
     });
 
-  // 1) Flash: 1 层高速冰青声纳环
+  // 1) flash: 简约冰蓝色单环圆圈
   const flash = new THREE.Group();
-  const fMain = mkMat('#67e7ff', 0.85);
-  const fAcc = mkMat('#ffffff', 0.9);
-  flash.add(new THREE.Mesh(new THREE.RingGeometry(0.56, 0.62, 40), fMain));
-  flash.add(new THREE.Mesh(new THREE.RingGeometry(0.68, 0.71, 24, 1, 0, Math.PI * 0.6), fAcc));
-  flash.add(new THREE.Mesh(new THREE.RingGeometry(0.68, 0.71, 24, 1, Math.PI, Math.PI * 0.6), fAcc));
+  flash.add(new THREE.Mesh(new THREE.RingGeometry(0.60, 0.68, 48), mkMat('#5cd8ff', 0.88)));
+  flash.add(new THREE.Mesh(new THREE.RingGeometry(0.73, 0.755, 48), mkMat('#ccf7ff', 0.55)));
   flash.position.set(0, 1.28, -0.58);
 
-  // 2) Pro: 2 层钴蓝潮汐轨道环
+  // 2) pro: 原版 DeepSeek 蓝鲸轮廓标志 + 潮汐声纳外环！
   const pro = new THREE.Group();
-  const pMain = mkMat('#2f84e8', 0.85);
-  const pAcc = mkMat('#8be8ff', 0.92);
-  pro.add(new THREE.Mesh(new THREE.RingGeometry(0.50, 0.57, 48), pAcc));
-  pro.add(new THREE.Mesh(new THREE.RingGeometry(0.76, 0.84, 48), pMain));
-  const pOrbit = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.028, 8, 48), pAcc);
-  pOrbit.rotation.set(0.62, 0.35, 0);
-  pro.add(pOrbit);
-  for (let i = 0; i < 4; i++) {
-    const a = (i * Math.PI) / 2;
-    const fin = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.28, 3), pAcc);
-    fin.position.set(Math.cos(a) * 0.95, Math.sin(a) * 0.95, 0);
-    fin.rotation.z = a - Math.PI / 2;
-    pro.add(fin);
-  }
+  const pWhaleMat = new THREE.MeshBasicMaterial({
+    map: makeDeepSeekWhaleTexture('#2c82f2', '#90ecff'),
+    transparent: true,
+    opacity: 0.98,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  pro.add(new THREE.Mesh(new THREE.PlaneGeometry(1.52, 1.52), pWhaleMat));
+  pro.add(new THREE.Mesh(new THREE.RingGeometry(0.76, 0.84, 48), mkMat('#38a8ff', 0.86)));
   pro.position.set(0, 1.30, -0.60);
 
-  // 3) R: 3 层黑紫金缮思考链星环 + 6 枚算力菱晶
+  // 3) r: 原版鲸鱼标志 + 黑金紫曜三层思考链轨道环 + 6 枚算力菱晶华丽修饰版！
   const r = new THREE.Group();
-  const rGold = mkMat('#ffe6a6', 0.95);
-  const rViolet = mkMat('#b994ff', 0.88);
-  const rAbyss = mkMat('#4f38a8', 0.82);
-  r.add(new THREE.Mesh(new THREE.RingGeometry(0.46, 0.53, 48), rGold));
-  r.add(new THREE.Mesh(new THREE.RingGeometry(0.74, 0.81, 6), rViolet));
-  r.add(new THREE.Mesh(new THREE.RingGeometry(0.96, 1.03, 48), rAbyss));
-  const rOrbit1 = new THREE.Mesh(new THREE.TorusGeometry(0.92, 0.024, 8, 48), rGold);
+  const rWhaleMat = new THREE.MeshBasicMaterial({
+    map: makeDeepSeekWhaleTexture('#7b62ff', '#ffe6a6'),
+    transparent: true,
+    opacity: 0.98,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  r.add(new THREE.Mesh(new THREE.PlaneGeometry(1.62, 1.62), rWhaleMat));
+  r.add(new THREE.Mesh(new THREE.RingGeometry(0.80, 0.88, 48), mkMat('#ffe6a6', 0.94)));
+  r.add(new THREE.Mesh(new THREE.RingGeometry(0.98, 1.04, 6), mkMat('#b994ff', 0.82)));
+  const rOrbit1 = new THREE.Mesh(new THREE.TorusGeometry(1.08, 0.024, 8, 56), mkMat('#ffe6a6', 0.92));
   rOrbit1.rotation.set(0.55, 0.42, 0.15);
-  const rOrbit2 = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.02, 8, 48), rViolet);
+  const rOrbit2 = new THREE.Mesh(new THREE.TorusGeometry(1.16, 0.02, 8, 56), mkMat('#b994ff', 0.88));
   rOrbit2.rotation.set(-0.55, 0.38, -0.2);
   r.add(rOrbit1, rOrbit2);
   for (let i = 0; i < 6; i++) {
     const a = (i * Math.PI) / 3;
-    const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.075, 0), i % 2 === 0 ? rGold : rViolet);
-    gem.position.set(Math.cos(a) * 0.99, Math.sin(a) * 0.99, 0.04);
+    const gem = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.085, 0),
+      mkMat(i % 2 === 0 ? '#ffe6a6' : '#8be8ff', 0.96)
+    );
+    gem.position.set(Math.cos(a) * 1.08, Math.sin(a) * 1.08, 0.05);
     r.add(gem);
   }
-  r.position.set(0, 1.34, -0.64);
+  r.position.set(0, 1.35, -0.66);
 
   return { flash, pro, r };
+}
+
+/** 常驻 3D 增幅/反制/蓄力进度/碎盾状态可视化挂件（零碰撞，直观呈现所有 Buff！） */
+function createStatusVfxRig(): StatusVfxRig {
+  const group = new THREE.Group();
+
+  // 1) 3D 蓄力进度环（长按 J）
+  const chargeRingMat = new THREE.MeshBasicMaterial({
+    color: '#67e7ff',
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const chargeRing = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.18, 48), chargeRingMat);
+  chargeRing.rotation.x = -Math.PI / 2;
+  chargeRing.position.y = 0.25;
+  chargeRing.visible = false;
+  group.add(chargeRing);
+
+  // 2) 碎盾裂纹标记环（GUARD BREAK! +20% 增伤期）
+  const breakRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.1, 1.32, 6),
+    new THREE.MeshBasicMaterial({
+      color: '#ff6454',
+      transparent: true,
+      opacity: 0.85,
+      wireframe: false,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  breakRing.position.y = 1.15;
+  breakRing.visible = false;
+  group.add(breakRing);
+
+  // 3) 巨著霸体六边金盾环
+  const armorHex = new THREE.Mesh(
+    new THREE.TorusGeometry(1.38, 0.08, 6, 6),
+    new THREE.MeshBasicMaterial({
+      color: '#ffbe3b',
+      transparent: true,
+      opacity: 0.86,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  armorHex.position.y = 1.15;
+  armorHex.visible = false;
+  group.add(armorHex);
+
+  // 4) 潮汐壁垒声纳护盾球
+  const tidalDome = new THREE.Mesh(
+    new THREE.SphereGeometry(1.62, 18, 14),
+    new THREE.MeshBasicMaterial({
+      color: '#46c6ff',
+      transparent: true,
+      opacity: 0.22,
+      wireframe: false,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  tidalDome.position.y = 1.15;
+  tidalDome.visible = false;
+  group.add(tidalDome);
+
+  // 5) 残影自动闪避羽点（最多 5 颗）
+  const dodgeOrbs: THREE.Mesh[] = [];
+  for (let i = 0; i < 5; i++) {
+    const orb = new THREE.Mesh(
+      new THREE.OctahedronGeometry(0.14, 0),
+      new THREE.MeshBasicMaterial({
+        color: '#ffe8a3',
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    orb.visible = false;
+    group.add(orb);
+    dodgeOrbs.push(orb);
+  }
+
+  // 6) 反制架势紫/金法阵（韵律感知 / 故事改写 / 因果回响）
+  const counterSigil = new THREE.Group();
+  const sigilRing = new THREE.Mesh(
+    new THREE.RingGeometry(1.05, 1.16, 4),
+    new THREE.MeshBasicMaterial({
+      color: '#c88aff',
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  const sigilInner = new THREE.Mesh(
+    new THREE.RingGeometry(0.75, 0.84, 4),
+    new THREE.MeshBasicMaterial({
+      color: '#ffe6a6',
+      transparent: true,
+      opacity: 0.88,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    })
+  );
+  sigilInner.rotation.z = Math.PI / 4;
+  counterSigil.add(sigilRing, sigilInner);
+  counterSigil.position.set(0, 1.15, 0.35);
+  counterSigil.visible = false;
+  group.add(counterSigil);
+
+  // 7) 思考链超频 / 高温过载双螺旋数据流光环
+  const overclockRings = new THREE.Group();
+  const oc1 = new THREE.Mesh(
+    new THREE.TorusGeometry(1.26, 0.032, 6, 36),
+    new THREE.MeshBasicMaterial({
+      color: '#b994ff',
+      transparent: true,
+      opacity: 0.82,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  oc1.rotation.set(0.72, 0.2, 0);
+  const oc2 = new THREE.Mesh(
+    new THREE.TorusGeometry(1.38, 0.028, 6, 36),
+    new THREE.MeshBasicMaterial({
+      color: '#ffe6a6',
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  oc2.rotation.set(-0.68, -0.3, 0);
+  overclockRings.add(oc1, oc2);
+  overclockRings.position.y = 1.18;
+  overclockRings.visible = false;
+  group.add(overclockRings);
+
+  return {
+    group,
+    chargeRing,
+    chargeRingMat,
+    breakRing,
+    armorHex,
+    tidalDome,
+    dodgeOrbs,
+    counterSigil,
+    overclockRings,
+  };
 }
 
 /** 独立可拆卸白米饭碗挂件（不改本体 SkinnedMesh / 无碰撞 / 可随 ricePersona 一键关闭） */
@@ -487,6 +763,9 @@ export async function loadFighterRig(
     body.add(emblemGroup);
   }
 
+  const statusVfx = createStatusVfxRig();
+  root.add(statusVfx.group);
+
   return {
     root,
     body,
@@ -502,6 +781,7 @@ export async function loadFighterRig(
     emblemGroup,
     formEmblems,
     riceBowlRig,
+    statusVfx,
     ghostGeometry: geometry,
   };
 }

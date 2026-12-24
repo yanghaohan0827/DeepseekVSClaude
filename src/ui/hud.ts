@@ -17,12 +17,16 @@ import {
 } from '../game/keyBindings';
 import {
   FIGHTER_PROFILES,
+  MAP_PROFILES,
   type AnyFormId,
   type FighterHudState,
   type FighterId,
   type GameMode,
   type HudSnapshot,
+  type MapId,
   type MobileControlsMode,
+  type TrainingAiPreset,
+  type TrainingSandbox,
 } from '../game/types';
 
 export type MenuPage = 'title' | 'home' | 'mode' | 'select' | 'movelist' | 'settings';
@@ -30,6 +34,7 @@ export type MenuPage = 'title' | 'home' | 'mode' | 'select' | 'movelist' | 'sett
 export interface HudActions {
   onSelectPlayer: (id: FighterId) => void;
   onSelectMode: (mode: GameMode) => void;
+  onSelectMap: (mapId: MapId) => void;
   onPreviewForm: (id: FighterId, form: AnyFormId) => void;
   onStart: () => void;
   onReturnMenu: () => void;
@@ -43,6 +48,8 @@ export interface HudActions {
   onResetTouchLayout: () => void;
   onSetSuspendKeys: (suspend: boolean) => void;
   onToggleFullscreen: () => void;
+  onSetTrainingSandbox: (patch: Partial<TrainingSandbox>) => void;
+  onResetBuildings: () => void;
 }
 
 const CLAUDE_FORM_ORDER: FormId[] = ['haiku', 'sonnet', 'opus', 'fable'];
@@ -162,6 +169,8 @@ export class HudView {
 
     const timerEl = this.root.querySelector('#hud-timer');
     if (timerEl) timerEl.textContent = String(snap.timer).padStart(3, '0');
+    const destEl = this.root.querySelector('#hud-destruct');
+    if (destEl) destEl.textContent = `💥 ${snap.destructionPct}%`;
 
     // 连击显示
     this.updateCombo('p-combo', snap.player);
@@ -233,14 +242,41 @@ export class HudView {
       }
     }
 
-    // KO 结算面板
+    // 同步训练场沙盒快捷栏状态
+    const sbWrap = this.root.querySelector('#sandbox-wrap');
+    if (sbWrap && snap.mode === 'training') {
+      sbWrap.querySelector('#sb-tok')?.classList.toggle('active', snap.trainingSandbox.infiniteTokens);
+      sbWrap.querySelector('#sb-sp')?.classList.toggle('active', snap.trainingSandbox.infiniteSparking);
+      sbWrap.querySelectorAll('.sb-ai-btn').forEach((btn) => {
+        btn.classList.toggle('active', (btn as HTMLElement).dataset.ai === snap.trainingSandbox.aiPreset);
+      });
+    }
+
+    // KO 结算面板（含 AI Benchmark 评级报告！）
     const koWrap = this.root.querySelector('#ko-wrap') as HTMLElement | null;
     if (koWrap) {
       if (snap.phase === 'ko' && snap.winner) {
         if (!koWrap.querySelector('.ko-panel')) {
           const wp = FIGHTER_PROFILES[snap.winner];
+          const st = snap.battleStats;
+          const statsHtml = st
+            ? `
+            <div class="bm-card">
+              <div class="bm-grade grade-${st.grade}">${st.grade}</div>
+              <div class="bm-grid">
+                <div><span>最高连击</span><b>${st.maxCombo}</b></div>
+                <div><span>破防碎盾</span><b>${st.guardBreaks}</b></div>
+                <div><span>弹反/拍飞</span><b>${st.reflects}/${st.deflects}</b></div>
+                <div><span>拆毁建筑</span><b>${st.buildingsDestroyed}</b></div>
+                <div><span>总输出伤害</span><b>${st.damageDealt}</b></div>
+                <div><span>评级基准</span><b>BT3·AI</b></div>
+              </div>
+            </div>
+            `
+            : '';
           koWrap.innerHTML = `
             <div class="ko-panel">
+              ${statsHtml}
               <div class="ko-quote">${wp.name}：${wp.winQuote}</div>
               <div class="ko-btns">
                 <button class="bt3-primary-btn" id="btn-rematch">再来一局</button>
@@ -464,6 +500,16 @@ export class HudView {
         </div>
 
         <div class="sel-bottom">
+          <div class="map-row">
+            ${(['wasteland', 'cybercity', 'sanctuary'] as MapId[])
+              .map((mid) => {
+                const mp = MAP_PROFILES[mid];
+                return `<button class="map-pill ${snap.mapId === mid ? 'active' : ''}" data-map="${mid}" style="--mp-col:${mp.accent}">
+                  <strong>${mp.name}</strong><small>${mp.subtitle}</small>
+                </button>`;
+              })
+              .join('')}
+          </div>
           <div class="roster-row">${rosterHtml}</div>
           <button class="bt3-primary-btn start-big" id="btn-start">▶ 确认出战</button>
         </div>
@@ -492,6 +538,13 @@ export class HudView {
         const fid = el.dataset.form as AnyFormId;
         this.actions.onPreviewForm(cid, fid);
         this.root.querySelectorAll('.form-tab').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+    this.root.querySelectorAll('.map-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mid = (btn as HTMLElement).dataset.map as MapId;
+        this.actions.onSelectMap(mid);
+        this.root.querySelectorAll('.map-pill').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
     this.root.querySelector('#btn-start')?.addEventListener('click', () => this.actions.onStart());
@@ -868,8 +921,10 @@ export class HudView {
             ${[0, 1, 2, 3, 4].map((i) => `<span class="stock-orb" id="${prefix}-orb-${i}"></span>`).join('')}
           </div>
           <div class="stock-prog"><div class="stock-prog-fill" id="${prefix}-stock-prog"></div></div>
+          <span class="temp-pill" id="${prefix}-temp" style="display:none;">TEMP 0%</span>
           <div class="status-badges" id="${prefix}-badges"></div>
         </div>
+        <div class="buff-bars" id="${prefix}-buffs"></div>
       </div>
     `;
 
@@ -883,10 +938,23 @@ export class HudView {
         <div class="timer-box">
           <span class="timer-label">TIME</span>
           <span class="timer-val" id="hud-timer">${snap.timer}</span>
+          <span class="timer-sub" id="hud-destruct">💥 0%</span>
         </div>
 
         ${renderFighterBlock('e', eProf, snap.mode === 'training' ? '木桩' : 'CPU', 'enemy')}
       </div>
+
+      ${snap.mode === 'training' ? `
+        <div class="sandbox-bar" id="sandbox-wrap">
+          <button class="sb-btn" id="sb-tok">∞Token</button>
+          <button class="sb-btn" id="sb-sp">∞SP</button>
+          <button class="sb-btn" id="sb-rst">重置建筑</button>
+          <button class="sb-btn sb-ai-btn" data-ai="dummy">木桩</button>
+          <button class="sb-btn sb-ai-btn" data-ai="blast">气弹</button>
+          <button class="sb-btn sb-ai-btn" data-ai="guard">防御</button>
+          <button class="sb-btn sb-ai-btn" data-ai="aggressive">激战</button>
+        </div>
+      ` : ''}
 
       <div class="combo-badge" id="p-combo" style="display:none;">
         <div class="combo-num">0</div>
@@ -913,6 +981,18 @@ export class HudView {
     `;
 
     this.root.querySelector('#btn-fs')?.addEventListener('click', () => this.actions.onToggleFullscreen());
+    this.root.querySelector('#sb-tok')?.addEventListener('click', () => {
+      if (this.latestSnap) this.actions.onSetTrainingSandbox({ infiniteTokens: !this.latestSnap.trainingSandbox.infiniteTokens });
+    });
+    this.root.querySelector('#sb-sp')?.addEventListener('click', () => {
+      if (this.latestSnap) this.actions.onSetTrainingSandbox({ infiniteSparking: !this.latestSnap.trainingSandbox.infiniteSparking });
+    });
+    this.root.querySelector('#sb-rst')?.addEventListener('click', () => this.actions.onResetBuildings());
+    this.root.querySelectorAll('.sb-ai-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.actions.onSetTrainingSandbox({ aiPreset: (btn as HTMLElement).dataset.ai as TrainingAiPreset });
+      });
+    });
     this.root.querySelector('#btn-pause')?.addEventListener('click', () => {
       if (this.pausedOverlayOpen) {
         this.closePauseOverlay();
@@ -1035,18 +1115,40 @@ export class HudView {
       kiLabel.textContent = st.sparking ? `SP ${st.sparkingGauge}%` : `${tag} ${(st.ki / 100).toFixed(1)}`;
     }
 
-    // 气珠槽（DeepSeek 开启白米饭皮肤时显示为饭团样式！）
+    // Token / 饭团槽（DeepSeek 开启白米饭皮肤为饭团；其余 AI 角色为科技感 Token 芯片！）
     const useRiceOrb = st.id === 'deepseek' && riceEnabled;
     for (let i = 0; i < 5; i++) {
       const orb = this.root.querySelector(`#${prefix}-orb-${i}`);
       if (orb) {
         orb.classList.toggle('filled', i < st.blastStock);
         orb.classList.toggle('rice', useRiceOrb);
+        orb.classList.toggle('token-chip', !useRiceOrb);
       }
     }
     const prog = this.root.querySelector(`#${prefix}-stock-prog`) as HTMLElement | null;
     if (prog) {
-      prog.style.width = st.blastStock >= 5 ? '100%' : `${Math.round(st.blastStockProgress * 100)}%`;
+      prog.style.width = `${Math.max(0, Math.min(100, Math.round(st.blastStockProgress * 100)))}%`;
+      prog.classList.toggle('draining', st.tokenDrainRate < 0);
+    }
+
+    const tempEl = this.root.querySelector(`#${prefix}-temp`) as HTMLElement | null;
+    if (tempEl) {
+      if (st.temperature >= 12 || st.overheated) {
+        tempEl.style.display = 'inline-block';
+        tempEl.textContent = st.overheated ? '过载!' : `T${st.temperature}%`;
+        tempEl.classList.toggle('hot', st.temperature >= 75 || st.overheated);
+      } else {
+        tempEl.style.display = 'none';
+      }
+    }
+
+    const buffsEl = this.root.querySelector(`#${prefix}-buffs`);
+    if (buffsEl) {
+      buffsEl.innerHTML = st.buffBars
+        .map(
+          (bb) => `<div class="buff-bar"><span class="bb-lbl">${bb.label}</span><div class="bb-track"><div class="bb-fill" style="width:${Math.max(0, Math.min(100, Math.round(bb.pct)))}%;background:${bb.color}"></div></div></div>`
+        )
+        .join('');
     }
 
     const badgesEl = this.root.querySelector(`#${prefix}-badges`);

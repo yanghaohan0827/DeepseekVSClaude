@@ -1908,7 +1908,7 @@
             "total": 80
           },
           "damage": {
-            "total": 192,
+            "total": 168,
             "hits": 8,
             "mode": "scaled",
             "chipRatio": 0.1
@@ -2010,7 +2010,7 @@
             "hitstopFrames": 6
           },
           "damage": {
-            "total": 440,
+            "total": 320,
             "hits": 16,
             "perHit": [
               22,
@@ -3130,7 +3130,7 @@
           "cost": {
             "kiPoints": 0,
             "kiBars": 0,
-            "blastStocks": 2,
+            "blastStocks": 3,
             "requiresSparking": false,
             "endsSparkingOnCast": false
           },
@@ -3333,7 +3333,7 @@
             "total": 92
           },
           "damage": {
-            "total": 280,
+            "total": 230,
             "hits": 7,
             "mode": "scaled",
             "chipRatio": 0.15
@@ -3433,7 +3433,7 @@
             "total": 92
           },
           "damage": {
-            "total": 310,
+            "total": 245,
             "hits": 9,
             "perHit": [
               30,
@@ -3546,7 +3546,7 @@
             "hitstopFrames": 8
           },
           "damage": {
-            "total": 540,
+            "total": 405,
             "hits": 9,
             "mode": "fixed",
             "chipRatio": 0
@@ -4898,7 +4898,7 @@
             "total": 92
           },
           "damage": {
-            "total": 330,
+            "total": 285,
             "hits": 1,
             "mode": "scaled",
             "chipRatio": 0.25,
@@ -5013,7 +5013,7 @@
             "total": 122
           },
           "damage": {
-            "total": 300,
+            "total": 265,
             "hits": 5,
             "mode": "scaled",
             "chipRatio": 0.2
@@ -5116,7 +5116,7 @@
             "hitstopFrames": 10
           },
           "damage": {
-            "total": 660,
+            "total": 425,
             "hits": 12,
             "mode": "fixed",
             "chipRatio": 0

@@ -45,14 +45,18 @@ export function tryCastClaudeSkill(
   if (skill.requirement.notWhileSparking && self.sparking) return false;
 
   // 扣费
+  const stockUnit = self.tokenUnit;
   if (skill.slot === 'ultimate') {
     self.sparking = false;
     self.sparkingGauge = 0;
     self.ki = skill.cost.kiAfterUse ?? 100;
+    if (self.addTemperature(34) && host.isPlayer(self)) {
+      host.showBanner('高温过载!', 'Temp 100% · 攻击 +15% / 承伤 +10%', '#ff6454', 1.1);
+    }
   } else if (skill.cost.blastStock) {
     if (self.blastStock < skill.cost.blastStock) {
       if (host.isPlayer(self)) {
-        host.showBanner('气珠不足', `${skill.nameZh} 需要 ${skill.cost.blastStock} 颗气珠`, '#80c8ff', 0.85);
+        host.showBanner(`${stockUnit}不足`, `${skill.nameZh} 需要 ${skill.cost.blastStock} ${stockUnit}`, '#80c8ff', 0.85);
       }
       return false;
     }
@@ -68,6 +72,9 @@ export function tryCastClaudeSkill(
         host.showBanner('气力不足', `${skill.nameZh} 需要 ${Math.round(skill.cost.ki / 100)} 格气`, '#ffbe55', 0.85);
       }
       return false;
+    }
+    if (self.addTemperature(22) && host.isPlayer(self)) {
+      host.showBanner('高温过载!', 'Temp 100% · 攻击 +15% / 承伤 +10%', '#ff6454', 1.1);
     }
   }
 
@@ -299,11 +306,11 @@ export function tryCastClaudeSkill(
       host.schedule(0.95, self.profile.id, () => {
         const origin = self.pos.clone().add(new THREE.Vector3(0, 5.2, 0));
         const dir = foe.chestPos.clone().sub(origin).normalize();
-        host.effects.spawnKiBlast(self.profile.id, origin, dir, '#d8361f', '#fff3c4', 420 * self.getProration(true), {
-          speed: 22,
+        host.effects.spawnKiBlast(self.profile.id, origin, dir, '#d8361f', '#fff3c4', 475 * self.getProration(true), {
+          speed: 29,
           radius: 4.5,
-          life: 5.0,
-          homingDegPerSec: 25,
+          life: 5.5,
+          homingDegPerSec: 32,
           pierce: true,
           causesHitstun: true,
           perceptionDeflectable: false,
@@ -496,14 +503,14 @@ function fireRushSkill(self: Fighter, foe: Fighter, skill: SkillDef, host: Skill
   const totalDmg = (skill.hit?.totalDamage ?? 165) * self.getProration(true);
 
   self.state = 'rush_cinematic';
-  self.stateTimer = 1.15;
-  self.invulnTimer = Math.max(self.invulnTimer, 0.95);
+  self.stateTimer = 1.45;
+  self.invulnTimer = Math.max(self.invulnTimer, 1.25);
   self.activeRush = {
     skillId: skill.id,
     elapsed: 0,
-    maxDuration: Math.max(0.92, startupSec + 0.72),
-    speed: skill.id === 'SONNET_ULT_COUPLET' ? 62 : skill.id === 'HAIKU_B2_RUSH' ? 58 : 54,
-    hitRadius: 3.4,
+    maxDuration: Math.max(1.18, startupSec + 0.96),
+    speed: skill.id === 'SONNET_ULT_COUPLET' ? 68 : skill.id === 'HAIKU_B2_RUSH' ? 64 : 60,
+    hitRadius: 3.8,
     isUlt: skill.slot === 'ultimate',
     guardCrush,
     totalHits,

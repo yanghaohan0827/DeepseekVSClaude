@@ -61,6 +61,11 @@ export function tryCastDeepSeekSkill(
     self.sparking = false;
     self.sparkingGauge = 0;
   }
+  if (skill.cost.kiPoints > 0 || skill.isUltimate) {
+    if (self.addTemperature(skill.isUltimate ? 34 : 22) && host.isPlayer(self)) {
+      host.showBanner('高温过载!', 'Temp 100% · 攻击 +15% / 承伤 +10%', '#ff6454', 1.1);
+    }
+  }
   if (skill.cooldownMs > 0) {
     self.skillCooldowns[skill.id] = skill.cooldownMs / 1000;
   }
@@ -244,10 +249,10 @@ export function tryCastDeepSeekSkill(
         host.sound.playExplosion();
         host.shake(0.75);
         host.effects.spawnKiBlast(self.profile.id, origin, dir, '#7c5cff', '#140b2e', skill.damage.total, {
-          speed: 22,
+          speed: 29,
           radius: 2.35,
-          life: 3.4,
-          homingDegPerSec: 45,
+          life: 4.5,
+          homingDegPerSec: 52,
           pierce: false,
           causesHitstun: true,
           isEnergyBall: true,
@@ -327,7 +332,7 @@ export function tryCastDeepSeekSkill(
 
         if (foe.pos.distanceTo(center) <= radius + 2.8) {
           const push = foe.pos.clone().sub(self.pos).setY(0).normalize().multiplyScalar(32).add(new THREE.Vector3(0, 14, 0));
-          const res = foe.takeDamage(skill.damage.total * self.getEffectiveStats().attackMul, 1.05, push, {
+          const res = foe.takeDamage(skill.damage.total * self.getProration(true), 1.05, push, {
             guardable: false,
             isHeavyOrSkill: true,
             isSkill: true,
@@ -399,14 +404,14 @@ function fireDeepSeekRush(self: Fighter, foe: Fighter, skill: DeepSeekSkillJson,
   const hits = skill.rush?.hitCount ?? (isUlt ? 10 : 7);
 
   self.state = 'rush_cinematic';
-  self.stateTimer = 1.2;
-  self.invulnTimer = Math.max(self.invulnTimer, 1.0);
+  self.stateTimer = 1.45;
+  self.invulnTimer = Math.max(self.invulnTimer, 1.25);
   self.activeRush = {
     skillId: skill.id,
     elapsed: 0,
-    maxDuration: isUlt ? 1.15 : 1.0,
-    speed: isUlt ? 64 : 58,
-    hitRadius: 3.6,
+    maxDuration: isUlt ? 1.3 : 1.18,
+    speed: isUlt ? 68 : 62,
+    hitRadius: 3.8,
     isUlt,
     guardCrush: false,
     totalHits: hits,

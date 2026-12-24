@@ -1,5 +1,5 @@
 import type { Fighter, FighterInput } from './fighter';
-import type { GameMode } from './types';
+import type { GameMode, TrainingAiPreset } from './types';
 
 function emptyInput(): FighterInput {
   return {
@@ -41,13 +41,33 @@ export class FighterAI {
   private attackTick = 0;
   private blastTick = 0;
 
-  public computeInput(self: Fighter, target: Fighter, dt: number, mode: GameMode): FighterInput {
+  public computeInput(
+    self: Fighter,
+    target: Fighter,
+    dt: number,
+    mode: GameMode,
+    trainingPreset: TrainingAiPreset = 'dummy'
+  ): FighterInput {
     const inp = emptyInput();
     if (mode === 'training') {
-      return inp;
+      if (trainingPreset === 'dummy') return inp;
+      if (trainingPreset === 'guard') {
+        inp.guard = true;
+        return inp;
+      }
+      if (trainingPreset === 'blast') {
+        this.blastTick -= dt;
+        if (this.blastTick <= 0 && (self.ki > 20 || self.sparking)) {
+          inp.blastPressed = true;
+          inp.blastReleased = true;
+          this.blastTick = 0.72;
+        }
+        return inp;
+      }
+      // 'aggressive' 继续往下走正常攻击 AI 逻辑
     }
 
-    const hard = mode === 'hard';
+    const hard = mode === 'hard' || (mode === 'training' && trainingPreset === 'aggressive');
     const dist = self.pos.distanceTo(target.pos);
     const dy = target.pos.y - self.pos.y;
 

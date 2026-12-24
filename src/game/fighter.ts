@@ -137,6 +137,8 @@ export class Fighter {
   public perceptionTimer = 0;
   public invulnTimer = 0;
   public superArmorTimer = 0;
+  public temperature = 0; // 0..100 模型温度/过载值
+  public overheatedTimer = 0; // 高温过载倒计时
   public skillCooldowns: Record<string, number> = {};
 
   // 战斗动作状态
@@ -235,6 +237,10 @@ export class Fighter {
         s.attackMul *= 1.1;
         s.kiDrainPerSec *= 2;
       }
+      if (this.overheatedTimer > 0) {
+        s.attackMul *= 1.15;
+        s.damageTakenMul *= 1.1;
+      }
       if (this.formId === 'sonnet' && this.rhymeStacks > 0) {
         s.attackMul *= 1 + this.rhymeStacks * 0.04;
       }
@@ -254,9 +260,10 @@ export class Fighter {
       const r = df.combat.ratiosRelativeToPro;
       const slowMul = this.slowTimer > 0 ? 0.55 : 1.0;
       const cot = this.cotOverclockTimer > 0;
+      const oh = this.overheatedTimer > 0;
       return {
-        attackMul: r.damageOutput * (cot ? 1.1 : 1.0),
-        damageTakenMul: df.combat.damageTakenMul * (cot ? 0.92 : 1.0),
+        attackMul: r.damageOutput * (cot ? 1.1 : 1.0) * (oh ? 1.15 : 1.0),
+        damageTakenMul: df.combat.damageTakenMul * (cot ? 0.92 : 1.0) * (oh ? 1.1 : 1.0),
         moveSpeed: df.movement.freeRunSpeedMps * 1.55 * slowMul * (cot ? 1.1 : 1.0),
         dashSpeed: df.movement.dragonDash.speedMps * 1.12 * slowMul * (cot ? 1.1 : 1.0),
         kiChargeMul: (df.combat.kiChargePerSec / 60) * (cot ? 1.2 : 1.0),
@@ -528,6 +535,8 @@ export class Fighter {
     this.perceptionTimer = 0;
     this.invulnTimer = 0;
     this.superArmorTimer = 0;
+    this.temperature = 0;
+    this.overheatedTimer = 0;
     this.skillCooldowns = {};
 
     this.state = 'idle';
@@ -592,6 +601,8 @@ export class Fighter {
       this.state === 'hitstun' ||
       this.state === 'guard_broken' ||
       this.state === 'knockback' ||
+      this.state === 'knockdown' ||
+      this.state === 'getup' ||
       this.state === 'time_stopped' ||
       this.state === 'transform' ||
       this.state === 'skill_cast' ||
@@ -627,7 +638,65 @@ export class Fighter {
 
   public addBlastStock(amount: number): void {
     this.blastStock = Math.max(0, Math.min(5, this.blastStock + amount));
-    if (this.blastStock >= 5) this.blastStockGauge = 0;
+    if (this.blastStock >= 5) this.blastStockGauge = 1;
+  }
+
+  /** 主动增加 Token / 饭团进度（命中对手与聚气时调用） */
+  public addTokenProgress(delta: number): void {
+    if (this.blastStock >= 5) {
+      this.blastStockGauge = 1;
+      return;
+    }
+    this.blastStockGauge += delta;
+    while (this.blastStockGauge >= 1 && this.blastStock < 5) {
+      this.blastStockGauge -= 1;
+      this.addBlastStock(1);
+    }
+  }
+
+  /** 获取当前形态 Token/饭团变化率（正数=恢复/s，负数=变身缓减/s） */
+  public getTokenDrainRate(): number {
+    switch (this.formId) {
+      case 'sonnet':
+        return -0.025; // ~40s / 1 Token
+      case 'opus':
+        return -0.055; // ~18s / 1 Token
+      case 'fable':
+        return -0.09; // ~11s / 1 Token
+      case 'pro':
+        return -0.03; // ~33s / 1 饭团
+      case 'r':
+        return -0.065; // ~15s / 1 饭团
+      default:
+        return 1 / 12; // 常态每 12s 自动恢复 1 颗
+    }
+  }
+
+  /** 推高模型温度（释放高耗技时调用，满 100 进入高温过载：攻击+15%、承伤+10%） */
+  public addTemperature(amount: number): boolean {
+    if (this.overheatedTimer > 0) return false;
+    this.temperature = Math.min(100, this.temperature + amount);
+    if (this.temperature >= 100) {
+      this.overheatedTimer = 6.0;
+      return true;
+    }
+    return false;
+  }
+
+  public get tokenUnit(): string {
+    return this.isDeepSeek && this.ricePersonaEnabled ? '饭团' : 'Token';
+  }
+
+  public isTransformed(): boolean {
+    if (this.isClaude) return this.formId !== null && this.formId !== 'haiku';
+    if (this.isDeepSeek) return this.formId !== null && this.formId !== 'flash';
+    return false;
+  }
+
+  public getBaseFormId(): AnyFormId | null {
+    if (this.isClaude) return 'haiku';
+    if (this.isDeepSeek) return 'flash';
+    return null;
   }
 
   public spendBlastStock(amount: number): boolean {
@@ -683,14 +752,16 @@ export class Fighter {
       isHeavyOrSkill?: boolean;
       isSkill?: boolean;
     }
-  ): { dealt: number; guarded: boolean; guardBroken: boolean } {
+  ): { dealt: number; guarded: boolean; guardBroken: boolean; emptyKiDevolved: boolean } {
     if (this.state === 'ko' || this.invulnTimer > 0) {
-      return { dealt: 0, guarded: false, guardBroken: false };
+      return { dealt: 0, guarded: false, guardBroken: false, emptyKiDevolved: false };
     }
 
     const stats = this.getEffectiveStats();
     let mult = stats.damageTakenMul;
     if (this.timeStopTimer > 0) mult *= 0.7;
+    // 破防（GUARD BREAK!）期间额外 +20% 承伤加成！
+    if (this.state === 'guard_broken') mult *= 1.2;
     if (opts?.isSkill && this.markedTimer > 0) {
       mult *= 1.15;
       this.markedTimer = 0;
@@ -706,10 +777,10 @@ export class Fighter {
       this.hp = Math.max(0, this.hp - finalDmg);
       this.hitFlash = 1.0;
       this.state = 'guard_broken';
-      this.stateTimer = Math.max(0.75, stunSec);
+      this.stateTimer = Math.max(1.15, stunSec);
       this.accumulateStockFromDamage(finalDmg);
       if (this.hp <= 0) this.triggerKO(knockVel);
-      return { dealt: finalDmg, guarded: false, guardBroken: true };
+      return { dealt: finalDmg, guarded: false, guardBroken: true, emptyKiDevolved: false };
     }
 
     const finalDmg = guarded ? dmg * mult * chipRatio : dmg * mult;
@@ -720,6 +791,17 @@ export class Fighter {
     }
     this.accumulateStockFromDamage(finalDmg);
 
+    // 空蓝受击强制降回最低形态！
+    let emptyKiDevolved = false;
+    if (!guarded && finalDmg > 0 && this.isTransformed() && this.ki <= 0.1 && !this.sparking) {
+      const baseForm = this.getBaseFormId();
+      if (baseForm) {
+        this.setForm(baseForm);
+        this.transformCooldown = 2.0;
+        emptyKiDevolved = true;
+      }
+    }
+
     // 时停累计 120 伤提前解冻
     if (this.timeStopTimer > 0) {
       this.timeStopDamageTaken += finalDmg;
@@ -729,7 +811,7 @@ export class Fighter {
         this.stateTimer = 0.25;
       }
       if (this.hp <= 0) this.triggerKO(knockVel);
-      return { dealt: finalDmg, guarded: false, guardBroken: false };
+      return { dealt: finalDmg, guarded: false, guardBroken: false, emptyKiDevolved };
     }
 
     if (!guarded) {
@@ -738,7 +820,7 @@ export class Fighter {
         if (knockVel) {
           this.vel.copy(knockVel).multiplyScalar(stats.knockbackTakenMul);
           this.state = 'knockback';
-          this.stateTimer = Math.max(0.45, stunSec);
+          this.stateTimer = Math.max(0.55, stunSec);
         } else if (
           this.state !== 'super_fire' &&
           this.state !== 'ult_fire' &&
@@ -756,7 +838,7 @@ export class Fighter {
       this.vel.addScaledVector(knockVel, 0.22);
     }
 
-    return { dealt: finalDmg, guarded, guardBroken: false };
+    return { dealt: finalDmg, guarded, guardBroken: false, emptyKiDevolved };
   }
 
   private triggerKO(knockVel: THREE.Vector3 | null): void {
@@ -858,8 +940,8 @@ export class Fighter {
     return { ok: true, target: nextForm, cost: 2 };
   }
 
-  public updateTimers(dt: number): { autoRevertTo: FormId | null; reason: string } {
-    let autoRevertTo: FormId | null = null;
+  public updateTimers(dt: number, infiniteTokens = false, infiniteSparking = false): { autoRevertTo: AnyFormId | null; reason: string } {
+    let autoRevertTo: AnyFormId | null = null;
     let reason = '';
 
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
@@ -921,6 +1003,14 @@ export class Fighter {
     }
     this.cotOverclockTimer = Math.max(0, this.cotOverclockTimer - dt);
     this.causalCounterTimer = Math.max(0, this.causalCounterTimer - dt);
+
+    // 模型温度自然冷却 / 高温过载倒计时
+    if (this.overheatedTimer > 0) {
+      this.overheatedTimer = Math.max(0, this.overheatedTimer - dt);
+      this.temperature = (this.overheatedTimer / 6.0) * 100;
+    } else if (this.temperature > 0) {
+      this.temperature = Math.max(0, this.temperature - dt * 5.8);
+    }
     this.riceBowlShowTimer = Math.max(0, this.riceBowlShowTimer - dt);
     this.riceEatingTimer = Math.max(0, this.riceEatingTimer - dt);
     // 待机干饭触发（仅非受击/非锁定 idle 且开启 ricePersona）
@@ -958,22 +1048,54 @@ export class Fighter {
       this.hpTrail = this.hp;
     }
 
-    // 气珠自然回复（每 15s +1 颗 × 形态倍率）
+    // Token / 饭团生态：常态缓慢恢复；变身档位持续缓减（越高阶烧得越快），归零强制降回最低常态！
     const stats = this.getEffectiveStats();
-    if (this.state !== 'ko' && this.blastStock < 5 && stats.blastStockRegenMul > 0) {
-      this.blastStockGauge += (dt / 15) * stats.blastStockRegenMul;
-      if (this.blastStockGauge >= 1) {
-        this.blastStockGauge -= 1;
-        this.addBlastStock(1);
+    const rate = this.getTokenDrainRate();
+    if (this.state !== 'ko' && this.state !== 'transform') {
+      if (infiniteTokens) {
+        this.blastStock = 5;
+        this.blastStockGauge = 1;
+      } else if (rate > 0) {
+        if (this.blastStock < 5) {
+          this.blastStockGauge += rate * dt * stats.blastStockRegenMul;
+          if (this.blastStockGauge >= 1) {
+            this.blastStockGauge -= 1;
+            this.addBlastStock(1);
+          }
+        } else {
+          this.blastStockGauge = 1;
+        }
+      } else {
+        // 变身期间消耗 Token/饭团
+        this.blastStockGauge += rate * dt;
+        if (this.blastStockGauge < 0) {
+          if (this.blastStock > 0) {
+            this.blastStock -= 1;
+            this.blastStockGauge = 1 + this.blastStockGauge;
+          } else {
+            this.blastStockGauge = 0;
+            const baseForm = this.getBaseFormId();
+            if (baseForm) {
+              this.setForm(baseForm);
+              this.transformCooldown = 2.0;
+              autoRevertTo = baseForm;
+              reason = `${this.tokenUnit} 枯竭 · 强制退回常态`;
+            }
+          }
+        }
       }
     }
 
-    // Sparking 爆气衰减
+    // Sparking 爆气衰减（延长至 ~20s！）
     if (this.sparking) {
-      this.sparkingGauge -= dt * 7.8 * stats.sparkingDrainMul;
-      if (this.sparkingGauge <= 0) {
-        this.sparking = false;
-        this.sparkingGauge = 0;
+      if (infiniteSparking) {
+        this.sparkingGauge = 100;
+      } else {
+        this.sparkingGauge -= dt * 5.0 * stats.sparkingDrainMul;
+        if (this.sparkingGauge <= 0) {
+          this.sparking = false;
+          this.sparkingGauge = 0;
+        }
       }
     }
 
@@ -1057,6 +1179,12 @@ export class Fighter {
         return { name: 'hitstun', fade: 0.04, speed: 1.15, forceRestart: false };
       case 'knockback':
         return { name: 'knockback', fade: 0.08, speed: 1.3, forceRestart: false };
+      case 'knockdown':
+        return { name: 'ko', fade: 0.08, speed: 1.15, forceRestart: false };
+      case 'getup':
+        return { name: 'idle', fade: 0.16, speed: 1.2, forceRestart: false };
+      case 'recovery':
+        return { name: 'dash', fade: 0.05, speed: 1.8, forceRestart: false };
       case 'ko':
         return { name: 'ko', fade: 0.08, speed: 1.0, forceRestart: false };
       case 'win':
@@ -1166,6 +1294,23 @@ export class Fighter {
           rx = -elapsed * 8.5;
           rz = Math.sin(elapsed * 7.5) * 0.35;
           break;
+        case 'knockdown':
+          // 击飞倒地平躺贴地姿态
+          rx = -Math.PI * 0.48;
+          oy = -0.35;
+          break;
+        case 'getup': {
+          // 0.35s 撑起回直起身
+          const p = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.35));
+          rx = -Math.PI * 0.48 * (1 - p);
+          oy = -0.35 * (1 - p);
+          break;
+        }
+        case 'recovery':
+          // 空中受身高速翻滚稳姿
+          rx = elapsed * 18;
+          oy = 0.25;
+          break;
         default:
           break;
       }
@@ -1216,6 +1361,64 @@ export class Fighter {
     emblemGroup.scale.setScalar(curS);
     emblemGroup.rotation.z = elapsed * (this.sparking ? this.emblemRotSpeed * 2.2 : this.emblemRotSpeed);
     emblemGroup.visible = curS > 0.05;
+
+    // 常驻 3D Buff / Counter / 蓄力进度环 / 碎盾环可视化更新
+    const sv = this.rig.statusVfx;
+    if (sv) {
+      // 1) 3D 蓄力进度环（长按 J）
+      if (this.lightCharging) {
+        const pct = Math.min(1, this.lightChargeTime / 0.62);
+        sv.chargeRing.visible = true;
+        sv.chargeRing.scale.setScalar(0.55 + pct * 0.95);
+        sv.chargeRingMat.color.set(this.lightChargeTime >= 0.62 ? '#ffdf4d' : '#67e7ff');
+        sv.chargeRingMat.opacity = 0.65 + Math.sin(elapsed * 26) * 0.28;
+      } else {
+        sv.chargeRing.visible = false;
+      }
+      // 2) 碎盾裂纹标记环（破防 +20% 增伤期）
+      sv.breakRing.visible = this.state === 'guard_broken';
+      if (sv.breakRing.visible) {
+        sv.breakRing.rotation.z = -elapsed * 2.4;
+        sv.breakRing.scale.setScalar(1.0 + Math.sin(elapsed * 20) * 0.08);
+      }
+      // 3) 巨著霸体六边金盾
+      sv.armorHex.visible = this.armorBuffTimer > 0;
+      if (sv.armorHex.visible) {
+        sv.armorHex.rotation.y = elapsed * 2.6;
+        sv.armorHex.rotation.z = Math.sin(elapsed * 4) * 0.2;
+      }
+      // 4) 潮汐壁垒声纳护盾球
+      sv.tidalDome.visible = this.tidalBarrierCharges > 0 && this.tidalBarrierTimer > 0;
+      if (sv.tidalDome.visible) {
+        const dScale = 0.96 + Math.sin(elapsed * 6) * 0.05;
+        sv.tidalDome.scale.setScalar(dScale);
+        (sv.tidalDome.material as THREE.MeshBasicMaterial).opacity = 0.16 + this.tidalBarrierCharges * 0.06;
+      }
+      // 5) 残影自动闪避羽点（剩几次亮几颗）
+      for (let i = 0; i < sv.dodgeOrbs.length; i++) {
+        const orb = sv.dodgeOrbs[i];
+        const show = this.autoDodgeCharges > i && this.autoDodgeTimer > 0;
+        orb.visible = show;
+        if (show) {
+          const a = elapsed * 3.4 + (i / Math.max(1, this.autoDodgeCharges)) * Math.PI * 2;
+          orb.position.set(Math.cos(a) * 1.38, 1.25 + Math.sin(elapsed * 5 + i) * 0.18, Math.sin(a) * 1.38);
+          orb.rotation.y = elapsed * 4;
+        }
+      }
+      // 6) 反制架势紫/金法阵（韵律感知 / 故事改写 / 因果回响）
+      const hasCounter = this.counterType !== 'none' || this.causalCounterTimer > 0;
+      sv.counterSigil.visible = hasCounter;
+      if (hasCounter) {
+        sv.counterSigil.rotation.z = elapsed * 2.2;
+      }
+      // 7) 思考链超频 / 高温过载双螺旋数据流光环
+      const hasOverclock = this.cotOverclockTimer > 0 || this.overheatedTimer > 0;
+      sv.overclockRings.visible = hasOverclock;
+      if (hasOverclock) {
+        sv.overclockRings.rotation.y = elapsed * (this.overheatedTimer > 0 ? 4.8 : 2.8);
+        sv.overclockRings.rotation.z = Math.sin(elapsed * 3.5) * 0.25;
+      }
+    }
 
     // 独立可拆卸白米饭碗挂件（仅 DeepSeek 且开启 ricePersona 时显示，绝不参与判定！）
     const bowlRig = this.rig.riceBowlRig;
@@ -1270,6 +1473,7 @@ export class Fighter {
         blast2_b: '↑+O+I',
         ultimate: '↓+O+I',
       };
+      const stockUnit = this.tokenUnit;
       const chips: HudSkillChip[] = form.skills.map((s) => {
         const cd = this.skillCooldowns[s.id] ?? 0;
         let cost = '';
@@ -1278,7 +1482,7 @@ export class Fighter {
           cost = 'SP';
           ready = ready && this.sparking;
         } else if (s.cost.blastStock) {
-          cost = `${s.cost.blastStock}珠`;
+          cost = `${s.cost.blastStock}${stockUnit}`;
           ready = ready && this.blastStock >= s.cost.blastStock && !(s.requirement.notWhileSparking && this.sparking);
         } else if (s.cost.ki) {
           const bars = Math.round(s.cost.ki / 100);
@@ -1300,7 +1504,7 @@ export class Fighter {
       chips.push({
         key: 'P / ↓+O+U',
         name: tx.target ? `变身·${CLAUDE_MOVESET.forms[tx.target as FormId].nameZh}` : '已达终极',
-        cost: tx.target ? `${tx.cost}珠` : canRev ? '↓+P 降阶' : '',
+        cost: tx.target ? `${tx.cost}${stockUnit}` : canRev ? '↓+P 降阶' : '',
         ready: tx.ok,
         highlight: tx.ok,
         slot: 'transform',
@@ -1325,7 +1529,7 @@ export class Fighter {
         blast2_up: '↑+O+I',
         ultimate: '↓+O+I',
       };
-      const stockUnit = this.ricePersonaEnabled ? '饭团' : '珠';
+      const stockUnit = this.tokenUnit;
       const chips: HudSkillChip[] = DEEPSEEK_SLOT_ORDER.map((dsSlot) => {
         const s = df.skills[dsSlot];
         const cd = this.skillCooldowns[s.id] ?? 0;
@@ -1390,13 +1594,23 @@ export class Fighter {
     if (this.blindTimer > 0) badges.push('致盲');
     if (this.timeStopTimer > 0) badges.push('时停');
     if (this.opusFatigueTimer > 0) badges.push('疲劳');
-    if (this.lightCharging) badges.push(`蓄力 ${Math.min(100, Math.round((this.lightChargeTime / 0.72) * 100))}%`);
+    if (this.overheatedTimer > 0) badges.push(`高温过载 +15%攻`);
+    if (this.state === 'guard_broken') badges.push('破防 +20%伤!');
+    if (this.lightCharging) badges.push(`蓄力 ${Math.min(100, Math.round((this.lightChargeTime / 0.62) * 100))}%`);
     if (this.guardDeflectTimer > 0) badges.push('偏转!');
     if (this.guardPerfectTimer > 0) badges.push('反弹窗!');
     if (this.vanishChaseDelay <= 0 && this.vanishChaseWindow > 0) {
       badges.push('完美追击 [J] · 1格气!');
     }
     if (this.riceEatingTimer > 0) badges.push('干饭中🍚');
+
+    const buffBars: Array<{ label: string; pct: number; color: string }> = [];
+    if (this.armorBuffTimer > 0) buffBars.push({ label: '霸体', pct: (this.armorBuffTimer / 10) * 100, color: '#ffbe3b' });
+    if (this.autoDodgeCharges > 0 && this.autoDodgeTimer > 0) buffBars.push({ label: `残影×${this.autoDodgeCharges}`, pct: (this.autoDodgeTimer / 10) * 100, color: '#ffd480' });
+    if (this.tidalBarrierCharges > 0 && this.tidalBarrierTimer > 0) buffBars.push({ label: `壁垒×${this.tidalBarrierCharges}`, pct: (this.tidalBarrierTimer / 5.5) * 100, color: '#58d4ff' });
+    if (this.cotOverclockTimer > 0) buffBars.push({ label: '超频', pct: (this.cotOverclockTimer / 12) * 100, color: '#b994ff' });
+    if (this.overheatedTimer > 0) buffBars.push({ label: '过载', pct: (this.overheatedTimer / 6) * 100, color: '#ff6454' });
+    if (this.causalCounterTimer > 0) buffBars.push({ label: '因果反', pct: (this.causalCounterTimer / 1.5) * 100, color: '#c88aff' });
 
     let formName = '';
     let formColor = this.profile.primaryColor;
@@ -1436,7 +1650,11 @@ export class Fighter {
       formColor,
       fableTimer: this.fableTimer,
       rhymeStacks: this.rhymeStacks,
+      temperature: Math.round(this.temperature),
+      overheated: this.overheatedTimer > 0,
+      tokenDrainRate: this.getTokenDrainRate(),
       statusBadges: badges,
+      buffBars,
       skillChips: this.buildSkillChips(),
     };
   }

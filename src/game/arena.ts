@@ -1,230 +1,827 @@
 import * as THREE from 'three';
 import { createSkyDomeMaterial } from './shaders';
+import { MAP_PROFILES, type MapId } from './types';
+
+export type BuildingMaterial = 'glass' | 'concrete' | 'rock' | 'alloy';
+
+export interface Destructible {
+  id: number;
+  kind: 'building' | 'mountain' | 'pillar' | 'prism';
+  material: BuildingMaterial;
+  group: THREE.Group;
+  bodyMesh: THREE.Mesh;
+  bodyMat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial;
+  baseColor: THREE.Color;
+  crackedMesh: THREE.Mesh | null;
+  pos: THREE.Vector3; // 底部中心
+  radius: number; // 水平碰撞半径
+  height: number; // 高度
+  hp: number;
+  maxHp: number;
+  state: 'intact' | 'cracked' | 'falling' | 'destroyed';
+  fallAxis: THREE.Vector3;
+  fallAngle: number;
+  fallSpeed: number;
+  shakeTimer: number;
+  hitFlash: number;
+  canDropPickup: boolean;
+}
+
+export interface DebrisChunk {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  rotSpeed: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  radius: number;
+}
+
+export interface ArenaPickup {
+  id: number;
+  kind: 'token' | 'ki' | 'rice';
+  group: THREE.Group;
+  pos: THREE.Vector3;
+  life: number;
+  phase: number;
+}
 
 export interface ArenaHandles {
   group: THREE.Group;
   skyMat: THREE.ShaderMaterial;
+  mapId: MapId;
   radius: number;
+  destructibles: Destructible[];
+  pickups: ArenaPickup[];
+  totalBuildings: number;
+  destroyedCount: number;
+  destructionPct: number;
   update(dt: number, elapsed: number, darken: number, tintHex: string): void;
+  damageDestructible(
+    b: Destructible,
+    amount: number,
+    hitDir: THREE.Vector3,
+    isHeavyBreak: boolean
+  ): { broken: boolean; dropped: ArenaPickup | null };
+  damageInRadius(
+    center: THREE.Vector3,
+    radius: number,
+    amount: number,
+    isHeavyBreak: boolean
+  ): number;
+  spawnCrater(x: number, z: number, radius: number): void;
+  removePickup(id: number): void;
+  resetDestructibles(): void;
+  dispose(): void;
+}
+
+function makeFloorTexture(mapId: MapId): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d')!;
+
+  if (mapId === 'cybercity') {
+    ctx.fillStyle = '#182235';
+    ctx.fillRect(0, 0, 1024, 1024);
+    // 城市道路网格与赛博发光灯带
+    ctx.strokeStyle = 'rgba(72, 168, 255, 0.22)';
+    ctx.lineWidth = 4;
+    for (let i = 0; i <= 1024; i += 64) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 1024);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(1024, i);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(82, 232, 255, 0.55)';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(512, 512, 210, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(130, 110, 255, 0.45)';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(512, 512, 430, 0, Math.PI * 2);
+    ctx.stroke();
+    // 十字主干道
+    ctx.strokeStyle = 'rgba(255, 224, 130, 0.28)';
+    ctx.lineWidth = 22;
+    ctx.beginPath();
+    ctx.moveTo(512, 0);
+    ctx.lineTo(512, 1024);
+    ctx.moveTo(0, 512);
+    ctx.lineTo(1024, 512);
+    ctx.stroke();
+  } else if (mapId === 'sanctuary') {
+    const grad = ctx.createRadialGradient(512, 512, 40, 512, 512, 512);
+    grad.addColorStop(0, '#f4f0ff');
+    grad.addColorStop(0.55, '#cfc6eb');
+    grad.addColorStop(1, '#7968ab');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 1024, 1024);
+    // 圣殿星象魔法阵
+    ctx.strokeStyle = 'rgba(255, 232, 150, 0.72)';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.arc(512, 512, 240, 0, Math.PI * 2);
+    ctx.arc(512, 512, 420, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(110, 82, 220, 0.42)';
+    ctx.lineWidth = 5;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.moveTo(512 + Math.cos(a) * 60, 512 + Math.sin(a) * 60);
+      ctx.lineTo(512 + Math.cos(a) * 440, 512 + Math.sin(a) * 440);
+      ctx.stroke();
+    }
+  } else {
+    // 遗迹荒原
+    const grad = ctx.createRadialGradient(512, 512, 30, 512, 512, 512);
+    grad.addColorStop(0, '#ebd9b8');
+    grad.addColorStop(0.52, '#cbb088');
+    grad.addColorStop(0.86, '#9c7f5f');
+    grad.addColorStop(1, '#6b5038');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 1024, 1024);
+    ctx.strokeStyle = 'rgba(72, 48, 30, 0.25)';
+    ctx.lineWidth = 4;
+    for (let i = 0; i <= 1024; i += 64) {
+      ctx.beginPath();
+      ctx.moveTo(i, 0);
+      ctx.lineTo(i, 1024);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(0, i);
+      ctx.lineTo(1024, i);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255, 244, 210, 0.5)';
+    ctx.lineWidth = 10;
+    ctx.beginPath();
+    ctx.arc(512, 512, 210, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 205, 110, 0.68)';
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.arc(512, 512, 430, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+function makeBuildingWindowTexture(accentHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 512;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = '#1b2a44';
+  ctx.fillRect(0, 0, 256, 512);
+  for (let y = 14; y < 500; y += 26) {
+    for (let x = 14; x < 244; x += 28) {
+      const lit = Math.random() > 0.28;
+      ctx.fillStyle = lit
+        ? Math.random() > 0.82
+          ? accentHex
+          : '#7ac7f8'
+        : '#0d1526';
+      ctx.fillRect(x, y, 18, 16);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  return tex;
 }
 
 /**
- * 打造《龙珠 Z：电光火石 3》经典浮空荒原武道台：
- * - 中央石质大擂台（带同心能量纹路与星芒/波纹刻线）
- * - 环形外围浮空岩柱（参考那美克星/荒原岩石柱群，有层次感）
- * - 飘浮云环与上升能量光屑
+ * 构建 3 张可破坏大地图（半径 88m ~ 94m，高度上限 48m）：
+ * - 含独立耐久/材质分级建筑与山峰，不会一碰就碎
+ * - 倒塌倾覆 + 重力弹跳碎片 + 地面弹坑 + 废墟掉落 Token/气力/饭团
+ * - 建筑摧毁率 >40%/75% 时动态天空风暴变化
  */
-export function buildArena(): ArenaHandles {
+export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
+  const profile = MAP_PROFILES[mapId];
   const group = new THREE.Group();
-  const radius = 34;
+  const radius = profile.radius;
 
-  // 天空穹顶
-  const skyGeo = new THREE.SphereGeometry(260, 32, 24);
+  // 天空穹顶（扩展到 420m 适应大地图）
+  const skyGeo = new THREE.SphereGeometry(420, 32, 24);
   const skyMat = createSkyDomeMaterial();
+  if (skyMat.uniforms.uTopColor?.value?.set) skyMat.uniforms.uTopColor.value.set(profile.skyTop);
+  if (skyMat.uniforms.uHorizonColor?.value?.set) skyMat.uniforms.uHorizonColor.value.set(profile.skyHorizon);
   const skyMesh = new THREE.Mesh(skyGeo, skyMat);
   group.add(skyMesh);
 
-  // 程序化擂台石板纹理（Canvas 生成，免外部图片）
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 512;
-  const ctx = canvas.getContext('2d')!;
-  const grad = ctx.createRadialGradient(256, 256, 20, 256, 256, 256);
-  grad.addColorStop(0, '#ead8b8');
-  grad.addColorStop(0.55, '#cbb18a');
-  grad.addColorStop(0.88, '#9f8261');
-  grad.addColorStop(1, '#6f543d');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 512);
-
-  // 网格石砖线
-  ctx.strokeStyle = 'rgba(72, 48, 30, 0.34)';
-  ctx.lineWidth = 3;
-  for (let i = 0; i <= 512; i += 64) {
-    ctx.beginPath();
-    ctx.moveTo(i, 0);
-    ctx.lineTo(i, 512);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, i);
-    ctx.lineTo(512, i);
-    ctx.stroke();
-  }
-
-  // 同心武道纹章
-  ctx.strokeStyle = 'rgba(255, 246, 215, 0.55)';
-  ctx.lineWidth = 6;
-  ctx.beginPath();
-  ctx.arc(256, 256, 108, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(255, 210, 110, 0.72)';
-  ctx.lineWidth = 8;
-  ctx.beginPath();
-  ctx.arc(256, 256, 224, 0, Math.PI * 2);
-  ctx.stroke();
-  // 中央十字与斜线
-  ctx.strokeStyle = 'rgba(92, 62, 38, 0.25)';
-  ctx.lineWidth = 5;
-  for (let a = 0; a < 8; a++) {
-    const ang = (a * Math.PI) / 4;
-    ctx.beginPath();
-    ctx.moveTo(256 + Math.cos(ang) * 32, 256 + Math.sin(ang) * 32);
-    ctx.lineTo(256 + Math.cos(ang) * 220, 256 + Math.sin(ang) * 220);
-    ctx.stroke();
-  }
-
-  const floorTex = new THREE.CanvasTexture(canvas);
-  floorTex.colorSpace = THREE.SRGBColorSpace;
-  floorTex.anisotropy = 4;
-
-  // 中央主擂台
-  const mainGeo = new THREE.CylinderGeometry(radius, radius * 0.92, 4.5, 48);
-  const mainMat = new THREE.MeshToonMaterial({
-    color: 0xffffff,
-    map: floorTex,
-  });
+  // 主战场大平台
+  const floorTex = makeFloorTexture(mapId);
+  const mainGeo = new THREE.CylinderGeometry(radius, radius * 0.94, 6.0, 64);
+  const mainMat = new THREE.MeshToonMaterial({ color: 0xffffff, map: floorTex });
   const mainPlatform = new THREE.Mesh(mainGeo, mainMat);
-  mainPlatform.position.y = -2.25;
+  mainPlatform.position.y = -3.0;
   mainPlatform.receiveShadow = true;
   group.add(mainPlatform);
 
-  // 擂台底部浮空岩锥
-  const underGeo = new THREE.ConeGeometry(radius * 0.86, 22, 16);
+  // 底部岩锥/基座
+  const underGeo = new THREE.ConeGeometry(radius * 0.88, 36, 20);
   underGeo.rotateX(Math.PI);
-  const underMat = new THREE.MeshToonMaterial({ color: 0x725947 });
+  const underMat = new THREE.MeshToonMaterial({
+    color: mapId === 'cybercity' ? 0x18233a : mapId === 'sanctuary' ? 0x524685 : 0x6f5542,
+  });
   const underMesh = new THREE.Mesh(underGeo, underMat);
-  underMesh.position.y = -15.2;
+  underMesh.position.y = -21;
   group.add(underMesh);
 
-  // 擂台边缘发光能量环
-  const rimGeo = new THREE.TorusGeometry(radius + 0.1, 0.28, 10, 96);
+  // 边缘发光能量界环
+  const rimGeo = new THREE.TorusGeometry(radius + 0.15, 0.42, 10, 128);
   rimGeo.rotateX(Math.PI / 2);
   const rimMat = new THREE.MeshBasicMaterial({
-    color: 0xffd27a,
+    color: profile.accent,
     transparent: true,
     opacity: 0.72,
   });
   const rimRing = new THREE.Mesh(rimGeo, rimMat);
-  rimRing.position.y = 0.08;
+  rimRing.position.y = 0.14;
   group.add(rimRing);
 
-  // 环绕浮空岩柱与尖峰（《电光火石3》经典战斗背景）
-  const floatingPillars: { mesh: THREE.Object3D; baseY: number; speed: number; phase: number }[] = [];
-  const rockMat = new THREE.MeshToonMaterial({ color: 0x9b795c });
-  const rockDarkMat = new THREE.MeshToonMaterial({ color: 0x6f5340 });
-  const pillarCount = 16;
-  for (let i = 0; i < pillarCount; i++) {
-    const angle = (i / pillarCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.18;
-    const dist = radius + 12 + (i % 3) * 14 + Math.random() * 6;
-    const h = 10 + Math.random() * 28;
-    const r = 2.6 + Math.random() * 4.5;
+  // 远景外圈不可破坏宏伟装饰群（山脉/天际线/浮空岛）
+  const floatingDecor: { mesh: THREE.Object3D; baseY: number; speed: number; phase: number }[] = [];
+  const bgCount = 24;
+  for (let i = 0; i < bgCount; i++) {
+    const angle = (i / bgCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.15;
+    const dist = radius + 34 + (i % 3) * 28 + Math.random() * 14;
     const pg = new THREE.Group();
-    const topGeo = new THREE.CylinderGeometry(r * 0.82, r, h, 7);
-    const topMesh = new THREE.Mesh(topGeo, i % 2 === 0 ? rockMat : rockDarkMat);
-    pg.add(topMesh);
-
-    // 岩柱顶部小型草皮/亮石盖
-    const capGeo = new THREE.CylinderGeometry(r * 0.84, r * 0.86, 0.9, 7);
-    const capMat = new THREE.MeshToonMaterial({ color: i % 3 === 0 ? 0x6da15c : 0xcfb28d });
-    const cap = new THREE.Mesh(capGeo, capMat);
-    cap.position.y = h * 0.5 + 0.35;
-    pg.add(cap);
-
-    const baseY = -6 + (Math.random() - 0.4) * 18;
+    if (mapId === 'cybercity') {
+      const w = 10 + Math.random() * 14;
+      const h = 42 + Math.random() * 75;
+      const b = new THREE.Mesh(
+        new THREE.BoxGeometry(w, h, w),
+        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0x13223e : 0x1b2e52, transparent: true, opacity: 0.85 })
+      );
+      b.position.y = h * 0.25 - 12;
+      pg.add(b);
+      const topBar = new THREE.Mesh(
+        new THREE.BoxGeometry(w * 0.9, 0.8, w * 0.9),
+        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0x35e6ff : 0x9970ff })
+      );
+      topBar.position.y = b.position.y + h * 0.5 + 0.4;
+      pg.add(topBar);
+    } else if (mapId === 'sanctuary') {
+      const h = 28 + Math.random() * 52;
+      const r = 6 + Math.random() * 8;
+      const c = new THREE.Mesh(
+        new THREE.OctahedronGeometry(r, 0),
+        new THREE.MeshToonMaterial({ color: i % 2 === 0 ? 0x7264ba : 0xa694e8 })
+      );
+      c.scale.set(0.75, h / (r * 2.2), 0.75);
+      pg.add(c);
+    } else {
+      const h = 26 + Math.random() * 56;
+      const r = 8 + Math.random() * 12;
+      const m = new THREE.Mesh(
+        new THREE.ConeGeometry(r, h, 7),
+        new THREE.MeshToonMaterial({ color: i % 2 === 0 ? 0x8f7156 : 0x6c513e })
+      );
+      pg.add(m);
+    }
+    const baseY = mapId === 'cybercity' ? 0 : 4 + (Math.random() - 0.35) * 18;
     pg.position.set(Math.cos(angle) * dist, baseY, Math.sin(angle) * dist);
-    pg.rotation.set((Math.random() - 0.5) * 0.12, Math.random() * Math.PI, (Math.random() - 0.5) * 0.12);
     group.add(pg);
-    floatingPillars.push({
-      mesh: pg,
-      baseY,
-      speed: 0.45 + Math.random() * 0.55,
-      phase: Math.random() * Math.PI * 2,
-    });
+    if (mapId !== 'cybercity') {
+      floatingDecor.push({
+        mesh: pg,
+        baseY,
+        speed: 0.28 + Math.random() * 0.35,
+        phase: Math.random() * Math.PI * 2,
+      });
+    }
   }
 
-  // 远景半透明云环
+  // 远景云环
   const cloudRing = new THREE.Group();
   const cloudMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
+    color: mapId === 'cybercity' ? 0x6ad6ff : 0xffffff,
     transparent: true,
-    opacity: 0.24,
+    opacity: mapId === 'cybercity' ? 0.14 : 0.24,
   });
-  for (let i = 0; i < 18; i++) {
-    const a = (i / 18) * Math.PI * 2;
-    const dist = 80 + Math.random() * 45;
-    const puff = new THREE.Mesh(new THREE.SphereGeometry(7 + Math.random() * 8, 8, 6), cloudMat);
-    puff.scale.set(2.4, 0.48, 1.3);
-    puff.position.set(Math.cos(a) * dist, -12 + Math.random() * 24, Math.sin(a) * dist);
+  for (let i = 0; i < 22; i++) {
+    const a = (i / 22) * Math.PI * 2;
+    const dist = radius + 72 + Math.random() * 55;
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(12 + Math.random() * 12, 8, 6), cloudMat);
+    puff.scale.set(2.8, 0.45, 1.4);
+    puff.position.set(Math.cos(a) * dist, 12 + Math.random() * 34, Math.sin(a) * dist);
     puff.rotation.y = -a;
     cloudRing.add(puff);
   }
   group.add(cloudRing);
 
-  // 上升的金色/蔚蓝大气能量微粒
-  const moteCount = 120;
+  // 上升大气能量/数据碎屑粒子
+  const moteCount = 160;
   const motePos = new Float32Array(moteCount * 3);
   for (let i = 0; i < moteCount; i++) {
     const a = Math.random() * Math.PI * 2;
-    const d = Math.random() * (radius + 18);
+    const d = Math.random() * (radius + 20);
     motePos[i * 3] = Math.cos(a) * d;
-    motePos[i * 3 + 1] = Math.random() * 26;
+    motePos[i * 3 + 1] = Math.random() * 46;
     motePos[i * 3 + 2] = Math.sin(a) * d;
   }
   const moteGeo = new THREE.BufferGeometry();
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
   const moteMat = new THREE.PointsMaterial({
-    color: 0xffeeb8,
-    size: 0.35,
+    color: mapId === 'cybercity' ? 0x67e7ff : mapId === 'sanctuary' ? 0xe6d4ff : 0xffeeb8,
+    size: 0.45,
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.62,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
   const motes = new THREE.Points(moteGeo, moteMat);
   group.add(motes);
 
-  // 远景能量地平线光环（双角色象征色）
-  const haloGeo = new THREE.RingGeometry(radius + 26, radius + 29, 64);
-  haloGeo.rotateX(-Math.PI / 2);
-  const haloMat = new THREE.MeshBasicMaterial({
-    color: 0x7acbff,
-    transparent: true,
-    opacity: 0.2,
-    side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-  });
-  const halo = new THREE.Mesh(haloGeo, haloMat);
-  halo.position.y = -8;
-  group.add(halo);
+  // ====== 可破坏建筑与山体（绝不一碰就碎！分材质与耐久） ======
+  const destructibles: Destructible[] = [];
+  const debrisChunks: DebrisChunk[] = [];
+  const craters: THREE.Mesh[] = [];
+  const pickups: ArenaPickup[] = [];
+  let nextPickupId = 1;
+  const debrisGroup = new THREE.Group();
+  const craterGroup = new THREE.Group();
+  const pickupGroup = new THREE.Group();
+  const buildingGroup = new THREE.Group();
+  group.add(buildingGroup, debrisGroup, craterGroup, pickupGroup);
 
-  const tintColor = new THREE.Color('#ff7a2b');
+  const cityTex = mapId === 'cybercity' ? makeBuildingWindowTexture(profile.accent) : null;
 
-  return {
-    group,
-    skyMat,
-    radius,
-    update(dt: number, elapsed: number, darken: number, tintHex: string) {
-      skyMat.uniforms.uTime.value = elapsed;
-      skyMat.uniforms.uDarken.value = THREE.MathUtils.lerp(skyMat.uniforms.uDarken.value, darken, Math.min(1, dt * 6));
-      tintColor.set(tintHex);
-      skyMat.uniforms.uTint.value.lerp(tintColor, Math.min(1, dt * 5));
+  const populateDestructibles = () => {
+    while (buildingGroup.children.length > 0) buildingGroup.remove(buildingGroup.children[0]);
+    while (debrisGroup.children.length > 0) debrisGroup.remove(debrisGroup.children[0]);
+    while (craterGroup.children.length > 0) craterGroup.remove(craterGroup.children[0]);
+    while (pickupGroup.children.length > 0) pickupGroup.remove(pickupGroup.children[0]);
+    destructibles.length = 0;
+    debrisChunks.length = 0;
+    craters.length = 0;
+    pickups.length = 0;
 
-      rimRing.rotation.z = elapsed * 0.25;
-      rimMat.color.copy(tintColor).lerp(new THREE.Color('#ffd27a'), 1 - darken * 0.7);
-      cloudRing.rotation.y = elapsed * 0.015;
+    // 环形分布 18 个高价值可破坏建筑/山体（中央 22m 留空给开局决斗！）
+    const specs: Array<{ r: number; angle: number; w: number; h: number; kind: Destructible['kind']; mat: BuildingMaterial; hp: number }> = [];
+    const innerRing = 6;
+    for (let i = 0; i < innerRing; i++) {
+      const a = (i / innerRing) * Math.PI * 2 + 0.35;
+      specs.push({
+        r: 28 + (i % 2) * 8,
+        angle: a,
+        w: mapId === 'cybercity' ? 6.5 : 6.0,
+        h: mapId === 'cybercity' ? 24 + (i % 3) * 8 : mapId === 'sanctuary' ? 18 + (i % 2) * 8 : 14 + (i % 3) * 5,
+        kind: mapId === 'cybercity' ? 'building' : mapId === 'sanctuary' ? 'prism' : 'pillar',
+        mat: mapId === 'cybercity' ? 'glass' : mapId === 'sanctuary' ? 'alloy' : 'rock',
+        hp: mapId === 'cybercity' ? 220 : mapId === 'sanctuary' ? 280 : 240,
+      });
+    }
+    const outerRing = 12;
+    for (let i = 0; i < outerRing; i++) {
+      const a = (i / outerRing) * Math.PI * 2 + 0.12;
+      specs.push({
+        r: 52 + (i % 3) * 10,
+        angle: a,
+        w: mapId === 'cybercity' ? 8.5 + (i % 2) * 2.5 : 9.0 + (i % 2) * 3.0,
+        h: mapId === 'cybercity' ? 32 + (i % 4) * 10 : mapId === 'sanctuary' ? 26 + (i % 3) * 9 : 22 + (i % 3) * 10,
+        kind: mapId === 'cybercity' ? 'building' : mapId === 'sanctuary' ? 'prism' : 'mountain',
+        mat: mapId === 'cybercity' ? 'concrete' : mapId === 'sanctuary' ? 'alloy' : 'rock',
+        hp: mapId === 'cybercity' ? 320 : mapId === 'sanctuary' ? 360 : 340,
+      });
+    }
 
-      for (const p of floatingPillars) {
-        p.mesh.position.y = p.baseY + Math.sin(elapsed * p.speed + p.phase) * 0.85;
+    specs.forEach((sp, idx) => {
+      const g = new THREE.Group();
+      const x = Math.cos(sp.angle) * sp.r;
+      const z = Math.sin(sp.angle) * sp.r;
+      g.position.set(x, 0, z);
+
+      let geo: THREE.BufferGeometry;
+      let mat: THREE.MeshToonMaterial | THREE.MeshStandardMaterial;
+      let baseColorHex: string;
+
+      if (sp.kind === 'building') {
+        geo = new THREE.BoxGeometry(sp.w, sp.h, sp.w);
+        geo.translate(0, sp.h * 0.5, 0);
+        baseColorHex = idx % 2 === 0 ? '#5c82b8' : '#7b91b8';
+        mat = new THREE.MeshStandardMaterial({
+          color: baseColorHex,
+          map: cityTex ?? undefined,
+          roughness: 0.35,
+          metalness: 0.45,
+          emissive: idx % 3 === 0 ? '#0d315c' : '#081833',
+          emissiveIntensity: 0.45,
+        });
+      } else if (sp.kind === 'prism') {
+        geo = new THREE.CylinderGeometry(sp.w * 0.35, sp.w * 0.62, sp.h, 6);
+        geo.translate(0, sp.h * 0.5, 0);
+        baseColorHex = idx % 2 === 0 ? '#c3b2ff' : '#85e4ff';
+        mat = new THREE.MeshStandardMaterial({
+          color: baseColorHex,
+          roughness: 0.2,
+          metalness: 0.55,
+          emissive: idx % 2 === 0 ? '#322078' : '#0d4e78',
+          emissiveIntensity: 0.4,
+        });
+      } else if (sp.kind === 'mountain') {
+        geo = new THREE.ConeGeometry(sp.w * 0.88, sp.h, 7);
+        geo.translate(0, sp.h * 0.5, 0);
+        baseColorHex = idx % 2 === 0 ? '#9c7858' : '#7b5d46';
+        mat = new THREE.MeshToonMaterial({ color: baseColorHex });
+      } else {
+        geo = new THREE.CylinderGeometry(sp.w * 0.46, sp.w * 0.56, sp.h, 7);
+        geo.translate(0, sp.h * 0.5, 0);
+        baseColorHex = idx % 2 === 0 ? '#b28e6a' : '#8c6d51';
+        mat = new THREE.MeshToonMaterial({ color: baseColorHex });
       }
 
+      const bodyMesh = new THREE.Mesh(geo, mat);
+      bodyMesh.castShadow = true;
+      bodyMesh.receiveShadow = true;
+      g.add(bodyMesh);
+
+      // 屋顶发光天线/饰环（辨识度更高）
+      if (sp.kind === 'building') {
+        const cap = new THREE.Mesh(
+          new THREE.BoxGeometry(sp.w * 1.04, 0.7, sp.w * 1.04),
+          new THREE.MeshBasicMaterial({ color: idx % 2 === 0 ? '#4ae6ff' : '#b488ff' })
+        );
+        cap.position.y = sp.h;
+        g.add(cap);
+      } else if (sp.kind === 'prism') {
+        const halo = new THREE.Mesh(
+          new THREE.TorusGeometry(sp.w * 0.68, 0.16, 6, 24),
+          new THREE.MeshBasicMaterial({ color: '#ffe89c', transparent: true, opacity: 0.78 })
+        );
+        halo.rotation.x = Math.PI / 2;
+        halo.position.y = sp.h * 0.72;
+        g.add(halo);
+      }
+
+      // 裂纹线框覆盖（受损 <55% 时显形！）
+      const crackMat = new THREE.MeshBasicMaterial({
+        color: '#ffdf8a',
+        wireframe: true,
+        transparent: true,
+        opacity: 0.52,
+      });
+      const crackedMesh = new THREE.Mesh(geo.clone(), crackMat);
+      crackedMesh.scale.set(1.03, 1.005, 1.03);
+      crackedMesh.visible = false;
+      g.add(crackedMesh);
+
+      buildingGroup.add(g);
+      destructibles.push({
+        id: idx + 1,
+        kind: sp.kind,
+        material: sp.mat,
+        group: g,
+        bodyMesh,
+        bodyMat: mat,
+        baseColor: new THREE.Color(baseColorHex),
+        crackedMesh,
+        pos: new THREE.Vector3(x, 0, z),
+        radius: sp.w * 0.55,
+        height: sp.h,
+        hp: sp.hp,
+        maxHp: sp.hp,
+        state: 'intact',
+        fallAxis: new THREE.Vector3(1, 0, 0),
+        fallAngle: 0,
+        fallSpeed: 0,
+        shakeTimer: 0,
+        hitFlash: 0,
+        canDropPickup: idx % 2 === 0,
+      });
+    });
+  };
+
+  populateDestructibles();
+
+  const spawnDebrisBurst = (b: Destructible, dir: THREE.Vector3, count: number, scale = 1.0) => {
+    const col = b.baseColor.clone();
+    for (let i = 0; i < count; i++) {
+      const sz = (0.7 + Math.random() * 1.35) * scale;
+      const geo = b.material === 'glass' || b.material === 'alloy'
+        ? new THREE.OctahedronGeometry(sz, 0)
+        : new THREE.DodecahedronGeometry(sz, 0);
+      const mat = new THREE.MeshToonMaterial({ color: i % 3 === 0 ? col.clone().offsetHSL(0, 0, 0.14) : col });
+      const mesh = new THREE.Mesh(geo, mat);
+      const h = Math.random() * Math.max(4, b.height * 0.78);
+      mesh.position.set(
+        b.pos.x + (Math.random() - 0.5) * b.radius * 1.4,
+        Math.max(0.8, h),
+        b.pos.z + (Math.random() - 0.5) * b.radius * 1.4
+      );
+      debrisGroup.add(mesh);
+
+      const push = dir.clone().normalize().multiplyScalar(6 + Math.random() * 16);
+      debrisChunks.push({
+        mesh,
+        vel: new THREE.Vector3(
+          push.x + (Math.random() - 0.5) * 18,
+          6 + Math.random() * 18,
+          push.z + (Math.random() - 0.5) * 18
+        ),
+        rotSpeed: new THREE.Vector3(
+          (Math.random() - 0.5) * 9,
+          (Math.random() - 0.5) * 9,
+          (Math.random() - 0.5) * 9
+        ),
+        life: 2.2 + Math.random() * 1.8,
+        maxLife: 3.4,
+        radius: sz * 0.7,
+      });
+    }
+  };
+
+  const spawnCrater = (x: number, z: number, craterR: number) => {
+    const geo = new THREE.CircleGeometry(craterR, 20);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color: mapId === 'cybercity' ? '#0b1020' : '#2f241c',
+      transparent: true,
+      opacity: 0.58,
+      depthWrite: false,
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, 0.06, z);
+    craterGroup.add(m);
+    craters.push(m);
+    if (craters.length > 26) {
+      const old = craters.shift()!;
+      craterGroup.remove(old);
+    }
+  };
+
+  const spawnPickup = (pos: THREE.Vector3): ArenaPickup => {
+    const r = Math.random();
+    const kind: ArenaPickup['kind'] = r < 0.4 ? 'token' : r < 0.75 ? 'ki' : 'rice';
+    const g = new THREE.Group();
+    if (kind === 'token') {
+      const gem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.95, 0),
+        new THREE.MeshBasicMaterial({ color: '#ffd95b' })
+      );
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(1.3, 0.1, 8, 24),
+        new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.8 })
+      );
+      g.add(gem, ring);
+    } else if (kind === 'rice') {
+      const bowl = new THREE.Mesh(
+        new THREE.SphereGeometry(0.85, 14, 10),
+        new THREE.MeshBasicMaterial({ color: '#fff7e8' })
+      );
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(1.25, 0.11, 8, 24),
+        new THREE.MeshBasicMaterial({ color: '#67e7ff', transparent: true, opacity: 0.85 })
+      );
+      halo.rotation.x = Math.PI / 2;
+      g.add(bowl, halo);
+    } else {
+      const orb = new THREE.Mesh(
+        new THREE.SphereGeometry(0.82, 14, 10),
+        new THREE.MeshBasicMaterial({ color: '#58e2ff' })
+      );
+      g.add(orb);
+    }
+    const pPos = new THREE.Vector3(pos.x, 3.2, pos.z);
+    g.position.copy(pPos);
+    pickupGroup.add(g);
+    const p: ArenaPickup = {
+      id: nextPickupId++,
+      kind,
+      group: g,
+      pos: pPos,
+      life: 16.0,
+      phase: Math.random() * Math.PI * 2,
+    };
+    pickups.push(p);
+    return p;
+  };
+
+  const damageDestructible = (
+    b: Destructible,
+    amount: number,
+    hitDir: THREE.Vector3,
+    isHeavyBreak: boolean
+  ): { broken: boolean; dropped: ArenaPickup | null } => {
+    if (b.state === 'falling' || b.state === 'destroyed') {
+      return { broken: false, dropped: null };
+    }
+    // 普通小刮擦打不倒高耐久建筑；强击/爆气/密集小弹/大招才有效造成重创
+    const effectiveDmg = isHeavyBreak ? amount : Math.min(amount, 26);
+    b.hp = Math.max(0, b.hp - effectiveDmg);
+    b.shakeTimer = isHeavyBreak ? 0.35 : 0.16;
+    b.hitFlash = 1.0;
+
+    if (b.hp > 0 && b.hp <= b.maxHp * 0.58 && b.state === 'intact') {
+      b.state = 'cracked';
+      if (b.crackedMesh) b.crackedMesh.visible = true;
+      spawnDebrisBurst(b, hitDir, 6, 0.7);
+    } else if (b.hp > 0 && isHeavyBreak) {
+      spawnDebrisBurst(b, hitDir, 3, 0.55);
+    }
+
+    if (b.hp <= 0) {
+      b.state = 'falling';
+      // 计算垂直于攻击方向的倒塌转轴，让建筑顺着受击方向轰然倾倒！
+      const flat = hitDir.clone().setY(0);
+      if (flat.lengthSq() < 0.01) flat.set(1, 0, 0);
+      else flat.normalize();
+      b.fallAxis.set(-flat.z, 0, flat.x).normalize();
+      b.fallAngle = 0;
+      b.fallSpeed = 0.65;
+      spawnDebrisBurst(b, flat, 16, 1.05);
+      spawnCrater(b.pos.x, b.pos.z, b.radius * 1.65);
+
+      const dropped = b.canDropPickup ? spawnPickup(b.pos) : null;
+      return { broken: true, dropped };
+    }
+
+    return { broken: false, dropped: null };
+  };
+
+  const tintColor = new THREE.Color(profile.accent);
+  const stormColor = new THREE.Color(profile.stormTint);
+
+  const handle: ArenaHandles = {
+    group,
+    skyMat,
+    mapId,
+    radius,
+    destructibles,
+    pickups,
+    totalBuildings: destructibles.length,
+    destroyedCount: 0,
+    destructionPct: 0,
+
+    update(dt: number, elapsed: number, darken: number, tintHex: string) {
+      // 统计摧毁率并联动动态天气（>40% / >75% 天空压暗风暴！）
+      let destroyed = 0;
+      for (const b of destructibles) {
+        if (b.state === 'falling' || b.state === 'destroyed') destroyed += 1;
+
+        if (b.shakeTimer > 0 && (b.state === 'intact' || b.state === 'cracked')) {
+          b.shakeTimer -= dt;
+          const amp = b.shakeTimer * 0.65;
+          b.group.position.set(
+            b.pos.x + (Math.random() - 0.5) * amp,
+            0,
+            b.pos.z + (Math.random() - 0.5) * amp
+          );
+        } else if (b.state === 'intact' || b.state === 'cracked') {
+          b.group.position.copy(b.pos);
+        }
+
+        if (b.hitFlash > 0) {
+          b.hitFlash = Math.max(0, b.hitFlash - dt * 5);
+          b.bodyMat.color.copy(b.baseColor).lerp(new THREE.Color('#ffffff'), b.hitFlash * 0.55);
+        }
+
+        if (b.state === 'falling') {
+          b.fallSpeed += dt * 3.1;
+          b.fallAngle += b.fallSpeed * dt;
+          b.group.quaternion.setFromAxisAngle(b.fallAxis, Math.min(Math.PI * 0.48, b.fallAngle));
+          b.group.position.y -= dt * 3.2;
+          if (b.fallAngle >= Math.PI * 0.48) {
+            b.state = 'destroyed';
+            // 留存废墟底座，降低高度
+            b.group.scale.set(1.06, 0.16, 1.06);
+            b.group.position.set(b.pos.x, 0, b.pos.z);
+            b.group.quaternion.identity();
+            if (b.crackedMesh) b.crackedMesh.visible = true;
+            spawnDebrisBurst(b, new THREE.Vector3(0, 1, 0), 10, 0.85);
+          }
+        }
+      }
+
+      handle.destroyedCount = destroyed;
+      handle.destructionPct = destructibles.length > 0 ? destroyed / destructibles.length : 0;
+
+      // 动态天气：随建筑摧毁率递增变暗泛风暴紫红
+      const stormDarken = handle.destructionPct >= 0.75 ? 0.62 : handle.destructionPct >= 0.4 ? 0.34 : 0;
+      const finalDarken = Math.min(0.92, Math.max(darken, stormDarken));
+      skyMat.uniforms.uTime.value = elapsed;
+      skyMat.uniforms.uDarken.value = THREE.MathUtils.lerp(skyMat.uniforms.uDarken.value, finalDarken, Math.min(1, dt * 4));
+      tintColor.set(handle.destructionPct >= 0.4 ? stormColor.getStyle() : tintHex);
+      if (darken > stormDarken) tintColor.set(tintHex);
+      skyMat.uniforms.uTint.value.lerp(tintColor, Math.min(1, dt * 4));
+
+      rimRing.rotation.z = elapsed * 0.22;
+      rimMat.color.copy(tintColor).lerp(new THREE.Color(profile.accent), 1 - finalDarken * 0.65);
+      cloudRing.rotation.y = elapsed * (0.012 + handle.destructionPct * 0.045);
+
+      for (const p of floatingDecor) {
+        p.mesh.position.y = p.baseY + Math.sin(elapsed * p.speed + p.phase) * 1.1;
+      }
+
+      // 更新物理碎片（重力 + 地面弹跳 + 摩擦 + 翻滚）
+      for (let i = debrisChunks.length - 1; i >= 0; i--) {
+        const c = debrisChunks[i];
+        c.life -= dt;
+        if (c.life <= 0) {
+          debrisGroup.remove(c.mesh);
+          debrisChunks.splice(i, 1);
+          continue;
+        }
+        c.vel.y -= 28 * dt;
+        c.mesh.position.addScaledVector(c.vel, dt);
+        if (c.mesh.position.y < c.radius) {
+          c.mesh.position.y = c.radius;
+          if (Math.abs(c.vel.y) > 2.5) {
+            c.vel.y = -c.vel.y * 0.36;
+          } else {
+            c.vel.y = 0;
+          }
+          c.vel.x *= 0.84;
+          c.vel.z *= 0.84;
+          c.rotSpeed.multiplyScalar(0.84);
+        }
+        c.mesh.rotation.x += c.rotSpeed.x * dt;
+        c.mesh.rotation.y += c.rotSpeed.y * dt;
+        c.mesh.rotation.z += c.rotSpeed.z * dt;
+        if (c.life < 0.7) {
+          c.mesh.scale.setScalar(Math.max(0.05, c.life / 0.7));
+        }
+      }
+
+      // 更新掉落物（悬停自转）
+      for (let i = pickups.length - 1; i >= 0; i--) {
+        const pk = pickups[i];
+        pk.life -= dt;
+        if (pk.life <= 0) {
+          pickupGroup.remove(pk.group);
+          pickups.splice(i, 1);
+          continue;
+        }
+        pk.group.position.y = pk.pos.y + Math.sin(elapsed * 3.5 + pk.phase) * 0.45;
+        pk.group.rotation.y = elapsed * 2.2 + pk.phase;
+      }
+
+      // 大气/数据碎屑粒子
       const pos = moteGeo.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < moteCount; i++) {
-        let y = pos.getY(i) + dt * (1.2 + (i % 5) * 0.28 + darken * 5.0);
-        if (y > 28) y = 0;
+        let y = pos.getY(i) + dt * (1.4 + (i % 5) * 0.35 + finalDarken * 6.5);
+        if (y > 46) y = 0;
         pos.setY(i, y);
       }
       pos.needsUpdate = true;
     },
+
+    damageDestructible,
+
+    damageInRadius(center: THREE.Vector3, r: number, amount: number, isHeavyBreak: boolean): number {
+      let brokenCount = 0;
+      for (const b of destructibles) {
+        if (b.state === 'falling' || b.state === 'destroyed') continue;
+        const hDist = Math.hypot(b.pos.x - center.x, b.pos.z - center.z);
+        if (hDist <= r + b.radius && center.y <= b.height + r * 0.8) {
+          const dir = new THREE.Vector3(b.pos.x - center.x, 0, b.pos.z - center.z);
+          if (damageDestructible(b, amount, dir, isHeavyBreak).broken) brokenCount += 1;
+        }
+      }
+      return brokenCount;
+    },
+
+    spawnCrater,
+
+    removePickup(id: number) {
+      const idx = pickups.findIndex((p) => p.id === id);
+      if (idx >= 0) {
+        pickupGroup.remove(pickups[idx].group);
+        pickups.splice(idx, 1);
+      }
+    },
+
+    resetDestructibles() {
+      populateDestructibles();
+      handle.totalBuildings = destructibles.length;
+      handle.destroyedCount = 0;
+      handle.destructionPct = 0;
+    },
+
+    dispose() {
+      group.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          m.geometry.dispose();
+          if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
+          else m.material.dispose();
+        }
+      });
+    },
   };
+
+  return handle;
 }

@@ -24,12 +24,16 @@ import {
 } from './keyBindings';
 import {
   FIGHTER_PROFILES,
+  MAP_PROFILES,
   type AnyFormId,
+  type BattleStats,
   type FighterId,
   type GameMode,
   type GamePhase,
   type HudSnapshot,
+  type MapId,
   type MobileControlsMode,
+  type TrainingSandbox,
 } from './types';
 
 interface ScheduledEvent {
@@ -61,7 +65,23 @@ export class SparkingEngine {
   private playerId: FighterId = 'claude';
   private enemyId: FighterId = 'deepseek';
   private mode: GameMode = 'pve';
+  private mapId: MapId = 'wasteland';
   private phase: GamePhase = 'menu';
+  private isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  private trainingSandbox: TrainingSandbox = {
+    infiniteTokens: false,
+    infiniteSparking: false,
+    aiPreset: 'dummy',
+  };
+  private chaseCamTimer = 0;
+  private statMaxCombo = 0;
+  private statGuardBreaks = 0;
+  private statDeflects = 0;
+  private statReflects = 0;
+  private statBuildingsDestroyed = 0;
+  private statTokensSpent = 0;
+  private statDamageDealt = 0;
+  private finalBattleStats: BattleStats | null = null;
 
   private elapsed = 0;
   private lastTime = 0;
@@ -181,9 +201,10 @@ export class SparkingEngine {
     this.renderer.toneMappingExposure = 1.08;
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x88b9e6, 0.0042);
+    const mp = MAP_PROFILES[this.mapId];
+    this.scene.fog = new THREE.FogExp2(mp.fogColor, 0.0018);
 
-    this.camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 450);
+    this.camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 680);
 
     // 灯光（主要服务于擂台和浮空岩柱，角色本体由定制 Cel Shader 渲染）
     const hemi = new THREE.HemisphereLight(0xdff2ff, 0x73563c, 0.95);
@@ -191,7 +212,7 @@ export class SparkingEngine {
     sun.position.set(22, 34, 18);
     this.scene.add(hemi, sun);
 
-    this.arena = buildArena();
+    this.arena = buildArena(this.mapId);
     this.scene.add(this.arena.group);
 
     this.effects = new EffectsManager(fxCanvas);
@@ -313,6 +334,33 @@ export class SparkingEngine {
     this.sound.unlock();
     this.sound.playUI();
     this.mode = mode;
+    this.emitHud();
+  }
+
+  public selectMap(mapId: MapId): void {
+    if (this.mapId === mapId) return;
+    this.sound.unlock();
+    this.sound.playUI();
+    this.mapId = mapId;
+    this.scene.remove(this.arena.group);
+    this.arena.dispose();
+    this.arena = buildArena(mapId);
+    this.scene.add(this.arena.group);
+    const mp = MAP_PROFILES[mapId];
+    this.scene.fog = new THREE.FogExp2(mp.fogColor, 0.0018);
+    this.emitHud();
+  }
+
+  public setTrainingSandbox(patch: Partial<TrainingSandbox>): void {
+    this.trainingSandbox = { ...this.trainingSandbox, ...patch };
+    this.sound.playUI();
+    this.emitHud();
+  }
+
+  public resetArenaBuildings(): void {
+    this.arena.resetDestructibles();
+    this.sound.playSparkingBurst();
+    this.showBanner('建筑已重置', '所有山体与高楼已恢复完整', MAP_PROFILES[this.mapId].accent, 0.95);
     this.emitHud();
   }
 
@@ -597,6 +645,16 @@ export class SparkingEngine {
     this.enemyBeam = null;
     this.winner = null;
     this.roundTimer = 180;
+    this.arena.resetDestructibles();
+    this.statMaxCombo = 0;
+    this.statGuardBreaks = 0;
+    this.statDeflects = 0;
+    this.statReflects = 0;
+    this.statBuildingsDestroyed = 0;
+    this.statTokensSpent = 0;
+    this.statDamageDealt = 0;
+    this.finalBattleStats = null;
+    this.chaseCamTimer = 0;
 
     const p = this.player;
     const e = this.enemy;
@@ -829,6 +887,8 @@ export class SparkingEngine {
   };
 
   private handleMouseDown = (e: MouseEvent): void => {
+    // 屏蔽手机/触屏设备点击空白区域派发的兼容 mousedown 误触发轻击！
+    if (this.isTouchDevice) return;
     if (this.phase !== 'fight' && this.phase !== 'clash') return;
     this.sound.unlock();
     if (this.phase === 'clash') {
@@ -1039,28 +1099,36 @@ export class SparkingEngine {
     } else if (this.phase === 'fight') {
       this.roundTimer = Math.max(0, this.roundTimer - dt);
       const pInput = this.readPlayerInput();
-      const eInput = this.ai.computeInput(e, p, dt, this.mode);
+      const eInput = this.ai.computeInput(e, p, dt, this.mode, this.trainingSandbox.aiPreset);
 
       this.stepScheduledEvents(dt);
       this.updateFighter(p, e, pInput, dt, true);
       this.updateFighter(e, p, eInput, dt, false);
 
-      // 练习模式自动缓慢回血 + 气珠保底（方便随时测试变身与 20 技能！）
+      // 练习模式自动缓慢回血 + 沙盒开关
       if (this.mode === 'training') {
-        if (e.state !== 'hitstun' && e.state !== 'knockback' && e.state !== 'guard_broken' && e.hp < e.profile.maxHp) {
+        if (e.state !== 'hitstun' && e.state !== 'knockback' && e.state !== 'knockdown' && e.state !== 'guard_broken' && e.hp < e.profile.maxHp) {
           e.hp = Math.min(e.profile.maxHp, e.hp + dt * 110);
         }
-        if (p.blastStock < 4) {
-          p.blastStockGauge += dt * 0.45;
+        if (this.trainingSandbox.infiniteSparking && !p.sparking) {
+          p.sparking = true;
+          p.sparkingGauge = 100;
+          p.ki = p.maxKi;
         }
       }
 
-      // 双方防穿模分离
+      // 双方防穿模分离 & 战报实时统计
       this.resolveBodySeparation(p, e);
-      // 射弹碰撞
+      // 捡取废墟掉落的黄金 Token / 气力 / 大碗米饭
+      this.updatePickups(p, e);
+      // 射弹碰撞（含建筑拆迁 & 爆气自动弹飞小气弹）
       this.updateProjectilesCollision(dt);
-      // 必杀光束 & 对波触发检测
+      // 必杀光束 & 对波触发检测 & 光束拆楼
       this.updateBeams(dt);
+
+      if (p.comboCount > this.statMaxCombo) this.statMaxCombo = p.comboCount;
+      this.statBuildingsDestroyed = this.arena.destroyedCount;
+      this.chaseCamTimer = Math.max(0, this.chaseCamTimer - dt);
 
       p.syncVisuals(dt, this.elapsed, e.pos.clone().sub(p.pos));
       e.syncVisuals(dt, this.elapsed, p.pos.clone().sub(e.pos));
@@ -1282,9 +1350,14 @@ export class SparkingEngine {
   }
 
   private updateFighter(self: Fighter, foe: Fighter, inp: FighterInput, dt: number, isPlayer: boolean): void {
-    const timerRes = self.updateTimers(dt);
+    const infTok = isPlayer && this.mode === 'training' && this.trainingSandbox.infiniteTokens;
+    const infSp = isPlayer && this.mode === 'training' && this.trainingSandbox.infiniteSparking;
+    const timerRes = self.updateTimers(dt, infTok, infSp);
     if (timerRes.autoRevertTo) {
-      this.showBanner(`形态退阶 → ${CLAUDE_MOVESET.forms[timerRes.autoRevertTo].nameZh}`, timerRes.reason, '#ffd466', 1.3);
+      const targetName = self.isClaude
+        ? CLAUDE_MOVESET.forms[timerRes.autoRevertTo as 'haiku' | 'sonnet' | 'opus' | 'fable']?.nameZh ?? timerRes.autoRevertTo
+        : timerRes.autoRevertTo.toUpperCase();
+      this.showBanner(`强制退阶 → ${targetName}`, timerRes.reason, '#ffd466', 1.35);
       this.sound.playUI();
     }
 
@@ -1310,6 +1383,37 @@ export class SparkingEngine {
     if (self.activeRush) {
       this.stepActiveRush(self, foe, dt);
       this.applyPhysics(self, dt);
+      return;
+    }
+
+    // 空中受身（Recovery）：被击飞后半段点按 K 或 U 翻滚稳姿，避免无限被动挨追击！
+    if (self.state === 'knockback' && self.stateTimer <= 0.45 && (inp.dashPressed || inp.guardPressed) && self.ki >= 10) {
+      self.state = 'recovery';
+      self.stateTimer = 0.24;
+      self.invulnTimer = Math.max(self.invulnTimer, 0.28);
+      self.vel.multiplyScalar(0.18).add(new THREE.Vector3(0, 4.5, 0));
+      self.addKi(-10);
+      this.sound.playVanish();
+      this.effects.spawnShockwaveRing(self.chestPos, colors.core, 0.35, 16, 0.22, true);
+      if (isPlayer) this.showBanner('受身!', '空中稳姿回避！', colors.core, 0.55);
+      this.applyPhysics(self, dt);
+      return;
+    }
+
+    // 互拼瞬移反击（Z-Vanish 对踢）：被对方追击踢飞瞬间卡点按 U（耗 1 格气）反瞬移踢回去！
+    if (
+      inp.guardPressed &&
+      self.state === 'knockback' &&
+      self.stateTimer > 0.4 &&
+      foe.vanishChaseCount > 0 &&
+      (self.ki >= 100 || self.sparking)
+    ) {
+      if (self.sparking) self.sparkingGauge = Math.max(0, self.sparkingGauge - 20);
+      else self.addKi(-100);
+      foe.vanishChaseWindow = 0;
+      foe.vanishChaseDelay = 0;
+      this.performVanishChase(self, foe, 0);
+      this.showBanner('Z-VANISH 对拼!', '反瞬移踢飞 (-1格气)', colors.core, 0.9);
       return;
     }
 
@@ -1394,6 +1498,16 @@ export class SparkingEngine {
           }
           self.activeBeamRef = null;
         }
+      } else if (self.state === 'knockback' && self.stateTimer <= 0) {
+        // 击飞结束落入倒地平躺（knockdown）再爬起（getup）！
+        self.state = 'knockdown';
+        self.stateTimer = 0.52;
+        self.vel.multiplyScalar(0.2);
+        this.effects.spawnShockwaveRing(new THREE.Vector3(self.pos.x, 0.14, self.pos.z), '#ffe8ba', 0.5, 18, 0.3);
+      } else if (self.state === 'knockdown' && self.stateTimer <= 0) {
+        self.state = 'getup';
+        self.stateTimer = 0.34;
+        self.invulnTimer = Math.max(self.invulnTimer, 0.4);
       } else if (self.stateTimer <= 0) {
         self.state = 'idle';
       }
@@ -1481,6 +1595,13 @@ export class SparkingEngine {
 
             const res = foe.takeDamage(finalDmg, stunSec, knock, { chipRatio: 0.2 });
             self.registerHitDealt(res.dealt, 'melee');
+            if (isPlayer) this.statDamageDealt += res.dealt;
+            if (!res.guarded) {
+              self.addTokenProgress(0.055);
+              if (res.emptyKiDevolved) {
+                this.showBanner('算力见底!', `${foe.profile.name} 空蓝受击，退回常态！`, '#ff8855', 1.2);
+              }
+            }
             const kiGainBase = isFinisher ? 18 : 10;
             const kiGain = Math.round(kiGainBase * (self.cotOverclockTimer > 0 ? 1.3 : 1));
             self.addKi(kiGain);
@@ -1703,12 +1824,13 @@ export class SparkingEngine {
       self.guardLastStrafeSign = 0;
     }
 
-    // 9) 聚气 O（满 500 Ki 后继续按住 1.0s 进入 Sparking!）
+    // 9) 聚气 O（满 500 Ki 后继续按住 1.0s 进入 Sparking!，同时缓慢恢复 Token/饭团！）
     if (inp.charge) {
       self.state = 'charge';
       if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 10);
       self.vel.multiplyScalar(0.76);
       self.addKi(75 * stats.kiChargeMul * dt);
+      self.addTokenProgress(0.095 * dt);
       if (isPlayer) {
         this.sound.startCharge();
         this.sound.updateChargePitch(self.ki / self.maxKi);
@@ -1775,9 +1897,9 @@ export class SparkingEngine {
     if (moving) {
       moveDir.normalize();
       const speed = canHyper
-        ? stats.dashSpeed * 1.28 * (self.sparking ? 1.2 : 1)
+        ? stats.dashSpeed * (self.sparking ? 1.42 : 1.28)
         : isSmallDash
-          ? stats.moveSpeed * 1.85 * (self.sparking ? 1.18 : 1)
+          ? stats.moveSpeed * 1.85 * (self.sparking ? 1.22 : 1)
           : stats.moveSpeed * (self.sparking ? 1.15 : 1);
       self.vel.lerp(moveDir.multiplyScalar(speed), Math.min(1, dt * (canHyper ? 13 : isSmallDash ? 11 : 9)));
       self.state = isDashing ? 'dash' : 'move';
@@ -1952,7 +2074,8 @@ export class SparkingEngine {
     this.callbacks.onFlash('#e6faff', 0.62);
     this.hitstop = Math.max(this.hitstop, 0.11);
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.88);
-    this.showBanner('GUARD BREAK!', '防御碎裂！', '#8ef0ff', 1.15);
+    this.statGuardBreaks += 1;
+    this.showBanner('GUARD BREAK!', '防御碎裂 · 承伤 +20%！', '#8ef0ff', 1.15);
   }
 
   /** 光束结束时施加一次终结击飞（确保光束全段伤害都能打满！） */
@@ -2143,6 +2266,9 @@ export class SparkingEngine {
     const dmg = 32 * self.getEffectiveStats().attackMul * self.getProration(false);
     const res = foe.takeDamage(dmg, 0.9, knock, { guardable: false, isHeavyOrSkill: true });
     self.registerHitDealt(res.dealt, 'melee');
+    self.addTokenProgress(0.11);
+    if (self === this.player) this.statDamageDealt += res.dealt;
+    this.chaseCamTimer = 0.24; // 瞬移追击微拉镜特写！
 
     // 重新开启下一次完美追击时间窗（飞出 0.16s 后再亮起 0.62s）
     self.vanishChaseDelay = 0.16;
@@ -2153,7 +2279,7 @@ export class SparkingEngine {
     this.sound.playHit(true);
     this.effects.spawnHitSpark(foe.chestPos, colors.core, true);
     this.effects.spawnShockwaveRing(foe.chestPos, colors.outer, 0.6, 30, 0.32, true);
-    this.hitstop = 0.075;
+    this.hitstop = 0.1; // 追击微慢动作顿帧增强打击感！
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.62);
     this.showBanner(`Z 追击 ×${self.vanishChaseCount}!`, '瞬移踢飞 (-1格气)', colors.core, 0.72);
   }
@@ -2264,19 +2390,69 @@ export class SparkingEngine {
       f.vel.multiplyScalar(Math.max(0, 1 - dt * 2.8));
     }
 
-    // 地面与飞行高度约束
+    // 地面与飞行高度约束（大地图上限 48m）
     if (f.pos.y < 0) {
       f.pos.y = 0;
-      if (f.vel.y < -6) {
-        this.effects.spawnShockwaveRing(new THREE.Vector3(f.pos.x, 0.12, f.pos.z), '#ffe8ba', 0.6, 16, 0.3);
+      if (f.vel.y < -8) {
+        this.effects.spawnShockwaveRing(new THREE.Vector3(f.pos.x, 0.12, f.pos.z), '#ffe8ba', 0.6, 18, 0.32);
+        if (f.state === 'knockback') {
+          this.arena.spawnCrater(f.pos.x, f.pos.z, 2.8);
+          f.state = 'knockdown';
+          f.stateTimer = 0.52;
+        }
         f.vel.y = 0;
       } else {
         f.vel.y = 0;
       }
     }
-    if (f.pos.y > 26) {
-      f.pos.y = 26;
+    if (f.pos.y > 48) {
+      f.pos.y = 48;
       if (f.vel.y > 0) f.vel.y = 0;
+    }
+
+    // 3D 可破坏建筑物理碰撞 + Wall Bounce + 爆气冲刺撞穿！
+    for (const b of this.arena.destructibles) {
+      if (b.state === 'falling' || b.state === 'destroyed') continue;
+      if (f.pos.y > b.height + 0.5) continue;
+      const dx = f.pos.x - b.pos.x;
+      const dz = f.pos.z - b.pos.z;
+      const dist = Math.hypot(dx, dz);
+      const minD = b.radius + 1.05;
+      if (dist < minD && dist > 0.001) {
+        const nx = dx / dist;
+        const nz = dz / dist;
+        const hitDir = new THREE.Vector3(-nx, 0, -nz);
+
+        // 1) 爆气冲刺直接撞穿高楼/山石！
+        if (f.sparking && f.state === 'dash' && f.vel.length() > 36) {
+          const res = this.arena.damageDestructible(b, 140, hitDir, true);
+          this.sound.playExplosion();
+          this.effects.spawnHitSpark(f.chestPos, f.getThemeColors().core, true);
+          this.shakeIntensity = Math.max(this.shakeIntensity, res.broken ? 0.9 : 0.45);
+          if (res.broken) continue;
+        }
+
+        // 2) 击飞撞楼/撞山触发 Wall Bounce 墙面反弹 + 额外撞击伤害！
+        if (f.state === 'knockback' && f.vel.length() > 14) {
+          this.arena.damageDestructible(b, 115, hitDir, true);
+          const dot = f.vel.x * nx + f.vel.z * nz;
+          if (dot < 0) {
+            f.vel.x -= 1.65 * dot * nx;
+            f.vel.z -= 1.65 * dot * nz;
+            f.vel.multiplyScalar(0.68);
+          }
+          f.takeDamage(22, 0.55, null, { guardable: false });
+          this.sound.playExplosion();
+          this.effects.spawnShockwaveRing(f.chestPos, '#ffe3a8', 0.6, 26, 0.35, true);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
+          this.hitstop = Math.max(this.hitstop, 0.07);
+          this.showBanner('WALL BOUNCE!', '撞墙重创！', '#ffbc66', 0.65);
+        }
+
+        // 推出碰撞体防止穿墙
+        f.pos.x = b.pos.x + nx * minD;
+        f.pos.z = b.pos.z + nz * minD;
+      }
     }
 
     // 竞技场半径边界反弹
@@ -2293,6 +2469,33 @@ export class SparkingEngine {
         if (dot > 0) {
           f.vel.x -= 1.6 * dot * nx;
           f.vel.z -= 1.6 * dot * nz;
+        }
+      }
+    }
+  }
+
+  /** 拾取废墟掉落物（黄金 Token / 气力 / 大碗米饭） */
+  private updatePickups(p: Fighter, e: Fighter): void {
+    for (let i = this.arena.pickups.length - 1; i >= 0; i--) {
+      const pk = this.arena.pickups[i];
+      for (const f of [p, e]) {
+        if (f.state === 'ko') continue;
+        if (f.pos.distanceTo(pk.pos) <= 3.6) {
+          if (pk.kind === 'token') {
+            f.addBlastStock(1);
+            if (f === p) this.showBanner('+1 TOKEN', '拾取黄金 Token！', '#ffd85b', 0.75);
+          } else if (pk.kind === 'rice') {
+            f.addKi(120);
+            f.hp = Math.min(f.profile.maxHp, f.hp + 45);
+            if (f === p) this.showBanner('干饭回血!', '+120 气力 / +45 HP', '#67e7ff', 0.75);
+          } else {
+            f.addKi(100);
+            if (f === p) this.showBanner('+1 格气力', '拾取开源算力块！', '#58e2ff', 0.7);
+          }
+          this.sound.playUI();
+          this.effects.spawnShockwaveRing(pk.pos, '#ffe89c', 0.5, 20, 0.3, true);
+          this.arena.removePickup(pk.id);
+          break;
         }
       }
     }
@@ -2342,6 +2545,45 @@ export class SparkingEngine {
       const deflectDist = hitDist + 0.95;
       const distToTarget = proj.pos.distanceTo(target.chestPos);
 
+      // 0) 爆气（Sparking）状态自动弹飞常规小气功弹！
+      if (!proj.isEnergyBall && !proj.deflected && target.sparking && distToTarget < deflectDist) {
+        proj.deflected = true;
+        proj.owner = target.profile.id;
+        const side = new THREE.Vector3(Math.random() - 0.5, 0.85, Math.random() - 0.5).normalize();
+        proj.vel.copy(side.multiplyScalar(proj.speed * 1.15));
+        proj.homingDegPerSec = 0;
+        proj.life = 0.45;
+        this.effects.spawnDeflectSpark(proj.pos, target.getThemeColors().core, false);
+        this.sound.playDeflect(false);
+        continue;
+      }
+
+      // 0.5) 气弹碰撞可破坏建筑（小气弹磨血，强化大气弹/巨球重创倒塌！）
+      let hitBuilding = false;
+      for (const b of this.arena.destructibles) {
+        if (b.state === 'falling' || b.state === 'destroyed') continue;
+        if (proj.pos.y <= b.height + proj.radius && Math.hypot(proj.pos.x - b.pos.x, proj.pos.z - b.pos.z) <= b.radius + proj.radius) {
+          const isHeavy = proj.isEnergyBall || proj.causesHitstun || proj.isSkill;
+          const bDmg = proj.isEnergyBall ? 280 : proj.causesHitstun ? 95 : proj.isSkill ? 42 : 16;
+          const resB = this.arena.damageDestructible(b, bDmg, proj.vel, isHeavy);
+          if (proj.isEnergyBall) {
+            this.arena.damageInRadius(proj.pos, 14, 240, true);
+            this.effects.spawnDomeBurst(proj.pos, 10.5, proj.color, 0.65);
+            this.sound.playExplosion();
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.95);
+          } else if (resB.broken) {
+            this.sound.playExplosion();
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.65);
+          } else {
+            this.effects.spawnHitSpark(proj.pos, proj.color, false);
+          }
+          this.effects.removeProjectile(i);
+          hitBuilding = true;
+          break;
+        }
+      }
+      if (hitBuilding) continue;
+
       // 1) 极限时间按下防御 U：把气功弹原路打回去！（Perfect Reflect）
       if (!proj.isEnergyBall && !proj.deflected && target.guardPerfectTimer > 0 && distToTarget < deflectDist) {
         target.guardPerfectTimer = 0;
@@ -2354,6 +2596,7 @@ export class SparkingEngine {
         proj.homingDegPerSec = Math.max(proj.homingDegPerSec, 95);
         proj.life = 2.6;
         const tCol = target.getThemeColors().core;
+        if (target === p) this.statReflects += 1;
         this.effects.spawnDeflectSpark(proj.pos, tCol, true);
         this.sound.playDeflect(true);
         this.hitstop = Math.max(this.hitstop, 0.055);
@@ -2382,6 +2625,7 @@ export class SparkingEngine {
         proj.homingDegPerSec = 0;
         proj.life = 0.5;
         target.addKi(8);
+        if (target === p) this.statDeflects += 1;
         this.effects.spawnDeflectSpark(proj.pos, target.getThemeColors().outer, false);
         this.sound.playDeflect(false);
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.22);
@@ -2451,6 +2695,23 @@ export class SparkingEngine {
       beam.origin.copy(caster.chestPos).addScaledVector(beam.dir, 1.3);
       beam.length = Math.min(beam.maxLength, beam.length + dt * 115);
       this.effects.updateBeamTransform(beam);
+
+      // 光束持续轰击可破坏建筑/山体（大招轰穿更猛！）
+      for (const b of this.arena.destructibles) {
+        if (b.state === 'falling' || b.state === 'destroyed') continue;
+        const tb = new THREE.Vector3(b.pos.x, Math.min(b.height * 0.5, beam.origin.y), b.pos.z).sub(beam.origin);
+        const pLen = tb.dot(beam.dir);
+        if (pLen > 0 && pLen <= beam.length) {
+          const cl = beam.origin.clone().addScaledVector(beam.dir, pLen);
+          if (cl.y <= b.height + beam.width && Math.hypot(cl.x - b.pos.x, cl.z - b.pos.z) <= b.radius + beam.width) {
+            const br = this.arena.damageDestructible(b, (beam.isUlt ? 340 : 195) * dt, beam.dir, true);
+            if (br.broken) {
+              this.sound.playExplosion();
+              this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
+            }
+          }
+        }
+      }
 
       const toTarget = target.chestPos.clone().sub(beam.origin);
       const projLen = toTarget.dot(beam.dir);
@@ -2625,6 +2886,24 @@ export class SparkingEngine {
     if (this.winner === 'deepseek' && this.ricePersonaEnabled) {
       this.showSubtitle('DEEPSEEK', pickRiceLine('victory') || '吃饱了才有力气推理。鱼片，下一碗你请。', '#67e7ff', 4.5);
     }
+    const score =
+      this.statMaxCombo * 8 +
+      this.statGuardBreaks * 35 +
+      this.statReflects * 40 +
+      this.statDeflects * 12 +
+      this.statBuildingsDestroyed * 18 +
+      (this.winner === p.profile.id ? 120 : 0);
+    const grade: BattleStats['grade'] = score >= 280 ? 'S' : score >= 180 ? 'A' : score >= 95 ? 'B' : 'C';
+    this.finalBattleStats = {
+      maxCombo: this.statMaxCombo,
+      guardBreaks: this.statGuardBreaks,
+      deflects: this.statDeflects,
+      reflects: this.statReflects,
+      buildingsDestroyed: this.arena.destroyedCount,
+      tokensSpent: this.statTokensSpent,
+      damageDealt: Math.round(this.statDamageDealt),
+      grade,
+    };
     this.callbacks.onFlash('#ffffff', 0.72);
     this.showBanner('K.O.!', `${FIGHTER_PROFILES[this.winner].name} 胜出！`, FIGHTER_PROFILES[this.winner].auraOuterColor, 999);
     this.emitHud();
@@ -2672,17 +2951,19 @@ export class SparkingEngine {
       return;
     }
 
-    // 经典《龙珠 Z：电光火石 3》过肩追尾锁定镜头！
+    // 经典《龙珠 Z：电光火石 3》过肩追尾锁定镜头！（大地图远距适度拉远 + 追击瞬移微拉镜）
     const toEnemy = e.pos.clone().sub(p.pos).setY(0);
     const dist = Math.max(2, toEnemy.length());
     toEnemy.normalize();
     const right = new THREE.Vector3(-toEnemy.z, 0, toEnemy.x);
 
-    const followDist = THREE.MathUtils.clamp(6.8 + dist * 0.14, 6.8, 10.6);
+    const followDist = this.chaseCamTimer > 0
+      ? 5.0
+      : THREE.MathUtils.clamp(6.8 + dist * 0.16, 6.8, 14.5);
     const desiredCam = p.pos
       .clone()
       .addScaledVector(toEnemy, -followDist)
-      .addScaledVector(right, 1.9)
+      .addScaledVector(right, this.chaseCamTimer > 0 ? 1.2 : 1.9)
       .add(new THREE.Vector3(0, 3.0 + Math.max(0, (p.pos.y - e.pos.y) * 0.12), 0));
 
     desiredCam.y = Math.max(1.2, desiredCam.y);
@@ -2743,6 +3024,10 @@ export class SparkingEngine {
       previewForms: { ...this.previewForms },
       keyBindings: { ...this.keyBindings },
       touchLayout: { ...this.touchLayout },
+      mapId: this.mapId,
+      destructionPct: Math.round(this.arena.destructionPct * 100),
+      battleStats: this.finalBattleStats,
+      trainingSandbox: { ...this.trainingSandbox },
     });
   }
 }

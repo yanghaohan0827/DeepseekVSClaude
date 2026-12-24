@@ -7,6 +7,83 @@ export type MobileControlsMode = 'auto' | 'on' | 'off';
 
 export type FighterId = 'claude' | 'deepseek' | 'dragon';
 
+export type MapId = 'wasteland' | 'cybercity' | 'sanctuary';
+
+export interface MapProfile {
+  id: MapId;
+  name: string;
+  subtitle: string;
+  radius: number;
+  skyTop: string;
+  skyMid: string;
+  skyHorizon: string;
+  stormTint: string;
+  accent: string;
+  floorColor: string;
+  fogColor: number;
+}
+
+export const MAP_PROFILES: Record<MapId, MapProfile> = {
+  wasteland: {
+    id: 'wasteland',
+    name: '遗迹荒原',
+    subtitle: '山峰巨岩 · 浮空岩柱',
+    radius: 88,
+    skyTop: '#2a6bd6',
+    skyMid: '#7cb5ee',
+    skyHorizon: '#ffe4c4',
+    stormTint: '#8b2d56',
+    accent: '#ffad52',
+    floorColor: '#d4b890',
+    fogColor: 0x9ac3e8,
+  },
+  cybercity: {
+    id: 'cybercity',
+    name: '赛博数据都',
+    subtitle: '玻璃高楼 · 算力天桥',
+    radius: 94,
+    skyTop: '#0d1b3f',
+    skyMid: '#1f4488',
+    skyHorizon: '#42d4ff',
+    stormTint: '#5b1e9c',
+    accent: '#5ce8ff',
+    floorColor: '#253147',
+    fogColor: 0x1a345c,
+  },
+  sanctuary: {
+    id: 'sanctuary',
+    name: '天穹圣殿',
+    subtitle: '算力棱柱 · 浮空方尖碑',
+    radius: 90,
+    skyTop: '#1f1654',
+    skyMid: '#4f3fa8',
+    skyHorizon: '#d9c6ff',
+    stormTint: '#c92f8b',
+    accent: '#d5a8ff',
+    floorColor: '#d7d5eb',
+    fogColor: 0x6257a3,
+  },
+};
+
+export interface BattleStats {
+  maxCombo: number;
+  guardBreaks: number;
+  deflects: number;
+  reflects: number;
+  buildingsDestroyed: number;
+  tokensSpent: number;
+  damageDealt: number;
+  grade: 'S' | 'A' | 'B' | 'C';
+}
+
+export type TrainingAiPreset = 'dummy' | 'blast' | 'guard' | 'aggressive';
+
+export interface TrainingSandbox {
+  infiniteTokens: boolean;
+  infiniteSparking: boolean;
+  aiPreset: TrainingAiPreset;
+}
+
 export type GameMode = 'pve' | 'hard' | 'training';
 
 export type GamePhase = 'menu' | 'intro' | 'fight' | 'clash' | 'ko';
@@ -32,6 +109,9 @@ export type FighterState =
   | 'hitstun'
   | 'guard_broken'
   | 'knockback'
+  | 'knockdown'
+  | 'getup'
+  | 'recovery'
   | 'time_stopped'
   | 'blind'
   | 'clash'
@@ -168,6 +248,10 @@ export interface HudSnapshot {
   previewForms: Partial<Record<FighterId, AnyFormId>>;
   keyBindings: KeyBindings;
   touchLayout: TouchLayout;
+  mapId: MapId;
+  destructionPct: number;
+  battleStats: BattleStats | null;
+  trainingSandbox: TrainingSandbox;
 }
 
 export interface HudSkillChip {
@@ -201,6 +285,10 @@ export interface FighterHudState {
   formColor: string;
   fableTimer: number;
   rhymeStacks: number;
+  temperature: number; // 0..100 模型温度/过载值
+  overheated: boolean;
+  tokenDrainRate: number; // 正数=恢复速率/s，负数=变身消耗速率/s
   statusBadges: string[];
+  buffBars: Array<{ label: string; pct: number; color: string }>;
   skillChips: HudSkillChip[];
 }
