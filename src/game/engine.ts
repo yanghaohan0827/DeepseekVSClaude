@@ -1109,8 +1109,8 @@ export class SparkingEngine {
           this.effects.spawnChargeRock(self.pos);
           self.rockTimer = 0.09;
         }
-        // 非 Claude 角色的通用光束发射（Claude 由 bt3Skills.ts 精确调度）
-        if (!self.isClaude && (self.state === 'super_charge' || self.state === 'ult_charge') && self.stateTimer <= 0) {
+        // 仅非 Claude/DeepSeek 角色（如 Silveria）使用通用光束发射；Claude 与 DeepSeek 由各自的 skills 模块精确调度
+        if (!self.isClaude && !self.isDeepSeek && (self.state === 'super_charge' || self.state === 'ult_charge') && self.stateTimer <= 0) {
           const isUlt = self.state === 'ult_charge';
           self.state = isUlt ? 'ult_fire' : 'super_fire';
           self.stateTimer = isUlt ? 2.1 : 1.4;
@@ -1125,9 +1125,10 @@ export class SparkingEngine {
           this.effects.setSpeedLines(0.95, colors.core);
           this.callbacks.onFlash(colors.core, 0.42);
           this.shakeIntensity = Math.max(this.shakeIntensity, isUlt ? 0.72 : 0.46);
-        } else if (self.state === 'transform' && self.stateTimer <= 0) {
+        } else if (self.stateTimer <= 0) {
+          // 防止 FABLE_ULT_ENDING / HAIKU_ULT_COMETS / OPUS_ULT / DeepSeek 蓄力技倒计时结束后永久死锁在 ult_charge！
           self.state = 'idle';
-          self.pendingTransformTarget = null;
+          if (self.pendingTransformTarget) self.pendingTransformTarget = null;
         }
       } else if (self.state === 'super_fire' || self.state === 'ult_fire') {
         self.vel.multiplyScalar(0.86);
