@@ -4,7 +4,7 @@ import { getDeepSeekSkill } from './data/deepseekData';
 import type { SkillSlot } from './data/movesetTypes';
 import type { Projectile } from './effects';
 import type { Fighter, FighterInput } from './fighter';
-import type { GameMode, TrainingAiPreset } from './types';
+import type { AiPersonality, GameMode, TrainingAiPreset } from './types';
 
 function emptyInput(): FighterInput {
   return {
@@ -341,7 +341,8 @@ export class FighterAI {
     trainingPreset: TrainingAiPreset = 'dummy',
     projectiles: Projectile[] = [],
     destructibles: Destructible[] = [],
-    pickups: ArenaPickup[] = []
+    pickups: ArenaPickup[] = [],
+    personality: AiPersonality = 'balanced'
   ): FighterInput {
     const inp = emptyInput();
 
@@ -365,11 +366,14 @@ export class FighterAI {
 
     // 终极公平满血超级 AI：独立帧级博弈大脑！
     if (mode === 'super_ai') {
-      return this.computeSuperAI(self, target, dt, projectiles, destructibles, pickups);
+      return this.computeSuperAI(self, target, dt, projectiles, destructibles, pickups, personality);
     }
 
     const easy = mode === 'easy';
     const hard = mode === 'hard' || (mode === 'training' && trainingPreset === 'aggressive');
+    const isSteady = personality === 'steady';
+    const isRushdown = personality === 'rushdown';
+    const isDistiller = personality === 'distiller';
     const dist = self.pos.distanceTo(target.pos);
     const dy = target.pos.y - self.pos.y;
 
@@ -418,12 +422,28 @@ export class FighterAI {
       }
     }
 
-    // 3) 击飞对手后的瞬移追击
+    // 3) 击飞对手后的瞬移追击（支持 ↑抽飞砸楼 / ↓下砸造坑 / ←→横绕背踢！）
     if (self.vanishChaseWindow > 0 && self.vanishChaseDelay <= 0 && target.state === 'knockback') {
-      if ((self.sparking || self.ki >= 100) && Math.random() < (hard ? 0.28 : easy ? 0.03 : 0.1)) {
+      if ((self.sparking || self.ki >= 100) && Math.random() < (hard ? 0.34 : easy ? 0.03 : 0.12)) {
         inp.attackPressed = true;
+        if (target.pos.y > 12) inp.moveForward = -1;
+        else if (Math.random() < 0.45) inp.moveForward = 1;
+        else inp.moveRight = this.strafeDir;
         return inp;
       }
+    }
+
+    // 3.5) 耗气冲刺取消（Dash Cancel）：连段/重击命中后按 K 耗半格气突进延连！
+    if (
+      !easy &&
+      (self.state === 'attack' || self.state === 'heavy_attack') &&
+      self.attackHasHit &&
+      (self.ki >= 180 || self.sparking) &&
+      (self.state === 'heavy_attack' || self.comboStep >= 3) &&
+      Math.random() < (isRushdown ? 0.32 : hard ? 0.14 : 0.04)
+    ) {
+      inp.dashPressed = true;
+      return inp;
     }
 
     // 4) 对手释放光束 / 巨型能量球：主动识别并触发真实 BEAM CLASH 或绕侧闪避
@@ -465,28 +485,36 @@ export class FighterAI {
       return inp;
     }
 
-    // 5.5) 对手扑抓蒸馏（grab_lunge）：hard/pve 会横闪躲开或开火打断
-    if (!easy && this.isEnemyGrabThreat(self, target) && Math.random() < (hard ? 0.65 : 0.22)) {
-      if (dist > 5 && self.blastCooldown <= 0 && (self.ki >= 20 || self.sparking) && Math.random() < 0.4) {
-        inp.blastPressed = true;
-        inp.blastReleased = true;
+    // 5.5) 对手扑抓蒸馏（grab_lunge）：贴近瞬间卡点按 U 甩开（Grab Tech!），远点横闪或开火打断
+    if (!easy && this.isEnemyGrabThreat(self, target)) {
+      if (dist <= 5.4 && Math.random() < (hard ? (isSteady ? 0.42 : 0.28) : 0.08)) {
+        inp.guard = true;
+        inp.guardPressed = true;
         return inp;
       }
-      inp.moveRight = this.strafeDir;
-      inp.dash = true;
-      inp.hyperDash = hard && (self.ki > 50 || self.sparking);
-      return inp;
+      if (Math.random() < (hard ? 0.65 : 0.22)) {
+        if (dist > 5 && self.blastCooldown <= 0 && (self.ki >= 20 || self.sparking) && Math.random() < 0.4) {
+          inp.blastPressed = true;
+          inp.blastReleased = true;
+          return inp;
+        }
+        inp.moveRight = this.strafeDir;
+        inp.dash = true;
+        inp.hyperDash = hard && (self.ki > 50 || self.sparking);
+        return inp;
+      }
     }
 
-    // 5.6) 主动双击冲刺扑抓蒸馏（破龟防 / 缺 Token / 吸空对方变身！）
-    if (!easy && self.grabCooldown <= 0 && dist >= 3.5 && dist <= 12 && !target.isBusyLocked()) {
+    // 5.6) 主动双击冲刺扑抓蒸馏（受 AI 性格加成：蒸馏猎手大幅提高频率！）
+    if (!easy && self.grabCooldown <= 0 && dist >= 3.5 && dist <= (isDistiller ? 13.5 : 12) && !target.isBusyLocked()) {
       const targetGuarding = target.state === 'guard';
       const canRevertSnipe = target.isTransformed() && target.getEffectiveStockValue() <= 1.1;
+      const distMul = isDistiller ? 2.8 : isRushdown ? 1.15 : isSteady ? 0.55 : 1.0;
       const wantGrab =
-        (targetGuarding && (hard ? 0.045 : 0.015)) ||
-        (canRevertSnipe && (hard ? 0.055 : 0.012)) ||
-        (self.blastStock < 2 && (hard ? 0.018 : 0.005));
-      if (wantGrab && Math.random() < wantGrab) {
+        (targetGuarding && (hard ? 0.045 : 0.015) * distMul) ||
+        (canRevertSnipe && (hard ? 0.055 : 0.012) * distMul) ||
+        (self.blastStock < (isDistiller ? 4 : 2) && (hard ? 0.02 : 0.006) * distMul);
+      if (wantGrab && Math.random() < Math.min(0.45, wantGrab)) {
         inp.grabPressed = true;
         return inp;
       }
@@ -529,14 +557,14 @@ export class FighterAI {
           : 0.6 + Math.random() * 0.6;
       if (Math.random() < 0.45) this.strafeDir *= -1;
 
-      if (self.ki < 110 && dist > 12) {
+      if (self.ki < (isSteady ? 190 : 110) && dist > (isSteady ? 9 : 12)) {
         this.tactic = 'charge';
       } else if (dist > 16) {
-        this.tactic = Math.random() < (easy ? 0.45 : 0.68) ? 'approach' : self.ki < 350 ? 'charge' : 'strafe';
+        this.tactic = Math.random() < (easy ? 0.45 : isRushdown ? 0.88 : isSteady ? 0.5 : 0.68) ? 'approach' : self.ki < 350 ? 'charge' : 'strafe';
       } else if (dist < 4.8) {
         if (
           (target.state === 'attack' || target.state === 'heavy_attack') &&
-          Math.random() < (hard ? 0.55 : easy ? 0.12 : 0.26)
+          Math.random() < (hard ? (isSteady ? 0.72 : isRushdown ? 0.35 : 0.55) : easy ? 0.12 : 0.26)
         ) {
           this.tactic = 'guard';
         } else {
@@ -544,7 +572,7 @@ export class FighterAI {
         }
       } else {
         const r = Math.random();
-        if (r < 0.42) this.tactic = 'approach';
+        if (r < (isRushdown ? 0.68 : 0.42)) this.tactic = 'approach';
         else if (r < 0.72) this.tactic = 'strafe';
         else if (r < 0.88 && self.ki < 320) this.tactic = 'charge';
         else this.tactic = 'retreat';
@@ -650,9 +678,13 @@ export class FighterAI {
     dt: number,
     projectiles: Projectile[],
     destructibles: Destructible[],
-    pickups: ArenaPickup[]
+    pickups: ArenaPickup[],
+    personality: AiPersonality = 'balanced'
   ): FighterInput {
     const inp = emptyInput();
+    const isSteady = personality === 'steady';
+    const isRushdown = personality === 'rushdown';
+    const isDistiller = personality === 'distiller';
     const dist = self.pos.distanceTo(target.pos);
     const dy = target.pos.y - self.pos.y;
     const toTarget = target.pos.clone().sub(self.pos).setY(0).normalize();
@@ -798,10 +830,15 @@ export class FighterAI {
       return inp;
     }
 
-    // 5.5) 对手扑抓蒸馏（grab_lunge）：零作弊帧级应对（侧闪抓后摇 / 快弹打断 / 识破反制！）
+    // 5.5) 对手扑抓蒸馏（grab_lunge）：零作弊帧级应对（贴近卡点按 U 甩开 Grab Tech / 识破 / 侧闪打断！）
     if (this.isEnemyGrabThreat(self, target)) {
       this.resetBlastCharge();
-      if (dist <= 4.6 && self.ki >= 25 && self.perceptionTimer <= 0 && Math.random() < 0.35) {
+      if (dist <= 5.6 && Math.random() < (isSteady ? 0.82 : 0.68)) {
+        inp.guard = true;
+        inp.guardPressed = true;
+        return inp;
+      }
+      if (dist <= 4.6 && self.ki >= 25 && self.perceptionTimer <= 0 && Math.random() < 0.4) {
         inp.perceptionPressed = true;
         return inp;
       }
@@ -818,14 +855,15 @@ export class FighterAI {
     }
 
     // 5.6) 主动扑抓蒸馏：狙击快枯竭的变身对手 / 撕开龟防 / 补充自身 Token！
-    if (self.grabCooldown <= 0 && dist >= 3.2 && dist <= 13.5 && !target.isBusyLocked()) {
-      const canRevertSnipe = target.isTransformed() && target.getEffectiveStockValue() <= 1.2;
+    if (self.grabCooldown <= 0 && dist >= 3.2 && dist <= (isDistiller ? 15 : 13.5) && !target.isBusyLocked()) {
+      const canRevertSnipe = target.isTransformed() && target.getEffectiveStockValue() <= 1.25;
       const punishGuard = target.state === 'guard' || this.superGuardBias > 0.42;
-      const needStock = self.blastStock < 2;
+      const needStock = self.blastStock < (isDistiller ? 4 : 2);
+      const distMul = isDistiller ? 2.4 : isSteady ? 0.65 : 1.0;
       if (
-        (canRevertSnipe && Math.random() < 0.14) ||
-        (punishGuard && dist <= 11 && Math.random() < 0.11) ||
-        (needStock && target.getEffectiveStockValue() >= 0.8 && dist <= 10 && Math.random() < 0.03)
+        (canRevertSnipe && Math.random() < Math.min(0.45, 0.16 * distMul)) ||
+        (punishGuard && dist <= 11.5 && Math.random() < Math.min(0.4, 0.12 * distMul)) ||
+        (needStock && target.getEffectiveStockValue() >= 0.8 && dist <= 11 && Math.random() < Math.min(0.25, 0.04 * distMul))
       ) {
         this.resetBlastCharge();
         this.superChargeHold = 0;
@@ -868,13 +906,51 @@ export class FighterAI {
       }
     }
 
-    // 8) 击飞对手后的精准追击（固定留足 1 格保命反击气力！）
+    // 8) 击飞对手后的精准方向追击（↑抽飞砸楼 / ↓下砸造坑 / ←→横绕背踢，留足保命气力！）
     if (self.vanishChaseWindow > 0 && self.vanishChaseDelay <= 0 && target.state === 'knockback') {
       if (self.sparking || self.ki >= 200 || (self.ki >= 100 && self.vanishChaseCount < 2)) {
         inp.attackPressed = true;
-        inp.moveForward = self.pos.y > 16 ? -1 : 0; // 高空砸地制造地面弹坑与倒地
+        if (self.pos.y > 14) {
+          inp.moveForward = -1; // 高空砸地制造大弹坑与倒地
+        } else {
+          // 寻找附近建筑方向把对手抽飞触发 Wall Bounce！
+          let hitSide = 0;
+          let hitFwd = 1;
+          const flatToT = target.pos.clone().sub(self.pos).setY(0);
+          if (flatToT.lengthSq() > 0.1) {
+            flatToT.normalize();
+            const rAxis = new THREE.Vector3(-flatToT.z, 0, flatToT.x);
+            for (const b of destructibles) {
+              if (b.state === 'falling' || b.state === 'destroyed') continue;
+              const vB = new THREE.Vector3(b.pos.x - target.pos.x, 0, b.pos.z - target.pos.z);
+              const dB = vB.length();
+              if (dB < 24 && dB > 1) {
+                const nB = vB.divideScalar(dB);
+                if (Math.abs(nB.dot(rAxis)) > 0.72) {
+                  hitSide = nB.dot(rAxis) >= 0 ? 1 : -1;
+                  hitFwd = 0;
+                  break;
+                }
+              }
+            }
+          }
+          inp.moveForward = hitFwd;
+          inp.moveRight = hitSide;
+        }
         return inp;
       }
+    }
+
+    // 8.5) 耗气冲刺取消（Dash Cancel）：命中连段末或重击后，耗半格气突进延连压制！
+    if (
+      (self.state === 'attack' || self.state === 'heavy_attack') &&
+      self.attackHasHit &&
+      (self.ki >= 180 || self.sparking) &&
+      (self.state === 'heavy_attack' || self.comboStep >= 4) &&
+      Math.random() < (isRushdown ? 0.55 : isSteady ? 0.12 : 0.28)
+    ) {
+      inp.dashPressed = true;
+      return inp;
     }
 
     // 9) 破防/硬直黄金输出窗口：毫不留情砸终极奥义 / 必杀技！

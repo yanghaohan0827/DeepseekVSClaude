@@ -73,7 +73,55 @@ export interface BattleStats {
   buildingsDestroyed: number;
   tokensSpent: number;
   damageDealt: number;
+  distillReverts: number;
+  grabTechs: number;
+  clashesWon: number;
   grade: 'S' | 'A' | 'B' | 'C';
+}
+
+export type AiPersonality = 'balanced' | 'steady' | 'rushdown' | 'distiller';
+
+export const AI_PERSONALITIES: Array<{ id: AiPersonality; label: string; desc: string }> = [
+  { id: 'balanced', label: '均衡', desc: '攻守兼备 · 全能标准' },
+  { id: 'steady', label: '稳健运营', desc: '控距聚气 · 高频防反' },
+  { id: 'rushdown', label: '激进压制', desc: '高速冲刺 · 取消连段' },
+  { id: 'distiller', label: '蒸馏猎手', desc: '专抓破绽 · 狙击退变' },
+];
+
+export interface AudioSettings {
+  bgmEnabled: boolean;
+  bgmVolume: number; // 0..1
+  sfxVolume: number; // 0..1
+}
+
+export interface MatchRecord {
+  id: number;
+  date: string;
+  playerId: FighterId;
+  enemyId: FighterId;
+  mode: GameMode;
+  personality: AiPersonality;
+  mapId: MapId;
+  won: boolean;
+  grade: BattleStats['grade'];
+  maxCombo: number;
+  damageDealt: number;
+  distillReverts: number;
+}
+
+export interface CareerRecords {
+  totalBattles: number;
+  totalWins: number;
+  bestCombo: number;
+  bestDamage: number;
+  totalDistillReverts: number;
+  totalGrabTechs: number;
+  totalClashesWon: number;
+  totalBuildingsDestroyed: number;
+  totalReflects: number;
+  totalGuardBreaks: number;
+  byMode: Record<GameMode, { wins: number; losses: number }>;
+  history: MatchRecord[];
 }
 
 export type TrainingAiPreset = 'dummy' | 'blast' | 'guard' | 'aggressive';
@@ -258,6 +306,10 @@ export interface HudSnapshot {
   battleStats: BattleStats | null;
   trainingSandbox: TrainingSandbox;
   showMobileSkillShortcuts: boolean;
+  aiPersonality: AiPersonality;
+  audioSettings: AudioSettings;
+  hasKoReplay: boolean;
+  koReplayActive: boolean;
   offscreenEnemy: {
     active: boolean;
     xPct: number; // 0..100

@@ -15,10 +15,14 @@ import {
   type BindableAction,
   type TouchLayout,
 } from '../game/keyBindings';
+import { loadCareerRecords, resetCareerRecords } from '../game/records';
 import {
+  AI_PERSONALITIES,
   FIGHTER_PROFILES,
   MAP_PROFILES,
+  type AiPersonality,
   type AnyFormId,
+  type AudioSettings,
   type FighterHudState,
   type FighterId,
   type GameMode,
@@ -29,7 +33,7 @@ import {
   type TrainingSandbox,
 } from '../game/types';
 
-export type MenuPage = 'title' | 'home' | 'mode' | 'select' | 'movelist' | 'settings';
+export type MenuPage = 'title' | 'home' | 'mode' | 'select' | 'movelist' | 'records' | 'settings';
 
 export interface HudActions {
   onSelectPlayer: (id: FighterId) => void;
@@ -51,6 +55,9 @@ export interface HudActions {
   onSetTrainingSandbox: (patch: Partial<TrainingSandbox>) => void;
   onResetBuildings: () => void;
   onToggleMobileSkillShortcuts: (show: boolean) => void;
+  onSetAiPersonality: (p: AiPersonality) => void;
+  onSetAudioSettings: (patch: Partial<AudioSettings>) => void;
+  onReplayKo: () => void;
 }
 
 const CLAUDE_FORM_ORDER: FormId[] = ['haiku', 'sonnet', 'opus', 'fable'];
@@ -269,11 +276,13 @@ export class HudView {
       });
     }
 
-    // KO 结算面板（含 AI Benchmark 评级报告！）
+    // KO 结算面板（含 AI Benchmark 评级报告 + 慢放重播！）
     const koWrap = this.root.querySelector('#ko-wrap') as HTMLElement | null;
     if (koWrap) {
       if (snap.phase === 'ko' && snap.winner) {
-        if (!koWrap.querySelector('.ko-panel')) {
+        if (snap.koReplayActive) {
+          koWrap.innerHTML = `<div class="ko-replay-tag">▶ KO REPLAY · 0.35×</div>`;
+        } else if (!koWrap.querySelector('.ko-panel')) {
           const wp = FIGHTER_PROFILES[snap.winner];
           const st = snap.battleStats;
           const statsHtml = st
@@ -284,9 +293,9 @@ export class HudView {
                 <div><span>最高连击</span><b>${st.maxCombo}</b></div>
                 <div><span>破防碎盾</span><b>${st.guardBreaks}</b></div>
                 <div><span>弹反/拍飞</span><b>${st.reflects}/${st.deflects}</b></div>
-                <div><span>拆毁建筑</span><b>${st.buildingsDestroyed}</b></div>
-                <div><span>总输出伤害</span><b>${st.damageDealt}</b></div>
-                <div><span>评级基准</span><b>BT3·AI</b></div>
+                <div><span>蒸馏退变</span><b>${st.distillReverts}</b></div>
+                <div><span>甩抓/对拼</span><b>${st.grabTechs}/${st.clashesWon}</b></div>
+                <div><span>拆毁/伤害</span><b>${st.buildingsDestroyed}/${st.damageDealt}</b></div>
               </div>
             </div>
             `
@@ -296,11 +305,13 @@ export class HudView {
               ${statsHtml}
               <div class="ko-quote">${wp.name}：${wp.winQuote}</div>
               <div class="ko-btns">
+                ${snap.hasKoReplay ? '<button class="bt3-ghost-btn" id="btn-replay-ko">▶ 重播 KO 慢放</button>' : ''}
                 <button class="bt3-primary-btn" id="btn-rematch">再来一局</button>
                 <button class="bt3-ghost-btn" id="btn-menu-ko">返回主菜单</button>
               </div>
             </div>
           `;
+          koWrap.querySelector('#btn-replay-ko')?.addEventListener('click', () => this.actions.onReplayKo());
           koWrap.querySelector('#btn-rematch')?.addEventListener('click', () => this.actions.onStart());
           koWrap.querySelector('#btn-menu-ko')?.addEventListener('click', () => this.actions.onReturnMenu());
         }
@@ -326,6 +337,9 @@ export class HudView {
         break;
       case 'movelist':
         this.renderMovelistPage(false);
+        break;
+      case 'records':
+        this.renderRecordsPage();
         break;
       case 'settings':
         this.renderSettingsPage(snap);
@@ -382,9 +396,14 @@ export class HudView {
               <span class="mi-text"><strong>招式图鉴</strong><small>连段派生 · 技能表</small></span>
               <span class="mi-arrow">›</span>
             </button>
-            <button class="bt3-menu-item" id="nav-settings">
+            <button class="bt3-menu-item" id="nav-records">
               <span class="mi-idx">04</span>
-              <span class="mi-text"><strong>游戏设置</strong><small>音效 · 鲸鱼娘皮肤 · 触控</small></span>
+              <span class="mi-text"><strong>战绩榜单</strong><small>胜率统计 · 历史战绩</small></span>
+              <span class="mi-arrow">›</span>
+            </button>
+            <button class="bt3-menu-item" id="nav-settings">
+              <span class="mi-idx">05</span>
+              <span class="mi-text"><strong>游戏设置</strong><small>BGM/音效 · 鲸鱼娘 · 触控</small></span>
               <span class="mi-arrow">›</span>
             </button>
           </nav>
@@ -411,6 +430,7 @@ export class HudView {
       this.movelistForm = snap.playerId === 'deepseek' ? 'flash' : 'haiku';
       this.goPage('movelist');
     });
+    this.root.querySelector('#nav-records')?.addEventListener('click', () => this.goPage('records'));
     this.root.querySelector('#nav-settings')?.addEventListener('click', () => this.goPage('settings'));
     this.root.querySelector('#nav-back-title')?.addEventListener('click', () => this.goPage('title'));
   }
@@ -544,6 +564,17 @@ export class HudView {
         </div>
 
         <div class="sel-bottom">
+          ${
+            snap.mode !== 'training'
+              ? `<div class="personality-row">
+                  <span class="pers-label">AI 风格</span>
+                  ${AI_PERSONALITIES.map(
+                    (ap) =>
+                      `<button class="pers-pill ${snap.aiPersonality === ap.id ? 'active' : ''}" data-pers="${ap.id}" title="${ap.desc}">${ap.label}</button>`
+                  ).join('')}
+                </div>`
+              : ''
+          }
           <div class="map-row">
             ${(['wasteland', 'cybercity', 'sanctuary'] as MapId[])
               .map((mid) => {
@@ -591,6 +622,13 @@ export class HudView {
         this.root.querySelectorAll('.map-pill').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
+    this.root.querySelectorAll('.pers-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pid = (btn as HTMLElement).dataset.pers as AiPersonality;
+        this.actions.onSetAiPersonality(pid);
+        this.root.querySelectorAll('.pers-pill').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
     this.root.querySelector('#btn-start')?.addEventListener('click', () => this.actions.onStart());
   }
 
@@ -603,6 +641,9 @@ export class HudView {
       el.classList.toggle('is-cpu', snap.enemyId === id);
       el.querySelector('.rp-badge')!.textContent = snap.playerId === id ? '1P' : snap.enemyId === id ? 'CPU' : '';
     }
+    this.root.querySelectorAll('.pers-pill').forEach((b) => {
+      b.classList.toggle('active', (b as HTMLElement).dataset.pers === snap.aiPersonality);
+    });
   }
 
   /** 5) 招式图鉴页（可从主菜单或战斗暂停随时打开） */
@@ -688,11 +729,13 @@ export class HudView {
 
           <div class="ml-basics">
             <span><kbd>${kJ}</kbd> 普攻连击 / 长按蓄力(霸体+破防碎屏)</span>
-            <span><kbd>${kK}</kbd> 小冲刺 / 双击<kbd>${kK}</kbd> 扑抓蒸馏 / <kbd>${kO}+${kK}</kbd> 超高速3D移动</span>
+            <span><kbd>${kK}</kbd> 小冲刺 / 双击<kbd>${kK}</kbd> 扑抓蒸馏 / 连段中<kbd>${kK}</kbd> 耗半格气冲刺取消</span>
+            <span><kbd>${kO}+${kK}</kbd> 超高速3D移动</span>
             <span><kbd>${kI}</kbd> 气弹 / 长按大气功弹</span>
-            <span><kbd>${kU}</kbd> 防御(左右摇杆拍飞 / 极限按${kU}反弹气弹)</span>
+            <span><kbd>${kU}</kbd> 防御(拍飞/极限反弹气弹/被抓瞬间甩开)</span>
             <span><kbd>${kU}+${kI}</kbd> 识破弹反</span>
             <span><kbd>${kO}</kbd> 聚气(满气进Sparking)</span>
+            <span>追击派生：↑<kbd>${kJ}</kbd>抽飞 / ↓<kbd>${kJ}</kbd>下砸 / ←→<kbd>${kJ}</kbd>横踢</span>
             <span><kbd>${kM}/${kN}</kbd> 上升/下降</span>
             <span><kbd>${kP}</kbd> 变身(<kbd>↓+${kP}</kbd> 降阶 / 长按${kP} 解除)</span>
           </div>
@@ -754,10 +797,32 @@ export class HudView {
       bodyHtml = `
         <div class="setting-row">
           <div>
-            <div class="st-label">战斗音效</div>
-            <div class="st-desc">打击、光束、蓄气、弹反与破防玻璃碎裂音效</div>
+            <div class="st-label">总声音开关</div>
+            <div class="st-desc">一键静音或恢复全部战斗音效与背景音乐</div>
           </div>
           <button class="toggle-btn ${!snap.muted ? 'on' : ''}" id="set-mute">${!snap.muted ? '开启' : '静音'}</button>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="st-label">战斗动态 BGM</div>
+            <div class="st-desc">常态合成器燃曲，任意角色 Sparking! 自动切换加速高潮轨</div>
+          </div>
+          <button class="toggle-btn ${snap.audioSettings.bgmEnabled ? 'on' : ''}" id="set-bgm">${snap.audioSettings.bgmEnabled ? '开启' : '关闭'}</button>
+        </div>
+
+        <div class="setting-card">
+          <div class="sc-head">
+            <span class="st-label">音量调节（实时生效）</span>
+          </div>
+          <div class="slider-row">
+            <span>BGM 音量：<b id="val-bgm-vol">${Math.round(snap.audioSettings.bgmVolume * 100)}%</b></span>
+            <input type="range" id="range-bgm-vol" min="0" max="1" step="0.05" value="${snap.audioSettings.bgmVolume}" />
+          </div>
+          <div class="slider-row">
+            <span>音效音量：<b id="val-sfx-vol">${Math.round(snap.audioSettings.sfxVolume * 100)}%</b></span>
+            <input type="range" id="range-sfx-vol" min="0" max="1" step="0.05" value="${snap.audioSettings.sfxVolume}" />
+          </div>
         </div>
 
         <div class="setting-row">
@@ -853,6 +918,27 @@ export class HudView {
       });
     });
     this.root.querySelector('#set-mute')?.addEventListener('click', () => this.actions.onToggleMute());
+    this.root.querySelector('#set-bgm')?.addEventListener('click', () => {
+      this.actions.onSetAudioSettings({ bgmEnabled: !snap.audioSettings.bgmEnabled });
+    });
+    const bgmInput = this.root.querySelector('#range-bgm-vol') as HTMLInputElement | null;
+    if (bgmInput) {
+      bgmInput.addEventListener('input', () => {
+        const val = parseFloat(bgmInput.value);
+        const label = this.root.querySelector('#val-bgm-vol');
+        if (label) label.textContent = `${Math.round(val * 100)}%`;
+        this.actions.onSetAudioSettings({ bgmVolume: val });
+      });
+    }
+    const sfxInput = this.root.querySelector('#range-sfx-vol') as HTMLInputElement | null;
+    if (sfxInput) {
+      sfxInput.addEventListener('input', () => {
+        const val = parseFloat(sfxInput.value);
+        const label = this.root.querySelector('#val-sfx-vol');
+        if (label) label.textContent = `${Math.round(val * 100)}%`;
+        this.actions.onSetAudioSettings({ sfxVolume: val });
+      });
+    }
     this.root.querySelector('#set-fullscreen')?.addEventListener('click', () => this.actions.onToggleFullscreen());
     this.root.querySelector('#set-mc-skills')?.addEventListener('click', () => {
       this.actions.onToggleMobileSkillShortcuts(!snap.showMobileSkillShortcuts);
@@ -932,6 +1018,11 @@ export class HudView {
       muteBtn.textContent = !snap.muted ? '开启' : '静音';
       muteBtn.classList.toggle('on', !snap.muted);
     }
+    const bgmBtn = this.root.querySelector('#set-bgm');
+    if (bgmBtn) {
+      bgmBtn.textContent = snap.audioSettings.bgmEnabled ? '开启' : '关闭';
+      bgmBtn.classList.toggle('on', snap.audioSettings.bgmEnabled);
+    }
     const riceBtn = this.root.querySelector('#set-rice');
     if (riceBtn) {
       riceBtn.textContent = snap.ricePersonaEnabled ? '开启' : '关闭';
@@ -946,6 +1037,78 @@ export class HudView {
         if (act) btn.textContent = formatKeyCode(snap.keyBindings[act]);
       });
     }
+  }
+
+  /** 本地历史战绩榜页面 */
+  private renderRecordsPage(): void {
+    const rec = loadCareerRecords();
+    const winRate = rec.totalBattles > 0 ? Math.round((rec.totalWins / rec.totalBattles) * 100) : 0;
+    const modeLabels: Array<{ id: GameMode; name: string }> = [
+      { id: 'easy', name: '新兵 AI' },
+      { id: 'pve', name: '标准 AI' },
+      { id: 'hard', name: '宗师 AI' },
+      { id: 'super_ai', name: '超级 AI' },
+    ];
+    const persMap: Record<string, string> = {
+      balanced: '均衡',
+      steady: '稳健',
+      rushdown: '激进',
+      distiller: '蒸馏',
+    };
+    const histHtml =
+      rec.history.length > 0
+        ? rec.history
+            .map(
+              (m) => `
+              <div class="rec-row ${m.won ? 'win' : 'lose'}">
+                <span class="rr-res">${m.won ? '胜' : '负'} · ${m.grade}</span>
+                <span>${FIGHTER_PROFILES[m.playerId].name} vs ${FIGHTER_PROFILES[m.enemyId].name} <span class="rr-sub">${persMap[m.personality] ?? ''} · ${MAP_PROFILES[m.mapId].name}</span></span>
+                <span>连击 ${m.maxCombo}</span>
+                <span>伤 ${m.damageDealt}</span>
+                <span class="rr-sub">${m.date}</span>
+              </div>
+            `
+            )
+            .join('')
+        : '<div class="rec-empty">暂无正式对战记录，快去激战模式打一局吧！（练习模式不计入）</div>';
+
+    this.root.innerHTML = `
+      <div class="page-overlay page-sub">
+        <div class="sub-panel wide">
+          <div class="sub-header">
+            <button class="back-chip" id="rec-back">‹ 返回</button>
+            <h2>本地战绩榜</h2>
+            <button class="mini-reset" id="rec-reset" style="margin-left:auto;">清空战绩</button>
+          </div>
+
+          <div class="rec-summary">
+            <div class="rec-stat"><span>总胜率</span><b>${winRate}%</b></div>
+            <div class="rec-stat"><span>胜 / 总场</span><b>${rec.totalWins}/${rec.totalBattles}</b></div>
+            <div class="rec-stat"><span>最高连击</span><b>${rec.bestCombo}</b></div>
+            <div class="rec-stat"><span>蒸馏退变</span><b>${rec.totalDistillReverts}</b></div>
+            <div class="rec-stat"><span>甩抓 / 对拼胜</span><b>${rec.totalGrabTechs}/${rec.totalClashesWon}</b></div>
+            <div class="rec-stat"><span>反弹 / 破防</span><b>${rec.totalReflects}/${rec.totalGuardBreaks}</b></div>
+          </div>
+
+          <div class="rec-modes">
+            ${modeLabels
+              .map((ml) => {
+                const b = rec.byMode[ml.id] ?? { wins: 0, losses: 0 };
+                return `<div class="rec-mode-card"><span>${ml.name}</span><b>${b.wins}胜 ${b.losses}负</b></div>`;
+              })
+              .join('')}
+          </div>
+
+          <div class="rec-history">${histHtml}</div>
+        </div>
+      </div>
+    `;
+
+    this.root.querySelector('#rec-back')?.addEventListener('click', () => this.goPage('home'));
+    this.root.querySelector('#rec-reset')?.addEventListener('click', () => {
+      resetCareerRecords();
+      this.renderRecordsPage();
+    });
   }
 
   private renderBattleShell(snap: HudSnapshot): void {

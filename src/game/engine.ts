@@ -22,12 +22,16 @@ import {
   type KeyBindings,
   type TouchLayout,
 } from './keyBindings';
+import { loadAiPersonality, recordBattleResult, saveAiPersonality } from './records';
 import {
   FIGHTER_PROFILES,
   MAP_PROFILES,
+  type AiPersonality,
   type AnyFormId,
+  type AudioSettings,
   type BattleStats,
   type FighterId,
+  type FighterState,
   type GameMode,
   type GamePhase,
   type HudSnapshot,
@@ -35,6 +39,15 @@ import {
   type MobileControlsMode,
   type TrainingSandbox,
 } from './types';
+
+interface KoReplayFrame {
+  pPos: THREE.Vector3;
+  pYaw: number;
+  pState: FighterState;
+  ePos: THREE.Vector3;
+  eYaw: number;
+  eState: FighterState;
+}
 
 interface ScheduledEvent {
   delay: number;
@@ -81,6 +94,16 @@ export class SparkingEngine {
   private statBuildingsDestroyed = 0;
   private statTokensSpent = 0;
   private statDamageDealt = 0;
+  private statDistillReverts = 0;
+  private statGrabTechs = 0;
+  private statClashesWon = 0;
+  private aiPersonality: AiPersonality = loadAiPersonality();
+  private koSlowMoTimer = 0;
+  private koReplayFrames: KoReplayFrame[] = [];
+  private koReplayAccum = 0;
+  private koReplayActive = false;
+  private koReplayCursor = 0;
+  private koEndPosSnap: { pPos: THREE.Vector3; pYaw: number; ePos: THREE.Vector3; eYaw: number } | null = null;
   private finalBattleStats: BattleStats | null = null;
 
   private elapsed = 0;
@@ -379,6 +402,29 @@ export class SparkingEngine {
   public setTrainingSandbox(patch: Partial<TrainingSandbox>): void {
     this.trainingSandbox = { ...this.trainingSandbox, ...patch };
     this.sound.playUI();
+    this.emitHud();
+  }
+
+  public setAiPersonality(p: AiPersonality): void {
+    this.aiPersonality = p;
+    saveAiPersonality(p);
+    this.sound.playUI();
+    this.emitHud();
+  }
+
+  public setAudioSettings(patch: Partial<AudioSettings>): void {
+    this.sound.unlock();
+    this.sound.setAudioSettings(patch);
+    this.emitHud();
+  }
+
+  public replayKoMoment(): void {
+    if (this.phase !== 'ko' || this.koReplayFrames.length < 2 || !this.fighters) return;
+    this.sound.unlock();
+    this.sound.playUI();
+    this.koReplayActive = true;
+    this.koReplayCursor = 0;
+    this.koSlowMoTimer = 0;
     this.emitHud();
   }
 
@@ -705,6 +751,15 @@ export class SparkingEngine {
     this.statBuildingsDestroyed = 0;
     this.statTokensSpent = 0;
     this.statDamageDealt = 0;
+    this.statDistillReverts = 0;
+    this.statGrabTechs = 0;
+    this.statClashesWon = 0;
+    this.koSlowMoTimer = 0;
+    this.koReplayFrames = [];
+    this.koReplayAccum = 0;
+    this.koReplayActive = false;
+    this.koReplayCursor = 0;
+    this.koEndPosSnap = null;
     this.finalBattleStats = null;
     this.chaseCamTimer = 0;
 
@@ -1148,6 +1203,8 @@ export class SparkingEngine {
     const p = this.player;
     const e = this.enemy;
 
+    this.sound.updateBgm(dt, !this.paused && (this.phase === 'fight' || this.phase === 'clash'), p.sparking || e.sparking);
+
     this.skyDarkenTarget = p.sparking || e.sparking ? 0.55 : 0;
     if (p.sparking) this.skyTintHex = p.profile.auraOuterColor;
     else if (e.sparking) this.skyTintHex = e.profile.auraOuterColor;
@@ -1197,7 +1254,8 @@ export class SparkingEngine {
         this.trainingSandbox.aiPreset,
         this.effects.projectiles,
         this.arena.destructibles,
-        this.arena.pickups
+        this.arena.pickups,
+        this.aiPersonality
       );
 
       this.stepScheduledEvents(dt);
@@ -1238,6 +1296,23 @@ export class SparkingEngine {
       p.syncVisuals(dt, this.elapsed, e.pos.clone().sub(p.pos));
       e.syncVisuals(dt, this.elapsed, p.pos.clone().sub(e.pos));
 
+      // 记录末尾 ~3.1s 的轻量姿态帧供 KO 慢放回放使用（仅内存约十几 KB）
+      this.koReplayAccum += dt;
+      if (this.koReplayAccum >= 0.033) {
+        this.koReplayAccum = 0;
+        this.koReplayFrames.push({
+          pPos: p.pos.clone(),
+          pYaw: p.yaw,
+          pState: p.state,
+          ePos: e.pos.clone(),
+          eYaw: e.yaw,
+          eState: e.state,
+        });
+        if (this.koReplayFrames.length > 95) {
+          this.koReplayFrames.shift();
+        }
+      }
+
       // 天空变暗反馈
       if (p.state === 'super_charge' || p.state === 'ult_charge' || p.state === 'super_fire' || p.state === 'ult_fire' || p.state === 'transform') {
         this.skyDarkenTarget = 0.78;
@@ -1259,15 +1334,75 @@ export class SparkingEngine {
       this.stepClash(dt);
     } else if (this.phase === 'ko') {
       this.phaseTimer -= dt;
-      p.updateTimers(dt);
-      e.updateTimers(dt);
-      this.applyPhysics(p, dt);
-      this.applyPhysics(e, dt);
-      p.syncVisuals(dt, this.elapsed, new THREE.Vector3());
-      e.syncVisuals(dt, this.elapsed, new THREE.Vector3());
-      this.arena.update(dt, this.elapsed, 0.3, this.winner ? FIGHTER_PROFILES[this.winner].auraOuterColor : '#ff9922');
-      this.effects.update(dt * 0.55, this.elapsed);
-      this.updateCamera(dt);
+      if (this.koReplayActive && this.koReplayFrames.length >= 2) {
+        // 0.35x 慢放重播最后 3 秒终结瞬间！
+        this.koReplayCursor += (dt * 0.35) / 0.033;
+        const maxIdx = this.koReplayFrames.length - 1;
+        const idx = Math.min(maxIdx, Math.floor(this.koReplayCursor));
+        const nextIdx = Math.min(maxIdx, idx + 1);
+        const alpha = Math.min(1, this.koReplayCursor - idx);
+        const a = this.koReplayFrames[idx];
+        const b = this.koReplayFrames[nextIdx];
+        const lerpYaw = (y0: number, y1: number, t: number) => {
+          let d = y1 - y0;
+          while (d > Math.PI) d -= Math.PI * 2;
+          while (d < -Math.PI) d += Math.PI * 2;
+          return y0 + d * t;
+        };
+        p.pos.lerpVectors(a.pPos, b.pPos, alpha);
+        e.pos.lerpVectors(a.ePos, b.ePos, alpha);
+        p.yaw = lerpYaw(a.pYaw, b.pYaw, alpha);
+        e.yaw = lerpYaw(a.eYaw, b.eYaw, alpha);
+        p.state = a.pState;
+        e.state = a.eState;
+        p.syncVisuals(dt * 0.35, this.elapsed, e.pos.clone().sub(p.pos));
+        e.syncVisuals(dt * 0.35, this.elapsed, p.pos.clone().sub(e.pos));
+        this.arena.update(dt * 0.35, this.elapsed, 0.35, this.winner ? FIGHTER_PROFILES[this.winner].auraOuterColor : '#ff9922');
+        this.effects.update(dt * 0.35, this.elapsed);
+        this.updateCamera(dt);
+        if (this.koReplayCursor >= maxIdx) {
+          this.koReplayActive = false;
+          if (this.koEndPosSnap) {
+            p.pos.copy(this.koEndPosSnap.pPos);
+            p.yaw = this.koEndPosSnap.pYaw;
+            e.pos.copy(this.koEndPosSnap.ePos);
+            e.yaw = this.koEndPosSnap.eYaw;
+          }
+          if (this.winner === p.profile.id) {
+            p.state = 'win';
+            e.state = 'ko';
+          } else {
+            e.state = 'win';
+            p.state = 'ko';
+          }
+          this.emitHud();
+        }
+      } else {
+        // 终结击杀前 2.0 秒电影感慢动作演进！
+        const scale =
+          this.koSlowMoTimer > 0
+            ? THREE.MathUtils.lerp(0.22, 0.85, 1 - this.koSlowMoTimer / 2.0)
+            : 1.0;
+        if (this.koSlowMoTimer > 0) {
+          this.koSlowMoTimer = Math.max(0, this.koSlowMoTimer - dt);
+        }
+        const simDt = dt * scale;
+        p.updateTimers(simDt);
+        e.updateTimers(simDt);
+        this.applyPhysics(p, simDt);
+        this.applyPhysics(e, simDt);
+        p.syncVisuals(simDt, this.elapsed, new THREE.Vector3());
+        e.syncVisuals(simDt, this.elapsed, new THREE.Vector3());
+        this.arena.update(simDt, this.elapsed, 0.3, this.winner ? FIGHTER_PROFILES[this.winner].auraOuterColor : '#ff9922');
+        this.effects.update(simDt * 0.75, this.elapsed);
+        this.updateCamera(dt);
+        if (this.koEndPosSnap && this.koSlowMoTimer <= 0.05) {
+          this.koEndPosSnap.pPos.copy(p.pos);
+          this.koEndPosSnap.pYaw = p.yaw;
+          this.koEndPosSnap.ePos.copy(e.pos);
+          this.koEndPosSnap.eYaw = e.yaw;
+        }
+      }
     }
 
     this.hudTimer += dt;
@@ -1516,7 +1651,7 @@ export class SparkingEngine {
       else self.addKi(-100);
       foe.vanishChaseWindow = 0;
       foe.vanishChaseDelay = 0;
-      this.performVanishChase(self, foe, 0);
+      this.performVanishChase(self, foe, 0, 0);
       return;
     }
 
@@ -1661,11 +1796,11 @@ export class SparkingEngine {
           if (self.sparking) {
             self.sparkingGauge = Math.max(0, self.sparkingGauge - 20);
             if (self.sparkingGauge <= 0) self.sparking = false;
-            this.performVanishChase(self, foe, inp.moveForward);
+            this.performVanishChase(self, foe, inp.moveForward, inp.moveRight);
             return;
           } else if (self.ki >= kiCost) {
             self.addKi(-kiCost);
-            this.performVanishChase(self, foe, inp.moveForward);
+            this.performVanishChase(self, foe, inp.moveForward, inp.moveRight);
             return;
           }
         }
@@ -1764,6 +1899,11 @@ export class SparkingEngine {
         return;
       }
 
+      // 耗气冲刺取消（Dash Cancel）：命中后按 K 耗半格气(50 Ki)立即取消硬直突进延连！
+      if (self.attackHasHit && inp.dashPressed && this.tryDashCancel(self, foe, inp)) {
+        return;
+      }
+
       // 续接下一段 J（Sparking 状态下循环延长至形态上限！）
       const cap = self.sparking ? stats.sparkingComboCap : stats.comboMaxHits;
       if (inp.attackPressed && self.stateTimer < 0.14 && self.comboStep < cap) {
@@ -1784,6 +1924,10 @@ export class SparkingEngine {
           self.attackHasHit = true;
           this.resolveHeavyHit(self, foe);
         }
+      }
+      // 重击命中后同样支持耗气冲刺取消（Dash Cancel）！
+      if (self.attackHasHit && inp.dashPressed && this.tryDashCancel(self, foe, inp)) {
+        return;
       }
       if (self.stateTimer <= 0) self.state = 'idle';
       this.applyPhysics(self, dt);
@@ -2367,7 +2511,46 @@ export class SparkingEngine {
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.52);
   }
 
-  private performVanishChase(self: Fighter, foe: Fighter, dirInput: number): void {
+  /** 耗气冲刺取消（Dash Cancel）：消耗半格气(50 Ki)或 10 Sparking 槽，立即取消攻击硬直突进续连！ */
+  private tryDashCancel(self: Fighter, foe: Fighter, inp: FighterInput): boolean {
+    if (self.sparking) {
+      self.sparkingGauge = Math.max(0, self.sparkingGauge - 10);
+      if (self.sparkingGauge <= 0) self.sparking = false;
+    } else if (self.ki >= 50) {
+      self.addKi(-50);
+    } else {
+      return false;
+    }
+    const stats = self.getEffectiveStats();
+    const colors = self.getThemeColors();
+    const toEnemy = foe.chestPos.clone().sub(self.chestPos);
+    const flat = toEnemy.clone().setY(0);
+    if (flat.lengthSq() < 0.01) flat.copy(self.forward);
+    else flat.normalize();
+    const right = new THREE.Vector3(-flat.z, 0, flat.x);
+
+    const dir = new THREE.Vector3();
+    if (Math.abs(inp.moveForward) > 0.15 || Math.abs(inp.moveRight) > 0.15 || Math.abs(inp.moveUp) > 0.15) {
+      dir.addScaledVector(flat, inp.moveForward).addScaledVector(right, inp.moveRight);
+      dir.y = inp.moveUp * 0.7;
+    } else {
+      dir.copy(toEnemy);
+    }
+    if (dir.lengthSq() < 0.01) dir.copy(self.forward);
+    dir.normalize();
+
+    self.state = 'dash';
+    self.stateTimer = 0;
+    self.attackCooldown = 0.06;
+    self.vel.copy(dir.multiplyScalar(stats.dashSpeed * 1.15));
+    if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
+    this.sound.playDash();
+    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, colors.core, 0.3);
+    this.effects.spawnShockwaveRing(self.chestPos, '#7beaff', 0.4, 22, 0.24, true);
+    return true;
+  }
+
+  private performVanishChase(self: Fighter, foe: Fighter, dirInput: number, sideInput = 0): void {
     const colors = self.getThemeColors();
     self.vanishChaseCount += 1;
     this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, colors.core, 0.38);
@@ -2383,9 +2566,18 @@ export class SparkingEngine {
       flyDir.normalize();
     }
 
-    // 瞬移到对方飞行方向后方拦截位置（面对对手后背/脊背，一脚踹飞！）
-    const intercept = foe.pos.clone().addScaledVector(flyDir, 2.55);
-    intercept.y = Math.max(0.35, Math.min(25, intercept.y));
+    const flatFly = flyDir.clone().setY(0);
+    if (flatFly.lengthSq() < 0.01) flatFly.copy(self.forward);
+    else flatFly.normalize();
+    const rightAxis = new THREE.Vector3(-flatFly.z, 0, flatFly.x);
+    const lateral = Math.abs(sideInput) > 0.3 && Math.abs(dirInput) <= 0.45;
+    const sideSign = sideInput >= 0 ? 1 : -1;
+
+    // 方向派生瞬移点：横向绕背时站到对手侧对面，其余站到飞行前方拦截踹飞！
+    const intercept = lateral
+      ? foe.pos.clone().addScaledVector(rightAxis, -sideSign * 2.45)
+      : foe.pos.clone().addScaledVector(flyDir, 2.55);
+    intercept.y = Math.max(0.35, Math.min(30, intercept.y));
     self.pos.copy(intercept);
     self.faceTowards(foe.pos, 1);
     self.vel.set(0, 0, 0);
@@ -2393,17 +2585,22 @@ export class SparkingEngine {
     self.stateTimer = 0.24;
     self.attackHasHit = true;
 
-    // 踢飞方向：默认朝对面方向回踢（经典 BT3 乒乓瞬移踢，不会轻易踢出边界），↑上挑 / ↓砸地
     const kickDir = self.pos.clone().sub(foe.pos).setY(0);
-    if (kickDir.lengthSq() < 0.01) kickDir.copy(flyDir);
+    if (kickDir.lengthSq() < 0.01) kickDir.copy(flatFly);
     else kickDir.normalize().multiplyScalar(-1);
 
+    // 追击方向派生完整化：
+    // ↑+J：高速抽飞砸楼（触发 Wall Bounce）
+    // ↓+J：垂直斜下猛砸地面弹坑
+    // ←/→+J：横绕背抽飞侧方建筑
     const knock =
-      dirInput > 0.3
-        ? new THREE.Vector3(kickDir.x * 16, 20, kickDir.z * 16)
-        : dirInput < -0.3
-          ? new THREE.Vector3(kickDir.x * 16, -24, kickDir.z * 16)
-          : kickDir.multiplyScalar(34).add(new THREE.Vector3(0, 6, 0));
+      dirInput > 0.35
+        ? kickDir.multiplyScalar(44).add(new THREE.Vector3(0, 4, 0))
+        : dirInput < -0.35
+          ? new THREE.Vector3(kickDir.x * 11, -38, kickDir.z * 11)
+          : lateral
+            ? rightAxis.multiplyScalar(sideSign * 38).addScaledVector(kickDir, 8).add(new THREE.Vector3(0, 6, 0))
+            : kickDir.multiplyScalar(34).add(new THREE.Vector3(0, 6, 0));
 
     const dmg = 32 * self.getEffectiveStats().attackMul * self.getProration(false);
     const res = foe.takeDamage(dmg, 0.9, knock, { guardable: false, isHeavyOrSkill: true });
@@ -2422,7 +2619,7 @@ export class SparkingEngine {
     this.effects.spawnHitSpark(foe.chestPos, colors.core, true);
     this.effects.spawnShockwaveRing(foe.chestPos, colors.outer, 0.6, 30, 0.32, true);
     this.hitstop = 0.1; // 追击微慢动作顿帧增强打击感！
-    this.shakeIntensity = Math.max(this.shakeIntensity, 0.62);
+    this.shakeIntensity = Math.max(this.shakeIntensity, dirInput < -0.35 ? 0.78 : 0.62);
   }
 
   private fireKiBlast(self: Fighter, foe: Fighter, inp: FighterInput): void {
@@ -2720,6 +2917,30 @@ export class SparkingEngine {
         return;
       }
 
+      // 被抓瞬间同时按防御 U（200ms 极限窗口）=> 双方震开甩脱！（真正被抓进蒸馏后不可挣脱！）
+      if (foe.guardPerfectTimer > 0) {
+        foe.guardPerfectTimer = 0;
+        const pushDir = foe.pos.clone().sub(self.pos).setY(0);
+        if (pushDir.lengthSq() < 0.01) pushDir.copy(self.forward);
+        else pushDir.normalize();
+        self.vel.copy(pushDir.clone().multiplyScalar(-22)).add(new THREE.Vector3(0, 4, 0));
+        foe.vel.copy(pushDir.clone().multiplyScalar(16)).add(new THREE.Vector3(0, 3, 0));
+        self.state = 'hitstun';
+        self.stateTimer = 0.42;
+        self.grabCooldown = 1.6;
+        foe.state = 'idle';
+        foe.stateTimer = 0;
+        if (foe === this.player) this.statGrabTechs += 1;
+        this.sound.playDeflect(true);
+        const mid = self.chestPos.clone().lerp(foe.chestPos, 0.5);
+        this.effects.spawnShockwaveRing(mid, '#ffffff', 0.55, 28, 0.34, true);
+        this.effects.spawnHitSpark(mid, foe.getThemeColors().core, true);
+        this.callbacks.onFlash('#ffffff', 0.28);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.45);
+        this.hitstop = Math.max(this.hitstop, 0.06);
+        return;
+      }
+
       // 扑抓命中！（无视普通防御直接破开龟防！）
       self.state = 'grab_distill';
       self.stateTimer = 0.95;
@@ -2806,6 +3027,7 @@ export class SparkingEngine {
             this.effects.spawnShockwaveRing(foe.chestPos, '#ff9d5c', 0.65, 36, 0.5, true);
             this.callbacks.onFlash('#fff0d8', 0.38);
             this.shakeIntensity = Math.max(this.shakeIntensity, 0.65);
+            if (self === this.player) this.statDistillReverts += 1;
             this.showBanner('DISTILL BREAK', `${foe.profile.name} ${foe.tokenUnit} 枯竭 · 强制退回常态`, '#ffd072', 1.25);
           }
         }
@@ -3359,6 +3581,7 @@ export class SparkingEngine {
 
     if (this.clashTimer <= 0 || this.clashProgress >= 0.94 || this.clashProgress <= 0.06) {
       const playerWon = this.clashProgress >= 0.5;
+      if (playerWon) this.statClashesWon += 1;
       const winF = playerWon ? p : e;
       const loseF = playerWon ? e : p;
       const winCol = winF.getThemeColors();
@@ -3411,13 +3634,21 @@ export class SparkingEngine {
   private finishBattle(): void {
     this.phase = 'ko';
     this.phaseTimer = 999;
+    this.koSlowMoTimer = 2.0;
+    this.koReplayActive = false;
     this.sound.stopCharge();
     this.sound.stopBeam();
     this.sound.stopAmbient();
     this.sound.playExplosion();
-    this.effects.clearAll();
+    // 清理残余光束/射弹，保留爆发冲击环在慢放里炫酷散开
+    for (const b of [...this.effects.beams]) this.effects.removeBeam(b);
+    for (let i = this.effects.projectiles.length - 1; i >= 0; i--) this.effects.removeProjectile(i);
+    this.playerBeam = null;
+    this.enemyBeam = null;
     const p = this.player;
     const e = this.enemy;
+    p.activeBeamRef = null;
+    e.activeBeamRef = null;
     if (p.hp >= e.hp) {
       this.winner = p.profile.id;
       p.state = 'win';
@@ -3427,6 +3658,12 @@ export class SparkingEngine {
       e.state = 'win';
       p.state = 'ko';
     }
+    this.koEndPosSnap = {
+      pPos: p.pos.clone(),
+      pYaw: p.yaw,
+      ePos: e.pos.clone(),
+      eYaw: e.yaw,
+    };
     if (this.winner === 'deepseek' && this.ricePersonaEnabled) {
       this.showSubtitle('DEEPSEEK', pickRiceLine('victory') || '吃饱了才有力气推理。鱼片，下一碗你请。', '#67e7ff', 4.5);
     }
@@ -3436,8 +3673,11 @@ export class SparkingEngine {
       this.statReflects * 40 +
       this.statDeflects * 12 +
       this.statBuildingsDestroyed * 18 +
+      this.statDistillReverts * 45 +
+      this.statGrabTechs * 25 +
+      this.statClashesWon * 35 +
       (this.winner === p.profile.id ? 120 : 0);
-    const grade: BattleStats['grade'] = score >= 280 ? 'S' : score >= 180 ? 'A' : score >= 95 ? 'B' : 'C';
+    const grade: BattleStats['grade'] = score >= 300 ? 'S' : score >= 190 ? 'A' : score >= 100 ? 'B' : 'C';
     this.finalBattleStats = {
       maxCombo: this.statMaxCombo,
       guardBreaks: this.statGuardBreaks,
@@ -3446,8 +3686,20 @@ export class SparkingEngine {
       buildingsDestroyed: this.arena.destroyedCount,
       tokensSpent: this.statTokensSpent,
       damageDealt: Math.round(this.statDamageDealt),
+      distillReverts: this.statDistillReverts,
+      grabTechs: this.statGrabTechs,
+      clashesWon: this.statClashesWon,
       grade,
     };
+    recordBattleResult({
+      playerId: this.playerId,
+      enemyId: this.enemyId,
+      mode: this.mode,
+      personality: this.aiPersonality,
+      mapId: this.mapId,
+      won: this.winner === p.profile.id,
+      stats: this.finalBattleStats,
+    });
     this.callbacks.onFlash('#ffffff', 0.72);
     this.showBanner('K.O.!', `${FIGHTER_PROFILES[this.winner].name} 胜出！`, FIGHTER_PROFILES[this.winner].auraOuterColor, 999);
     this.emitHud();
@@ -3465,6 +3717,16 @@ export class SparkingEngine {
     const e = this.enemy;
 
     if (this.phase === 'ko' && this.winner) {
+      if (this.koReplayActive) {
+        const mid = p.chestPos.clone().lerp(e.chestPos, 0.5);
+        const ang = this.elapsed * 0.55;
+        const targetPos = mid.clone().add(new THREE.Vector3(Math.sin(ang) * 9.5, 3.2, Math.cos(ang) * 9.5));
+        const safe = this.arena.clampCameraFromObstacles(mid, targetPos);
+        this.camPos.lerp(safe, Math.min(1, dt * 6));
+        this.camLook.lerp(mid, Math.min(1, dt * 8));
+        this.applyCameraShake();
+        return;
+      }
       const winF = this.fighters![this.winner];
       const ang = this.elapsed * 0.65;
       const targetPos = winF.pos.clone().add(new THREE.Vector3(Math.sin(ang) * 5.6, 2.5, Math.cos(ang) * 5.6));
@@ -3631,6 +3893,10 @@ export class SparkingEngine {
       battleStats: this.finalBattleStats,
       trainingSandbox: { ...this.trainingSandbox },
       showMobileSkillShortcuts: this.showMobileSkillShortcuts,
+      aiPersonality: this.aiPersonality,
+      audioSettings: { ...this.sound.audioSettings },
+      hasKoReplay: this.koReplayFrames.length >= 2,
+      koReplayActive: this.koReplayActive,
       offscreenEnemy: this.computeOffscreenEnemy(),
     });
   }
