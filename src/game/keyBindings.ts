@@ -1,13 +1,12 @@
 export type BindableAction =
   | 'light'
-  | 'heavy'
+  | 'dash'
+  | 'guard'
   | 'ki'
   | 'charge'
-  | 'guard'
-  | 'dash'
-  | 'transform'
   | 'up'
-  | 'down';
+  | 'down'
+  | 'transform';
 
 export type KeyBindings = Record<BindableAction, string>;
 
@@ -17,39 +16,37 @@ export interface TouchLayout {
 }
 
 export const ACTION_LABELS: Record<BindableAction, string> = {
-  light: '轻攻击 / 连击',
-  heavy: '重击 / 破防',
-  ki: '气功弹 / 必杀触发',
-  charge: '蓄气 / 组合修饰',
-  guard: '防御 / Z反击',
-  dash: '龙冲 / 追击',
-  transform: '快捷变身',
+  light: '攻击（长按蓄力破防）',
+  dash: '小冲刺（聚气+冲刺=超高速）',
+  guard: '防御（摇杆拍飞 / 极限反弹）',
+  ki: '气功弹（长按大气功弹）',
+  charge: '聚气 / 必杀组合修饰',
   up: '垂直上升',
   down: '垂直下降',
+  transform: '变身（↓+变身 / 长按解除）',
 };
 
 export const BINDABLE_ACTIONS: BindableAction[] = [
   'light',
-  'heavy',
+  'dash',
+  'guard',
   'ki',
   'charge',
-  'guard',
-  'dash',
-  'transform',
   'up',
   'down',
+  'transform',
 ];
 
+/** 对齐《电光火石 3》模拟器常用 8 键：J/K/U/I/O/M/N/P */
 export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   light: 'KeyJ',
-  heavy: 'KeyK',
+  dash: 'KeyK',
+  guard: 'KeyU',
   ki: 'KeyI',
-  charge: 'KeyL',
-  guard: 'KeyO',
-  dash: 'ShiftLeft',
-  transform: 'KeyT',
-  up: 'Space',
-  down: 'KeyC',
+  charge: 'KeyO',
+  up: 'KeyM',
+  down: 'KeyN',
+  transform: 'KeyP',
 };
 
 export const DEFAULT_TOUCH_LAYOUT: TouchLayout = {
@@ -57,15 +54,22 @@ export const DEFAULT_TOUCH_LAYOUT: TouchLayout = {
   opacity: 0.85,
 };
 
-const STORAGE_KEYS_KEY = 'sparking_ai_key_bindings_v1';
+// 升级 key 版本为 v2，避免老用户缓存的旧键位 (L/T/Space/C) 覆盖新默认 8 键
+const STORAGE_KEYS_KEY = 'sparking_ai_key_bindings_v2';
 const STORAGE_TOUCH_KEY = 'sparking_ai_touch_layout_v1';
 
 export function loadKeyBindings(): KeyBindings {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS_KEY);
     if (!raw) return { ...DEFAULT_KEY_BINDINGS };
-    const parsed = JSON.parse(raw) as Partial<KeyBindings>;
-    return { ...DEFAULT_KEY_BINDINGS, ...parsed };
+    const parsed = JSON.parse(raw) as Partial<Record<string, string>>;
+    const result = { ...DEFAULT_KEY_BINDINGS };
+    for (const act of BINDABLE_ACTIONS) {
+      if (typeof parsed[act] === 'string' && parsed[act]!.length > 0) {
+        result[act] = parsed[act]!;
+      }
+    }
+    return result;
   } catch {
     return { ...DEFAULT_KEY_BINDINGS };
   }
@@ -113,6 +117,31 @@ export function formatKeyCode(code: string): string {
   if (code === 'ArrowRight') return '→';
   if (code === 'Space') return 'Space';
   return code;
+}
+
+/** 动态生成 BT3 技能槽按键文案，始终与当前自定义键位同步 */
+export function formatSlotKey(
+  slot: 'blast1_a' | 'blast1_b' | 'blast2_a' | 'blast2_b' | 'ultimate' | 'transform',
+  kb: KeyBindings
+): string {
+  const c = formatKeyCode(kb.charge);
+  const g = formatKeyCode(kb.guard);
+  const k = formatKeyCode(kb.ki);
+  const t = formatKeyCode(kb.transform);
+  switch (slot) {
+    case 'blast1_a':
+      return `${c}+${g}`;
+    case 'blast1_b':
+      return `↑+${c}+${g}`;
+    case 'blast2_a':
+      return `${c}+${k}`;
+    case 'blast2_b':
+      return `↑+${c}+${k}`;
+    case 'ultimate':
+      return `↓+${c}+${k}`;
+    case 'transform':
+      return `${t} / ↓+${c}+${g}`;
+  }
 }
 
 /** 尝试进入全屏并锁定横屏（手机浏览器兼容版） */

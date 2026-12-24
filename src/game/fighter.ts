@@ -15,24 +15,47 @@ import type { AnyFormId, FighterHudState, FighterProfile, FighterState, HudSkill
 export interface FighterInput {
   moveForward: number; // -1..1
   moveRight: number; // -1..1
-  moveUp: number; // -1..1
-  dash: boolean;
+  moveUp: number; // -1..1 (M 上升 / N 下降)
+  dash: boolean; // K (小冲刺) 或 O+K (超高速移动)
   dashPressed: boolean;
-  charge: boolean; // L
-  guard: boolean; // O
-  guardPressed: boolean; // O just pressed (for Z-Counter)
-  attackPressed: boolean; // J
-  heavyPressed: boolean; // K just pressed
-  heavyHeld: boolean; // K held
-  heavyReleased: boolean; // K released
+  hyperDash: boolean; // O+K 超高速追踪移动（耗气）
+  charge: boolean; // O 聚气
+  guard: boolean; // U 防御
+  guardPressed: boolean; // U just pressed (极限反弹气弹 / Z-Counter)
+  attackPressed: boolean; // J just pressed
+  attackHeld: boolean; // J held (长按蓄力重击)
+  attackReleased: boolean; // J released
+  attackHoldMs: number;
+  heavyPressed: boolean; // AI/派生兼容
+  heavyHeld: boolean;
+  heavyReleased: boolean;
   heavyHoldMs: number;
   blastPressed: boolean; // I just pressed
   blastHeld: boolean; // I held
   blastReleased: boolean; // I released
   blastHoldMs: number;
-  perceptionPressed: boolean; // O + I
-  skillSlotPressed: SkillSlot | null; // L+O, Up+L+O, L+I, Up+L+I, Down+L+I
-  transformAction: 'next' | 'skip' | 'revert' | null; // T or Down+L+O
+  perceptionPressed: boolean; // U + I
+  skillSlotPressed: SkillSlot | null; // O+U, Up+O+U, O+I, Up+O+I, Down+O+I
+  transformAction: 'next' | 'skip' | 'revert' | 'revert_all' | null; // P / ↓+P / 长按P / ↓+O+U
+}
+
+export interface ActiveRushChase {
+  skillId: string;
+  elapsed: number;
+  maxDuration: number;
+  speed: number;
+  hitRadius: number;
+  isUlt: boolean;
+  guardCrush: boolean;
+  totalHits: number;
+  totalDmg: number;
+  isDeepSeek: boolean;
+  colorCore: string;
+  colorOuter: string;
+  recoverySec: number;
+  vanishChaseAfter: boolean;
+  isSonnetUlt: boolean;
+  isOpusHammer: boolean;
 }
 
 const FORM_ORDER: FormId[] = ['haiku', 'sonnet', 'opus', 'fable'];
@@ -138,12 +161,19 @@ export class Fighter {
   public afterimageTimer = 0;
   public rockTimer = 0;
 
-  // Z 瞬移追击 & Z-Counter 反击对抗
+  // Z 瞬移追击 & Z-Counter 反击对抗 & 气功弹拍飞/反弹 & 长按 J 蓄力重击 & 持续突进追击
   public vanishChaseWindow = 0;
   public vanishChaseCount = 0;
   public vanishChaseFreeFirst = false;
   public zCounterWindow = 0;
   public zCounterChain = 0;
+  public guardPerfectTimer = 0; // 按下防御瞬间极限反弹窗口（200ms）
+  public guardDeflectTimer = 0; // 按住防御左右摇杆拍飞窗口（380ms）
+  public guardDeflectCooldown = 0;
+  public guardLastStrafeSign = 0;
+  public lightCharging = false; // 长按 J 蓄力中（期间拥有霸体！）
+  public lightChargeTime = 0;
+  public activeRush: ActiveRushChase | null = null;
 
   private auraIntensity = 0;
   private activeClipName = '';
@@ -518,6 +548,13 @@ export class Fighter {
     this.vanishChaseFreeFirst = false;
     this.zCounterWindow = 0;
     this.zCounterChain = 0;
+    this.guardPerfectTimer = 0;
+    this.guardDeflectTimer = 0;
+    this.guardDeflectCooldown = 0;
+    this.guardLastStrafeSign = 0;
+    this.lightCharging = false;
+    this.lightChargeTime = 0;
+    this.activeRush = null;
     this.auraIntensity = 0;
     this.activeClipName = '';
     this.lastComboStepPlayed = -1;
@@ -625,6 +662,8 @@ export class Fighter {
 
   public hasSuperArmor(isHeavyOrSkill = false): boolean {
     if (this.armorBuffTimer > 0 || this.superArmorTimer > 0) return true;
+    // 长按 J 蓄力重击期间：普通攻击不能轻易打断（霸体）！
+    if (this.lightCharging && !isHeavyOrSkill) return true;
     if (this.sparking && !isHeavyOrSkill) return true;
     return false;
   }
@@ -734,7 +773,7 @@ export class Fighter {
     }
   }
 
-  public canTransform(mode: 'next' | 'skip' | 'revert'): { ok: boolean; target: AnyFormId | null; cost: number; reason?: string } {
+  public canTransform(mode: 'next' | 'skip' | 'revert' | 'revert_all'): { ok: boolean; target: AnyFormId | null; cost: number; reason?: string } {
     if (
       this.state === 'hitstun' ||
       this.state === 'knockback' ||
@@ -752,6 +791,10 @@ export class Fighter {
     // DeepSeek 三阶变身：Flash -> Pro (1珠) -> R (2珠)；双击 skip 从 Flash 直跃 R (3珠)
     if (this.isDeepSeek) {
       const idx = DEEPSEEK_FORM_ORDER.indexOf(this.deepSeekFormId);
+      if (mode === 'revert_all') {
+        if (idx <= 0) return { ok: false, target: null, cost: 0, reason: '已是常态' };
+        return { ok: true, target: DEEPSEEK_FORM_ORDER[0], cost: 0 };
+      }
       if (mode === 'revert') {
         if (idx <= 0) return { ok: false, target: null, cost: 0, reason: '已是常态' };
         return { ok: true, target: DEEPSEEK_FORM_ORDER[idx - 1], cost: 0 };
@@ -763,7 +806,7 @@ export class Fighter {
         return { ok: true, target: 'r', cost: 3 };
       }
       if (idx >= DEEPSEEK_FORM_ORDER.length - 1) {
-        return { ok: false, target: null, cost: 0, reason: '已达终极档位 R' };
+        return { ok: false, target: null, cost: 0, reason: '已达终极档位 R（↓+P 降阶 / 长按 P 解除）' };
       }
       const step = DEEPSEEK_CONFIG.transformation.upgradeSteps[idx];
       const nextForm = step?.to ?? DEEPSEEK_FORM_ORDER[idx + 1];
@@ -776,6 +819,10 @@ export class Fighter {
 
     if (!this.isClaude || !this.formId) return { ok: false, target: null, cost: 0, reason: '非变身角色' };
     const idx = FORM_ORDER.indexOf(this.formId as FormId);
+    if (mode === 'revert_all') {
+      if (idx <= 0) return { ok: false, target: null, cost: 0, reason: '已是常态' };
+      return { ok: true, target: FORM_ORDER[0], cost: 0 };
+    }
     if (mode === 'revert') {
       if (idx <= 0) return { ok: false, target: null, cost: 0, reason: '已是常态' };
       return { ok: true, target: FORM_ORDER[idx - 1], cost: 0 };
@@ -796,7 +843,7 @@ export class Fighter {
       }
     }
 
-    if (idx >= FORM_ORDER.length - 1) return { ok: false, target: null, cost: 0, reason: '已达终极形态' };
+    if (idx >= FORM_ORDER.length - 1) return { ok: false, target: null, cost: 0, reason: '已达终极形态（↓+P 降阶 / 长按 P 解除）' };
     const nextForm = FORM_ORDER[idx + 1];
     if (nextForm === 'fable' && !fableUnlocked) {
       return { ok: false, target: nextForm, cost: 2, reason: '需 HP≤50% 或 Sparking' };
@@ -839,6 +886,9 @@ export class Fighter {
       this.vanishChaseFreeFirst = false;
     }
     this.zCounterWindow = Math.max(0, this.zCounterWindow - dt);
+    this.guardPerfectTimer = Math.max(0, this.guardPerfectTimer - dt);
+    this.guardDeflectTimer = Math.max(0, this.guardDeflectTimer - dt);
+    this.guardDeflectCooldown = Math.max(0, this.guardDeflectCooldown - dt);
 
     if (this.autoDodgeTimer > 0) {
       this.autoDodgeTimer -= dt;
@@ -1019,7 +1069,7 @@ export class Fighter {
     if (this.formId === 'opus') targetAura = Math.max(targetAura, 0.62);
     if (this.formId === 'fable') targetAura = Math.max(targetAura, 0.52);
     if (this.armorBuffTimer > 0) targetAura = Math.max(targetAura, 1.15);
-    if (this.state === 'charge' || this.state === 'transform') targetAura = 1.15;
+    if (this.state === 'charge' || this.state === 'transform' || this.lightCharging) targetAura = Math.max(targetAura, 1.15);
     if (this.state === 'dash' || this.state === 'rush_cinematic') targetAura = 0.85;
     if (this.state === 'super_charge' || this.state === 'ult_charge' || this.state === 'skill_cast') targetAura = 1.3;
     if (this.state === 'super_fire' || this.state === 'ult_fire' || this.state === 'clash') targetAura = 1.45;
@@ -1205,11 +1255,11 @@ export class Fighter {
     const form = this.getFormDef();
     if (form) {
       const slotKeys: Record<SkillSlot, string> = {
-        blast1_a: 'L+O',
-        blast1_b: '↑+L+O',
-        blast2_a: 'L+I',
-        blast2_b: '↑+L+I',
-        ultimate: '↓+L+I',
+        blast1_a: 'O+U',
+        blast1_b: '↑+O+U',
+        blast2_a: 'O+I',
+        blast2_b: '↑+O+I',
+        ultimate: '↓+O+I',
       };
       const chips: HudSkillChip[] = form.skills.map((s) => {
         const cd = this.skillCooldowns[s.id] ?? 0;
@@ -1237,10 +1287,11 @@ export class Fighter {
       });
 
       const tx = this.canTransform('next');
+      const canRev = this.canTransform('revert').ok;
       chips.push({
-        key: 'T / ↓+L+O',
+        key: 'P / ↓+O+U',
         name: tx.target ? `变身·${CLAUDE_MOVESET.forms[tx.target as FormId].nameZh}` : '已达终极',
-        cost: tx.target ? `${tx.cost}珠` : '长按降阶',
+        cost: tx.target ? `${tx.cost}珠` : canRev ? '↓+P 降阶' : '',
         ready: tx.ok,
         highlight: tx.ok,
         slot: 'transform',
@@ -1257,6 +1308,13 @@ export class Fighter {
         blast2_primary: 'blast2_a',
         blast2_up: 'blast2_b',
         ultimate: 'ultimate',
+      };
+      const slotKeys: Record<typeof DEEPSEEK_SLOT_ORDER[number], string> = {
+        blast1_primary: 'O+U',
+        blast1_up: '↑+O+U',
+        blast2_primary: 'O+I',
+        blast2_up: '↑+O+I',
+        ultimate: '↓+O+I',
       };
       const stockUnit = this.ricePersonaEnabled ? '饭团' : '珠';
       const chips: HudSkillChip[] = DEEPSEEK_SLOT_ORDER.map((dsSlot) => {
@@ -1278,7 +1336,7 @@ export class Fighter {
           ready = ready && this.ki >= s.cost.kiPoints;
         }
         return {
-          key: s.command.display.replace(/\s+/g, ''),
+          key: slotKeys[dsSlot],
           name: s.nameZh,
           cost: cd > 0 ? `${Math.ceil(cd)}s` : cost,
           ready,
@@ -1288,10 +1346,11 @@ export class Fighter {
       });
 
       const tx = this.canTransform('next');
+      const canRev = this.canTransform('revert').ok;
       chips.push({
-        key: 'T / ↓+L+O',
+        key: 'P / ↓+O+U',
         name: tx.target ? `升阶·${getDeepSeekForm(tx.target as DeepSeekFormId).nameZh}` : '已达终极 R',
-        cost: tx.target ? `${tx.cost}${stockUnit}` : '长按降阶',
+        cost: tx.target ? `${tx.cost}${stockUnit}` : canRev ? '↓+P 降阶' : '',
         ready: tx.ok,
         highlight: tx.ok,
         slot: 'transform',
@@ -1300,9 +1359,9 @@ export class Fighter {
     }
 
     return [
-      { key: 'L+I', name: this.profile.superName, cost: '2气', ready: this.sparking || this.ki >= 200, slot: 'blast2_a' },
-      { key: '↑+L+I', name: `${this.profile.vanishName}·乱舞`, cost: '2气', ready: this.sparking || this.ki >= 200, slot: 'blast2_b' },
-      { key: '↓+L+I', name: this.profile.ultName, cost: 'SP', ready: this.sparking, highlight: this.sparking, slot: 'ultimate' },
+      { key: 'O+I', name: this.profile.superName, cost: '2气', ready: this.sparking || this.ki >= 200, slot: 'blast2_a' },
+      { key: '↑+O+I', name: `${this.profile.vanishName}·乱舞`, cost: '2气', ready: this.sparking || this.ki >= 200, slot: 'blast2_b' },
+      { key: '↓+O+I', name: this.profile.ultName, cost: 'SP', ready: this.sparking, highlight: this.sparking, slot: 'ultimate' },
     ];
   }
 
@@ -1322,7 +1381,10 @@ export class Fighter {
     if (this.blindTimer > 0) badges.push('致盲');
     if (this.timeStopTimer > 0) badges.push('时停');
     if (this.opusFatigueTimer > 0) badges.push('疲劳');
-    if (this.vanishChaseWindow > 0) badges.push('追击 [J/Shift]!');
+    if (this.lightCharging) badges.push(`蓄力 ${Math.min(100, Math.round((this.lightChargeTime / 0.72) * 100))}%`);
+    if (this.guardDeflectTimer > 0) badges.push('偏转!');
+    if (this.guardPerfectTimer > 0) badges.push('反弹窗!');
+    if (this.vanishChaseWindow > 0) badges.push('追击 [J/K]!');
     if (this.riceEatingTimer > 0) badges.push('干饭中🍚');
 
     let formName = '';

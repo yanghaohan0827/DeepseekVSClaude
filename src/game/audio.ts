@@ -99,6 +99,88 @@ export class SoundEngine {
     osc.stop(now + 0.11);
   }
 
+  /** 气功弹拍飞 / 极限原路反弹清越音效 */
+  public playDeflect(perfect = false): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = perfect ? 'sine' : 'triangle';
+    osc.frequency.setValueAtTime(perfect ? 1320 : 840, now);
+    osc.frequency.exponentialRampToValueAtTime(perfect ? 2280 : 1280, now + (perfect ? 0.14 : 0.08));
+    g.gain.setValueAtTime(perfect ? 0.24 : 0.16, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + (perfect ? 0.28 : 0.14));
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + (perfect ? 0.3 : 0.15));
+
+    if (perfect) {
+      const sub = ctx.createOscillator();
+      const sg = ctx.createGain();
+      sub.type = 'triangle';
+      sub.frequency.setValueAtTime(1960, now);
+      sub.frequency.exponentialRampToValueAtTime(980, now + 0.22);
+      sg.gain.setValueAtTime(0.16, now);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      sub.connect(sg).connect(ctx.destination);
+      sub.start(now);
+      sub.stop(now + 0.25);
+    }
+  }
+
+  /** 破防清脆玻璃碎裂音效 */
+  public playGlassShatter(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+
+    // 1) 高频爆裂白噪声（碎裂瞬间）
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const hp = ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.setValueAtTime(3200, now);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.36, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      src.connect(hp).connect(ng).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.3);
+    }
+
+    // 2) 多路不规则晶体玻璃片叮当散落泛音
+    const freqs = [2450, 3120, 3890, 4680, 5420, 6190];
+    freqs.forEach((f, idx) => {
+      const t0 = now + idx * 0.022 + Math.random() * 0.02;
+      const dur = 0.16 + Math.random() * 0.2;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(f + (Math.random() - 0.5) * 320, t0);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.82, t0 + dur);
+      g.gain.setValueAtTime(0.11, t0);
+      g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+      osc.connect(g).connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.02);
+    });
+
+    // 3) 沉重破防低频冲击
+    const thump = ctx.createOscillator();
+    const tg = ctx.createGain();
+    thump.type = 'sawtooth';
+    thump.frequency.setValueAtTime(160, now);
+    thump.frequency.exponentialRampToValueAtTime(32, now + 0.22);
+    tg.gain.setValueAtTime(0.28, now);
+    tg.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+    thump.connect(tg).connect(ctx.destination);
+    thump.start(now);
+    thump.stop(now + 0.26);
+  }
+
   /** 经典龙珠瞬移 "咻!" */
   public playVanish(): void {
     const ctx = this.ready();

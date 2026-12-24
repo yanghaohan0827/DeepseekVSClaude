@@ -38,7 +38,7 @@ export function tryCastClaudeSkill(
   if (cd > 0) return false;
   if (skill.requirement.sparkingOnly && !self.sparking) {
     if (host.isPlayer(self)) {
-      host.showBanner('需要 SPARKING!', '满气长按 [L] 爆气后按 ↓+L+I', '#ffd466', 0.9);
+      host.showBanner('需要 SPARKING!', '满气长按 [O] 爆气后按 ↓+O+I', '#ffd466', 0.9);
     }
     return false;
   }
@@ -491,128 +491,53 @@ function fireBeamSkill(self: Fighter, foe: Fighter, skill: SkillDef, host: Skill
 function fireRushSkill(self: Fighter, foe: Fighter, skill: SkillDef, host: SkillRuntimeHost): void {
   const colors = self.getThemeColors();
   const startupSec = skill.frames.startup / 60;
-  const maxDist = skill.id === 'SONNET_ULT_COUPLET' ? 18 : skill.id === 'HAIKU_B2_RUSH' ? 14 : 12;
   const guardCrush = skill.hit?.tags.includes('guard_crush') ?? false;
+  const totalHits = skill.id === 'OPUS_B2_HAMMER' ? 6 : skill.id === 'SONNET_ULT_COUPLET' ? 10 : 8;
+  const totalDmg = (skill.hit?.totalDamage ?? 165) * self.getProration(true);
 
   self.state = 'rush_cinematic';
-  self.stateTimer = startupSec + 0.35;
+  self.stateTimer = 1.15;
+  self.invulnTimer = Math.max(self.invulnTimer, 0.95);
+  self.activeRush = {
+    skillId: skill.id,
+    elapsed: 0,
+    maxDuration: Math.max(0.92, startupSec + 0.72),
+    speed: skill.id === 'SONNET_ULT_COUPLET' ? 62 : skill.id === 'HAIKU_B2_RUSH' ? 58 : 54,
+    hitRadius: 3.4,
+    isUlt: skill.slot === 'ultimate',
+    guardCrush,
+    totalHits,
+    totalDmg,
+    isDeepSeek: false,
+    colorCore: colors.core,
+    colorOuter: colors.outer,
+    recoverySec: skill.frames.recovery / 60,
+    vanishChaseAfter: Boolean(skill.hit?.knockback?.triggersVanishChase),
+    isSonnetUlt: skill.id === 'SONNET_ULT_COUPLET',
+    isOpusHammer: skill.id === 'OPUS_B2_HAMMER',
+  };
+  self.faceTowards(foe.pos, 1);
   host.sound.playVanish();
   host.effects.setSpeedLines(0.95, colors.core);
-
-  // 高速突进逼近目标
-  const toFoe = foe.pos.clone().sub(self.pos);
-  const dist = toFoe.length();
-  const stepDir = dist > 0.01 ? toFoe.clone().normalize() : self.forward.clone();
-  const dashDist = Math.min(Math.max(0, dist - 2.0), maxDist);
-  self.vel.copy(stepDir.multiplyScalar(dashDist / Math.max(0.12, startupSec + 0.08)));
-
-  host.schedule(startupSec + 0.08, self.profile.id, () => {
-    self.vel.set(0, 0, 0);
-    if (self.pos.distanceTo(foe.pos) > 4.8) {
-      // 未命中，进入后摇
-      self.state = 'skill_cast';
-      self.stateTimer = skill.frames.recovery / 60;
-      return;
-    }
-
-    if (host.tryDodgeOrCounter(self, foe, 'rush_super', skill.slot === 'ultimate')) {
-      self.state = 'idle';
-      return;
-    }
-
-    // 首击防住且非破防 -> 中断
-    if (foe.state === 'guard' && !guardCrush) {
-      host.sound.playGuard();
-      host.effects.spawnShockwaveRing(foe.chestPos, '#fff5cc', 0.5, 18, 0.25, true);
-      self.state = 'skill_cast';
-      self.stateTimer = skill.frames.recovery / 60;
-      return;
-    }
-
-    // 终章重锤破防分支：防御时打破防御 40 伤但不进演出
-    if (foe.state === 'guard' && guardCrush) {
-      const res = foe.takeDamage(40, 0.8, null, { guardCrush: true, isHeavyOrSkill: true, isSkill: true });
-      self.registerHitDealt(res.dealt, 'skill');
-      host.sound.playHit(true);
-      host.shake(0.55);
-      host.showBanner('GUARD CRUSH!', '防御击碎！', '#ffbe3b', 0.9);
-      self.state = 'skill_cast';
-      self.stateTimer = 0.35;
-      return;
-    }
-
-    // 命中！展开多段演出连打！
-    const totalHits = skill.id === 'OPUS_B2_HAMMER' ? 6 : skill.id === 'SONNET_ULT_COUPLET' ? 10 : 8;
-    const totalDmg = (skill.hit?.totalDamage ?? 165) * self.getProration(true);
-    const perHit = (totalDmg * 0.65) / (totalHits - 1);
-    const finalDmg = totalDmg * 0.35;
-    const rushDur = totalHits * 0.11 + 0.35;
-    self.state = 'rush_cinematic';
-    self.stateTimer = rushDur;
-    self.invulnTimer = Math.max(self.invulnTimer, rushDur);
-
-    for (let h = 0; h < totalHits - 1; h++) {
-      host.schedule(h * 0.11, self.profile.id, () => {
-        if (foe.state === 'ko') return;
-        const ang = (h * 1.45) % (Math.PI * 2);
-        self.pos.copy(foe.pos).add(new THREE.Vector3(Math.cos(ang) * 2.1, 0, Math.sin(ang) * 2.1));
-        self.faceTowards(foe.pos, 1);
-        const res = foe.takeDamage(perHit, 0.35, null, { guardable: false, isHeavyOrSkill: true, isSkill: true });
-        self.registerHitDealt(res.dealt, 'skill');
-        host.sound.playHit(h % 3 === 2);
-        host.effects.spawnHitSpark(foe.chestPos, colors.outer, h % 3 === 2);
-        host.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, colors.core, 0.25);
-        host.shake(0.28);
-      });
-    }
-
-    // 终结击飞！
-    host.schedule((totalHits - 1) * 0.11 + 0.08, self.profile.id, () => {
-      if (foe.state === 'ko') return;
-      const knockDir = foe.pos.clone().sub(self.pos).setY(0).normalize();
-      if (knockDir.lengthSq() < 0.01) knockDir.set(0, 0, 1);
-      const knockVel =
-        skill.id === 'SONNET_ULT_COUPLET'
-          ? new THREE.Vector3(knockDir.x * 16, -24, knockDir.z * 16)
-          : knockDir.multiplyScalar(32).add(new THREE.Vector3(0, 8, 0));
-
-      const res = foe.takeDamage(finalDmg, 0.95, knockVel, { guardable: false, isHeavyOrSkill: true, isSkill: true });
-      self.registerHitDealt(res.dealt, 'skill');
-      host.sound.playExplosion();
-      host.effects.spawnHitSpark(foe.chestPos, colors.core, true);
-      host.effects.spawnShockwaveRing(foe.chestPos, colors.outer, 0.8, 32, 0.45, true);
-      if (skill.id === 'SONNET_ULT_COUPLET') {
-        host.effects.spawnLightPillar(foe.pos, 2.4, '#ffc93c', '#ffffff', 0.6);
-      }
-      host.flash('#ffffff', 0.45);
-      host.shake(0.85);
-      host.setHitstop(0.085);
-
-      if (skill.hit?.knockback?.triggersVanishChase) {
-        self.vanishChaseWindow = (self.getFormDef()?.basics.vanishChase.inputWindowMs ?? 500) / 1000;
-        self.vanishChaseCount = 0;
-      }
-    });
-  });
 }
 
-/** 触发变身演出（54f 无敌 + 第 40f 冲击波 + 形态视觉/属性/技能切换） */
+/** 触发变身演出（54f 无敌 + 第 40f 冲击波 + 支持逐阶降阶或一键解除变身！） */
 export function startTransformation(
   self: Fighter,
   foe: Fighter,
-  mode: 'next' | 'skip' | 'revert',
+  mode: 'next' | 'skip' | 'revert' | 'revert_all',
   host: SkillRuntimeHost
 ): boolean {
   const check = self.canTransform(mode);
   if (!check.ok || !check.target) {
-    if (host.isPlayer(self) && check.reason && mode !== 'revert') {
+    if (host.isPlayer(self) && check.reason && mode !== 'revert' && mode !== 'revert_all') {
       host.showBanner('无法变身', check.reason, '#ffd466', 0.9);
     }
     return false;
   }
 
   const targetForm = check.target as FormId;
-  const isRevert = mode === 'revert';
+  const isRevert = mode === 'revert' || mode === 'revert_all';
   if (!isRevert && check.cost > 0) {
     self.spendBlastStock(check.cost);
   }
@@ -629,7 +554,7 @@ export function startTransformation(
   const formDef = CLAUDE_MOVESET.forms[targetForm];
   host.sound.playSuperCharge();
   host.showBanner(
-    isRevert ? `解除形态 → ${formDef.nameZh}` : `TRANSFORM! ${formDef.id.toUpperCase()}`,
+    isRevert ? (mode === 'revert_all' ? `解除变身 → ${formDef.nameZh}` : `降阶 → ${formDef.nameZh}`) : `TRANSFORM! ${formDef.id.toUpperCase()}`,
     isRevert ? '气力回复 +50' : `${formDef.nameZh} · ${formDef.archetype}`,
     formDef.visual.aura.outer,
     1.4
@@ -640,8 +565,8 @@ export function startTransformation(
     if (self.state !== 'transform' || !self.pendingTransformTarget) return;
     self.setForm(self.pendingTransformTarget);
     if (isRevert) {
-      self.addKi(50);
-      self.transformCooldown = 8.0;
+      self.addKi(mode === 'revert_all' ? 80 : 50);
+      self.transformCooldown = 2.0;
     } else {
       self.addKi(100);
     }

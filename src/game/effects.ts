@@ -21,13 +21,15 @@ export interface Projectile {
   guardable: boolean;
   chipRatio: number;
   isSkill: boolean;
+  deflected?: boolean;
+  reflectCount?: number;
 }
 
 interface BurstEffect {
   mesh: THREE.Object3D;
   life: number;
   maxLife: number;
-  type: 'ring' | 'spark' | 'afterimage' | 'rock' | 'flash' | 'dome' | 'pillar';
+  type: 'ring' | 'spark' | 'afterimage' | 'rock' | 'flash' | 'dome' | 'pillar' | 'glass';
   vel?: THREE.Vector3;
   growSpeed?: number;
   rotSpeed?: THREE.Vector3;
@@ -53,6 +55,7 @@ export interface ActiveBeam {
   clashPower: number;
   mashEfficiency: number;
   isSubBeam: boolean;
+  finisherFired: boolean;
 }
 
 /**
@@ -68,6 +71,10 @@ export class EffectsManager {
   private fxCtx: CanvasRenderingContext2D;
   private speedLinesAlpha = 0;
   private speedLineColor = '#ffffff';
+  private glassCrackTimer = 0;
+  private glassCrackMax = 0.65;
+  private glassCrackSeed = 1;
+  private glassCrackColor = '#d8f6ff';
   private clashOrb: THREE.Group | null = null;
 
   constructor(fxCanvas: HTMLCanvasElement) {
@@ -94,6 +101,7 @@ export class EffectsManager {
       this.clashOrb = null;
     }
     this.speedLinesAlpha = 0;
+    this.glassCrackTimer = 0;
   }
 
   public setSpeedLines(intensity: number, color = '#ffffff'): void {
@@ -234,6 +242,67 @@ export class EffectsManager {
     g.position.set(pos.x, 0, pos.z);
     this.group.add(g);
     this.bursts.push({ mesh: g, life, maxLife: life, type: 'pillar', material: outerMat });
+  }
+
+  /** 破防专用：3D 冰晶玻璃碎片炸裂 + 2D 全屏蛛网裂纹闪影 */
+  public spawnGlassShatter(pos: THREE.Vector3, colorHex = '#d8f6ff'): void {
+    // 1) 2D 屏幕玻璃裂纹闪影
+    this.glassCrackTimer = this.glassCrackMax;
+    this.glassCrackSeed = Math.floor(Math.random() * 10000);
+    this.glassCrackColor = colorHex;
+
+    // 2) 3D 护盾碎裂闪环 + 28 块尖锐菱形半透明玻璃片
+    this.spawnShockwaveRing(pos, '#ffffff', 0.4, 34, 0.32, true);
+    this.spawnShockwaveRing(pos, colorHex, 0.7, 28, 0.42, true);
+
+    const shardCount = 28;
+    for (let i = 0; i < shardCount; i++) {
+      const geo = new THREE.OctahedronGeometry(0.24 + Math.random() * 0.28, 0);
+      geo.scale(0.18 + Math.random() * 0.28, 1.15 + Math.random() * 0.9, 0.55 + Math.random() * 0.5);
+      const mat = new THREE.MeshBasicMaterial({
+        color: i % 3 === 0 ? '#ffffff' : i % 3 === 1 ? colorHex : '#88e6ff',
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.copy(pos).add(
+        new THREE.Vector3((Math.random() - 0.5) * 0.9, (Math.random() - 0.5) * 1.1, (Math.random() - 0.5) * 0.9)
+      );
+      const dir = new THREE.Vector3(
+        Math.random() - 0.5,
+        (Math.random() - 0.25) * 1.1,
+        Math.random() - 0.5
+      ).normalize();
+      mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      this.group.add(mesh);
+
+      const life = 0.55 + Math.random() * 0.35;
+      this.bursts.push({
+        mesh,
+        life,
+        maxLife: life,
+        type: 'glass',
+        vel: dir.multiplyScalar(9 + Math.random() * 14),
+        rotSpeed: new THREE.Vector3(
+          (Math.random() - 0.5) * 18,
+          (Math.random() - 0.5) * 18,
+          (Math.random() - 0.5) * 18
+        ),
+        material: mat,
+      });
+    }
+  }
+
+  /** 气功弹拍飞 / 极限反弹专用闪光特效 */
+  public spawnDeflectSpark(pos: THREE.Vector3, colorHex: string, perfect: boolean): void {
+    this.spawnShockwaveRing(pos, perfect ? '#ffffff' : colorHex, 0.35, perfect ? 32 : 20, perfect ? 0.32 : 0.22, true);
+    this.spawnHitSpark(pos, perfect ? '#fff7c4' : colorHex, perfect);
+    if (perfect) {
+      this.setSpeedLines(0.75, '#ffffff');
+    }
   }
 
   public spawnShockwaveRing(pos: THREE.Vector3, colorHex: string, initialRadius = 0.6, growSpeed = 22, life = 0.35, vertical = false): void {
@@ -412,6 +481,7 @@ export class EffectsManager {
       clashPower: opts?.clashPower ?? 1.0,
       mashEfficiency: opts?.mashEfficiency ?? 1.0,
       isSubBeam: opts?.isSubBeam ?? false,
+      finisherFired: false,
     };
     this.updateBeamTransform(beam);
     this.beams.push(beam);
@@ -494,11 +564,12 @@ export class EffectsManager {
       }
     }
 
-    // 更新光束 shader 时间
+    // 更新光束 shader 时间与剩余时长
     for (const b of this.beams) {
       b.coreMat.uniforms.uTime.value = elapsed;
       b.outerMat.uniforms.uTime.value = elapsed;
       b.hitCooldown = Math.max(0, b.hitCooldown - dt);
+      b.life = Math.max(0, b.life - dt);
     }
 
     // 更新瞬时爆发特效
@@ -544,10 +615,23 @@ export class EffectsManager {
           fx.mesh.rotation.x += fx.rotSpeed.x * dt;
           fx.mesh.rotation.y += fx.rotSpeed.y * dt;
         }
+      } else if (fx.type === 'glass') {
+        if (fx.vel) {
+          fx.vel.y -= 18 * dt;
+          fx.mesh.position.addScaledVector(fx.vel, dt);
+        }
+        if (fx.rotSpeed) {
+          fx.mesh.rotation.x += fx.rotSpeed.x * dt;
+          fx.mesh.rotation.y += fx.rotSpeed.y * dt;
+          fx.mesh.rotation.z += fx.rotSpeed.z * dt;
+        }
+        if (fx.material && 'opacity' in fx.material) {
+          (fx.material as THREE.MeshBasicMaterial).opacity = t * 0.95;
+        }
       }
     }
 
-    // 绘制 2D 动漫速度线
+    // 绘制 2D 动漫速度线与破防玻璃裂纹
     this.renderSpeedLines(dt);
   }
 
@@ -556,32 +640,87 @@ export class EffectsManager {
     const h = this.fxCanvas.clientHeight;
     this.fxCtx.clearRect(0, 0, w, h);
 
-    if (this.speedLinesAlpha <= 0.02) {
-      this.speedLinesAlpha = 0;
-      return;
-    }
-
     const ctx = this.fxCtx;
-    const cx = w * 0.5;
-    const cy = h * 0.5;
-    const maxR = Math.hypot(cx, cy) * 1.1;
-    const count = 44;
+    if (this.speedLinesAlpha > 0.02) {
+      const cx = w * 0.5;
+      const cy = h * 0.5;
+      const maxR = Math.hypot(cx, cy) * 1.1;
+      const count = 44;
 
-    ctx.save();
-    ctx.globalAlpha = Math.min(0.85, this.speedLinesAlpha);
-    ctx.strokeStyle = this.speedLineColor;
-    for (let i = 0; i < count; i++) {
-      const ang = Math.random() * Math.PI * 2;
-      const inner = maxR * (0.48 + Math.random() * 0.28);
-      const outer = maxR * (0.95 + Math.random() * 0.25);
-      ctx.lineWidth = 1.2 + Math.random() * 3.8;
-      ctx.beginPath();
-      ctx.moveTo(cx + Math.cos(ang) * inner, cy + Math.sin(ang) * inner);
-      ctx.lineTo(cx + Math.cos(ang) * outer, cy + Math.sin(ang) * outer);
-      ctx.stroke();
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.85, this.speedLinesAlpha);
+      ctx.strokeStyle = this.speedLineColor;
+      for (let i = 0; i < count; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const inner = maxR * (0.48 + Math.random() * 0.28);
+        const outer = maxR * (0.95 + Math.random() * 0.25);
+        ctx.lineWidth = 1.2 + Math.random() * 3.8;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * inner, cy + Math.sin(ang) * inner);
+        ctx.lineTo(cx + Math.cos(ang) * outer, cy + Math.sin(ang) * outer);
+        ctx.stroke();
+      }
+      ctx.restore();
+      this.speedLinesAlpha = Math.max(0, this.speedLinesAlpha - dt * 2.8);
+    } else {
+      this.speedLinesAlpha = 0;
     }
-    ctx.restore();
 
-    this.speedLinesAlpha = Math.max(0, this.speedLinesAlpha - dt * 2.8);
+    // 绘制破防放射性蛛网玻璃裂纹
+    if (this.glassCrackTimer > 0) {
+      const t = this.glassCrackTimer / this.glassCrackMax;
+      const cx = w * 0.5;
+      const cy = h * 0.48;
+      const maxR = Math.hypot(cx, cy) * 0.92;
+      let s = this.glassCrackSeed;
+      const rand = () => {
+        s = (s * 16807) % 2147483647;
+        return (s - 1) / 2147483646;
+      };
+
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.95, t * 1.35);
+      // 柔和裂纹闪白边
+      ctx.shadowColor = this.glassCrackColor;
+      ctx.shadowBlur = 12;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineCap = 'round';
+
+      const rays = 14;
+      const rings = 3;
+      const rayPoints: Array<Array<{ x: number; y: number }>> = [];
+      for (let i = 0; i < rays; i++) {
+        const baseAng = (i / rays) * Math.PI * 2 + (rand() - 0.5) * 0.25;
+        const pts: Array<{ x: number; y: number }> = [{ x: cx, y: cy }];
+        ctx.lineWidth = i % 2 === 0 ? 3.2 : 1.8;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        for (let seg = 1; seg <= 4; seg++) {
+          const r = maxR * (seg / 4) * (0.72 + rand() * 0.35);
+          const a = baseAng + (rand() - 0.5) * 0.16;
+          const px = cx + Math.cos(a) * r;
+          const py = cy + Math.sin(a) * r;
+          pts.push({ x: px, y: py });
+          ctx.lineTo(px, py);
+        }
+        rayPoints.push(pts);
+        ctx.stroke();
+      }
+
+      // 横向连接形成蛛网碎裂环
+      ctx.lineWidth = 1.6;
+      for (let ring = 1; ring <= rings; ring++) {
+        ctx.beginPath();
+        for (let i = 0; i < rays; i++) {
+          const p1 = rayPoints[i][ring];
+          const p2 = rayPoints[(i + 1) % rays][ring];
+          ctx.moveTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+      this.glassCrackTimer = Math.max(0, this.glassCrackTimer - dt);
+    }
   }
 }

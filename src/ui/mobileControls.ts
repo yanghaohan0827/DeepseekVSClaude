@@ -6,10 +6,10 @@ export interface MobileControlActions {
   onMove: (forward: number, right: number) => void;
   onUp: (up: number) => void;
   onHold: (btn: 'dash' | 'charge' | 'guard', held: boolean) => void;
-  onPress: (btn: 'attack' | 'heavy' | 'blast' | 'perception') => void;
-  onRelease: (btn: 'heavy' | 'blast', holdMs: number) => void;
+  onPress: (btn: 'attack' | 'blast' | 'perception') => void;
+  onRelease: (btn: 'attack' | 'blast', holdMs: number) => void;
   onSkill: (slot: SkillSlot) => void;
-  onTransform: (mode: 'next' | 'skip' | 'revert') => void;
+  onTransform: (mode: 'next' | 'skip' | 'revert' | 'revert_all') => void;
 }
 
 /**
@@ -24,7 +24,7 @@ export class MobileControlsView {
   private active = false;
   private stickPointerId: number | null = null;
   private stickOrigin = { x: 0, y: 0 };
-  private heavyDownAt = 0;
+  private attackDownAt = 0;
   private blastDownAt = 0;
   private transformDownAt = 0;
   private transformLongFired = false;
@@ -76,18 +76,31 @@ export class MobileControlsView {
       layer.style.setProperty('--mc-opacity', String(snap.touchLayout.opacity));
     }
 
-    // 动态更新按钮上的按键文字（与自定义键位同步！）
+    // 动态更新按钮上的按键文字（与自定义 8 键 J/K/U/I/O/M/N/P 实时同步！）
     const kb = snap.keyBindings;
     const setBtnLabel = (id: string, actionCode: string, sub: string) => {
       const el = this.root.querySelector(id);
       if (el) el.innerHTML = `${formatKeyCode(actionCode)}<small>${sub}</small>`;
     };
-    setBtnLabel('#mc-btn-j', kb.light, '轻攻');
-    setBtnLabel('#mc-btn-k', kb.heavy, '重击');
+    setBtnLabel('#mc-btn-j', kb.light, '蓄力攻');
+    setBtnLabel('#mc-btn-k', kb.dash, '冲刺');
     setBtnLabel('#mc-btn-i', kb.ki, '气弹');
-    setBtnLabel('#mc-btn-o', kb.guard, '防/反');
-    setBtnLabel('#mc-btn-l', kb.charge, '蓄气');
-    setBtnLabel('#mc-btn-t', kb.transform, '变身');
+    setBtnLabel('#mc-btn-u', kb.guard, '防/反');
+    setBtnLabel('#mc-btn-o', kb.charge, '聚气');
+    setBtnLabel('#mc-btn-p', kb.transform, '变身');
+    const upEl = this.root.querySelector('#mc-up');
+    if (upEl) upEl.textContent = `${formatKeyCode(kb.up)}▲`;
+    const downEl = this.root.querySelector('#mc-down');
+    if (downEl) downEl.textContent = `${formatKeyCode(kb.down)}▼`;
+
+    // 同步变身后快捷「降阶」按钮可见性
+    const revBtn = this.root.querySelector('#mc-revert') as HTMLElement | null;
+    if (revBtn) {
+      const isTransformed =
+        (snap.player.id === 'claude' && snap.player.formId !== 'haiku') ||
+        (snap.player.id === 'deepseek' && snap.player.formId !== 'flash');
+      revBtn.style.display = isTransformed ? 'inline-flex' : 'none';
+    }
 
     // 同步技能快捷按钮状态（仅变化时更新 DOM 避免打断点击）
     const skillChips = snap.player.skillChips.filter((c) => c.slot && c.slot !== 'transform');
@@ -119,7 +132,7 @@ export class MobileControlsView {
 
     // 同步变身按钮高亮
     const txChip = snap.player.skillChips.find((c) => c.slot === 'transform');
-    const txBtn = this.root.querySelector('#mc-btn-t') as HTMLElement | null;
+    const txBtn = this.root.querySelector('#mc-btn-p') as HTMLElement | null;
     if (txBtn && txChip) {
       txBtn.classList.toggle('ready', txChip.ready);
     }
@@ -138,9 +151,9 @@ export class MobileControlsView {
 
         <div class="mc-left">
           <div class="mc-move-extras">
-            <button class="mc-mini" id="mc-up">▲</button>
-            <button class="mc-mini" id="mc-down">▼</button>
-            <button class="mc-mini dash" id="mc-dash">冲</button>
+            <button class="mc-mini" id="mc-up">M▲</button>
+            <button class="mc-mini" id="mc-down">N▼</button>
+            <button class="mc-mini dash" id="mc-revert" style="display:none;align-items:center;justify-content:center;">解除</button>
           </div>
           <div class="mc-joystick" id="mc-stick">
             <div class="mc-stick-ring"></div>
@@ -151,11 +164,11 @@ export class MobileControlsView {
         <div class="mc-right">
           <div class="mc-skills" id="mc-skills"></div>
           <div class="mc-pad">
-            <button class="mc-btn mc-l" id="mc-btn-l">L<small>蓄气</small></button>
-            <button class="mc-btn mc-t" id="mc-btn-t">T<small>变身</small></button>
-            <button class="mc-btn mc-o" id="mc-btn-o">O<small>防/反</small></button>
-            <button class="mc-btn mc-k" id="mc-btn-k">K<small>重击</small></button>
-            <button class="mc-btn mc-j" id="mc-btn-j">J<small>轻攻</small></button>
+            <button class="mc-btn mc-l" id="mc-btn-o">O<small>聚气</small></button>
+            <button class="mc-btn mc-t" id="mc-btn-p">P<small>变身</small></button>
+            <button class="mc-btn mc-o" id="mc-btn-u">U<small>防/反</small></button>
+            <button class="mc-btn mc-k" id="mc-btn-k">K<small>冲刺</small></button>
+            <button class="mc-btn mc-j" id="mc-btn-j">J<small>蓄力攻</small></button>
             <button class="mc-btn mc-i" id="mc-btn-i">I<small>气弹</small></button>
           </div>
         </div>
@@ -246,39 +259,39 @@ export class MobileControlsView {
   private bindButtons(): void {
     this.bindHold('#mc-up', (h) => this.actions.onUp(h ? 1 : 0));
     this.bindHold('#mc-down', (h) => this.actions.onUp(h ? -1 : 0));
-    this.bindHold('#mc-dash', (h) => this.actions.onHold('dash', h));
-    this.bindHold('#mc-btn-l', (h) => this.actions.onHold('charge', h));
-    this.bindHold('#mc-btn-o', (h) => this.actions.onHold('guard', h));
+    this.bindHold('#mc-btn-k', (h) => this.actions.onHold('dash', h));
+    this.bindHold('#mc-btn-o', (h) => this.actions.onHold('charge', h));
+    this.bindHold('#mc-btn-u', (h) => this.actions.onHold('guard', h));
+
+    const revBtn = this.root.querySelector('#mc-revert') as HTMLElement | null;
+    if (revBtn) {
+      revBtn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        revBtn.classList.add('pressed');
+        this.actions.onTransform('revert');
+      });
+      const rUp = () => revBtn.classList.remove('pressed');
+      revBtn.addEventListener('pointerup', rUp);
+      revBtn.addEventListener('pointercancel', rUp);
+    }
 
     const jBtn = this.root.querySelector('#mc-btn-j') as HTMLElement | null;
     if (jBtn) {
       jBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         jBtn.classList.add('pressed');
+        jBtn.setPointerCapture(e.pointerId);
+        this.attackDownAt = performance.now();
         this.actions.onPress('attack');
       });
-      const jUp = () => jBtn.classList.remove('pressed');
+      const jUp = () => {
+        jBtn.classList.remove('pressed');
+        const hold = this.attackDownAt ? performance.now() - this.attackDownAt : 0;
+        this.attackDownAt = 0;
+        this.actions.onRelease('attack', hold);
+      };
       jBtn.addEventListener('pointerup', jUp);
       jBtn.addEventListener('pointercancel', jUp);
-    }
-
-    const kBtn = this.root.querySelector('#mc-btn-k') as HTMLElement | null;
-    if (kBtn) {
-      kBtn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        kBtn.classList.add('pressed');
-        kBtn.setPointerCapture(e.pointerId);
-        this.heavyDownAt = performance.now();
-        this.actions.onPress('heavy');
-      });
-      const kUp = () => {
-        kBtn.classList.remove('pressed');
-        const hold = this.heavyDownAt ? performance.now() - this.heavyDownAt : 0;
-        this.heavyDownAt = 0;
-        this.actions.onRelease('heavy', hold);
-      };
-      kBtn.addEventListener('pointerup', kUp);
-      kBtn.addEventListener('pointercancel', kUp);
     }
 
     const iBtn = this.root.querySelector('#mc-btn-i') as HTMLElement | null;
@@ -300,29 +313,29 @@ export class MobileControlsView {
       iBtn.addEventListener('pointercancel', iUp);
     }
 
-    const tBtn = this.root.querySelector('#mc-btn-t') as HTMLElement | null;
-    if (tBtn) {
-      tBtn.addEventListener('pointerdown', (e) => {
+    const pBtn = this.root.querySelector('#mc-btn-p') as HTMLElement | null;
+    if (pBtn) {
+      pBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
-        tBtn.classList.add('pressed');
-        tBtn.setPointerCapture(e.pointerId);
+        pBtn.classList.add('pressed');
+        pBtn.setPointerCapture(e.pointerId);
         this.transformDownAt = performance.now();
         this.transformLongFired = false;
         this.transformTimer = window.setTimeout(() => {
           this.transformLongFired = true;
-          this.actions.onTransform('revert');
-        }, 700);
+          this.actions.onTransform('revert_all');
+        }, 550);
       });
-      const tUp = () => {
-        tBtn.classList.remove('pressed');
+      const pUp = () => {
+        pBtn.classList.remove('pressed');
         if (this.transformTimer) window.clearTimeout(this.transformTimer);
         if (this.transformDownAt && !this.transformLongFired) {
           this.actions.onTransform('next');
         }
         this.transformDownAt = 0;
       };
-      tBtn.addEventListener('pointerup', tUp);
-      tBtn.addEventListener('pointercancel', tUp);
+      pBtn.addEventListener('pointerup', pUp);
+      pBtn.addEventListener('pointercancel', pUp);
     }
   }
 }

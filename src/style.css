@@ -1706,14 +1706,16 @@ html, body, #app {
 }
 
 .mc-mini {
-  width: 44px;
+  min-width: 48px;
+  padding: 0 8px;
   height: 36px;
   border-radius: 10px;
   border: 1.5px solid rgba(255, 255, 255, 0.32);
   background: rgba(10, 18, 38, 0.58);
   color: #eef6ff;
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 900;
+  white-space: nowrap;
   touch-action: none;
   backdrop-filter: blur(5px);
 }

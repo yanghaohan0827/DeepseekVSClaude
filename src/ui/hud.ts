@@ -9,7 +9,9 @@ import type { FormId } from '../game/data/movesetTypes';
 import {
   ACTION_LABELS,
   BINDABLE_ACTIONS,
+  DEFAULT_KEY_BINDINGS,
   formatKeyCode,
+  formatSlotKey,
   type BindableAction,
   type TouchLayout,
 } from '../game/keyBindings';
@@ -218,7 +220,7 @@ export class HudView {
         const pct = Math.round(snap.clashProgress * 100);
         clashWrap.innerHTML = `
           <div class="clash-overlay">
-            <div class="clash-title">⚡ 狂按 [J] / [SPACE] / 触控键顶开光束！ (${snap.clashMashCount})</div>
+            <div class="clash-title">⚡ 狂按 [${formatKeyCode(snap.keyBindings.light)}] / [${formatKeyCode(snap.keyBindings.ki)}] / 触控键顶开光束！ (${snap.clashMashCount})</div>
             <div class="clash-bar-shell" style="background:linear-gradient(90deg, ${snap.enemy.primaryColor}, #102040);">
               <div class="clash-bar-player" style="width:${pct}%;background:linear-gradient(90deg, ${snap.player.primaryColor}, #fff5a8);"></div>
               <div class="clash-divider" style="left:${pct}%;"></div>
@@ -514,6 +516,15 @@ export class HudView {
     let formHtml = '';
     let skillsHtml = '';
 
+    const kb = this.latestSnap?.keyBindings ?? DEFAULT_KEY_BINDINGS;
+    const dsSlotToSkill: Record<typeof DEEPSEEK_SLOT_ORDER[number], 'blast1_a' | 'blast1_b' | 'blast2_a' | 'blast2_b' | 'ultimate'> = {
+      blast1_primary: 'blast1_a',
+      blast1_up: 'blast1_b',
+      blast2_primary: 'blast2_a',
+      blast2_up: 'blast2_b',
+      ultimate: 'ultimate',
+    };
+
     if (this.movelistChar === 'deepseek') {
       const fid = (this.movelistForm === 'pro' || this.movelistForm === 'r' ? this.movelistForm : 'flash') as DeepSeekFormId;
       formHtml = DEEPSEEK_FORM_ORDER.map(
@@ -529,7 +540,7 @@ export class HudView {
           : `${s.cost.kiBars}格气`;
         return `
           <div class="ml-skill-card ${s.isUltimate ? 'ult' : ''}">
-            <div class="ml-sk-top"><kbd>${s.command.display}</kbd><span class="ml-sk-cost">${costText}</span></div>
+            <div class="ml-sk-top"><kbd>${formatSlotKey(dsSlotToSkill[slot], kb)}</kbd><span class="ml-sk-cost">${costText}</span></div>
             <div class="ml-sk-name">${s.nameZh} <small>${s.nameEn}</small></div>
             <div class="ml-sk-meta">类型：${s.type} · 伤害：${s.damage.total} · ${s.guard.tag === 'unblockable' ? '不可防御' : '可防御'}${s.clash.enabled ? ' · 可拼波' : ''}</div>
           </div>
@@ -541,19 +552,12 @@ export class HudView {
         (f) => `<button class="ml-form-btn ${fid === f ? 'active' : ''}" data-form="${f}">${f.toUpperCase()} · ${CLAUDE_MOVESET.forms[f].nameZh}</button>`
       ).join('');
       const cf = CLAUDE_MOVESET.forms[fid];
-      const slotLabels: Record<string, string> = {
-        blast1_a: 'L + O',
-        blast1_b: '↑ + L + O',
-        blast2_a: 'L + I',
-        blast2_b: '↑ + L + I',
-        ultimate: '↓ + L + I',
-      };
       skillsHtml = cf.skills
         .map((s) => {
           const costText = s.slot === 'ultimate' ? 'Sparking' : s.cost.blastStock ? `${s.cost.blastStock}颗气珠` : `${Math.round((s.cost.ki ?? 0) / 100)}格气`;
           return `
             <div class="ml-skill-card ${s.slot === 'ultimate' ? 'ult' : ''}">
-              <div class="ml-sk-top"><kbd>${slotLabels[s.slot] ?? ''}</kbd><span class="ml-sk-cost">${costText}</span></div>
+              <div class="ml-sk-top"><kbd>${formatSlotKey(s.slot, kb)}</kbd><span class="ml-sk-cost">${costText}</span></div>
               <div class="ml-sk-name">${s.nameZh} <small>${s.nameEn}</small></div>
               <div class="ml-sk-meta">类型：${s.type}${s.hit ? ` · 伤害：${s.hit.totalDamage}` : ''}${s.beamClash?.enabled ? ' · 可拼波' : ''}</div>
             </div>
@@ -561,6 +565,15 @@ export class HudView {
         })
         .join('');
     }
+
+    const kJ = formatKeyCode(kb.light);
+    const kK = formatKeyCode(kb.dash);
+    const kI = formatKeyCode(kb.ki);
+    const kU = formatKeyCode(kb.guard);
+    const kO = formatKeyCode(kb.charge);
+    const kM = formatKeyCode(kb.up);
+    const kN = formatKeyCode(kb.down);
+    const kP = formatKeyCode(kb.transform);
 
     const panelHtml = `
       <div class="page-overlay page-sub">
@@ -576,13 +589,14 @@ export class HudView {
           <div class="ml-forms">${formHtml}</div>
 
           <div class="ml-basics">
-            <span><kbd>J</kbd> 普攻连击(5~7段)</span>
-            <span><kbd>K</kbd> 重击 / 长按破防</span>
-            <span><kbd>I</kbd> 气弹 / 长按强弹</span>
-            <span><kbd>O</kbd> 防御 / 受击Z反击</span>
-            <span><kbd>O+I</kbd> 识破弹反</span>
-            <span><kbd>L</kbd> 蓄气(满气进Sparking)</span>
-            <span><kbd>T</kbd> / <kbd>↓+L+O</kbd> 升阶(长按降阶)</span>
+            <span><kbd>${kJ}</kbd> 普攻连击 / 长按蓄力(霸体+破防碎屏)</span>
+            <span><kbd>${kK}</kbd> 小冲刺 / <kbd>${kO}+${kK}</kbd> 超高速3D移动</span>
+            <span><kbd>${kI}</kbd> 气弹 / 长按大气功弹</span>
+            <span><kbd>${kU}</kbd> 防御(左右摇杆拍飞 / 极限按${kU}反弹气弹)</span>
+            <span><kbd>${kU}+${kI}</kbd> 识破弹反</span>
+            <span><kbd>${kO}</kbd> 聚气(满气进Sparking)</span>
+            <span><kbd>${kM}/${kN}</kbd> 上升/下降</span>
+            <span><kbd>${kP}</kbd> 变身(<kbd>↓+${kP}</kbd> 降阶 / 长按${kP} 解除)</span>
           </div>
 
           <div class="ml-grid">${skillsHtml}</div>

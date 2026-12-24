@@ -28,7 +28,7 @@ export function tryCastDeepSeekSkill(
   // Sparking 前置检查
   if (skill.sparkingRequired && !self.sparking) {
     if (host.isPlayer(self)) {
-      host.showBanner('需要 SPARKING!', '满气长按 [L] 爆气后按 ↓+L+I', '#67e7ff', 0.95);
+      host.showBanner('需要 SPARKING!', '满气长按 [O] 爆气后按 ↓+O+I', '#67e7ff', 0.95);
     }
     return false;
   }
@@ -397,90 +397,50 @@ function fireDeepSeekRush(self: Fighter, foe: Fighter, skill: DeepSeekSkillJson,
   const isUlt = skill.isUltimate;
   const pal = getDeepSeekForm(self.deepSeekFormId).visuals.palette;
   const hits = skill.rush?.hitCount ?? (isUlt ? 10 : 7);
-  const travelTime = 0.22;
-  const totalTime = travelTime + hits * 0.085 + 0.35;
 
   self.state = 'rush_cinematic';
-  self.stateTimer = totalTime;
-  self.invulnTimer = Math.max(self.invulnTimer, totalTime * 0.85);
+  self.stateTimer = 1.2;
+  self.invulnTimer = Math.max(self.invulnTimer, 1.0);
+  self.activeRush = {
+    skillId: skill.id,
+    elapsed: 0,
+    maxDuration: isUlt ? 1.15 : 1.0,
+    speed: isUlt ? 64 : 58,
+    hitRadius: 3.6,
+    isUlt,
+    guardCrush: false,
+    totalHits: hits,
+    totalDmg: skill.damage.total * self.getProration(true),
+    isDeepSeek: true,
+    colorCore: '#ffffff',
+    colorOuter: pal.sonarRingPrimary,
+    recoverySec: skill.frames.recovery / 60,
+    vanishChaseAfter: true,
+    isSonnetUlt: false,
+    isOpusHammer: false,
+  };
+  self.faceTowards(foe.pos, 1);
   host.sound.playDash();
   host.effects.setSpeedLines(isUlt ? 1.0 : 0.78, pal.sonarRingPrimary);
-
-  // 高速冲刺贴近对手
-  const dir = foe.pos.clone().sub(self.pos).setY(0).normalize();
-  self.vel.copy(dir.multiplyScalar(48));
-
-  host.schedule(travelTime, self.profile.id, () => {
-    if (self.state === 'ko') return;
-    if (self.pos.distanceTo(foe.pos) > 8.5) {
-      // 未撞到对手则提前收招
-      self.state = 'idle';
-      self.stateTimer = 0;
-      return;
-    }
-    if (host.tryDodgeOrCounter(self, foe, 'rush_super', isUlt)) {
-      self.state = 'idle';
-      self.stateTimer = 0;
-      return;
-    }
-
-    const perDmg = (skill.damage.total * 0.72) / Math.max(1, hits - 1);
-    const finDmg = skill.damage.total * 0.28;
-
-    for (let i = 0; i < hits; i++) {
-      host.schedule(i * 0.082, self.profile.id, () => {
-        if (self.state !== 'rush_cinematic') return;
-        const isLast = i === hits - 1;
-        const ang = (i / Math.max(1, hits)) * Math.PI * 2;
-        const offset = new THREE.Vector3(Math.cos(ang) * 1.9, (i % 2) * 0.35, Math.sin(ang) * 1.9);
-        self.pos.copy(foe.pos).add(offset);
-        self.faceTowards(foe.pos, 1);
-        host.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, pal.afterimageStart, 0.28);
-        host.effects.spawnHitSpark(foe.chestPos, isLast ? '#ffffff' : pal.sonarRingPrimary, isLast);
-        host.sound.playHit(isLast);
-        host.shake(isLast ? 0.95 : 0.28);
-
-        if (isLast) {
-          const knock = foe.pos.clone().sub(self.pos).setY(0).normalize().multiplyScalar(32).add(new THREE.Vector3(0, 12, 0));
-          const res = foe.takeDamage(finDmg * self.getProration(true), 0.85, knock, {
-            guardable: false,
-            isHeavyOrSkill: true,
-            isSkill: true,
-          });
-          self.registerHitDealt(res.dealt, 'skill');
-          host.effects.spawnShockwaveRing(foe.chestPos, pal.sonarRingPrimary, 0.8, 34, 0.45, true);
-          host.flash('#ffffff', 0.48);
-          host.setHitstop(0.09);
-        } else {
-          const res = foe.takeDamage(perDmg * self.getProration(true), 0.38, null, {
-            guardable: false,
-            isHeavyOrSkill: true,
-            isSkill: true,
-          });
-          self.registerHitDealt(res.dealt, 'skill');
-        }
-      });
-    }
-  });
 }
 
-/** DeepSeek 逐级变身 / 降阶演出：Flash(常态) -> Pro(1珠) -> R(2珠) */
+/** DeepSeek 逐级变身 / 降阶 / 一键解除演出：Flash(常态) -> Pro(1珠) -> R(2珠) */
 export function startDeepSeekTransformation(
   self: Fighter,
   foe: Fighter,
-  mode: 'next' | 'skip' | 'revert',
+  mode: 'next' | 'skip' | 'revert' | 'revert_all',
   host: SkillRuntimeHost
 ): boolean {
   const check = self.canTransform(mode);
   if (!check.ok || !check.target) {
-    if (host.isPlayer(self) && check.reason && mode !== 'revert') {
+    if (host.isPlayer(self) && check.reason && mode !== 'revert' && mode !== 'revert_all') {
       host.showBanner('无法升阶', check.reason, '#67e7ff', 0.9);
     }
     return false;
   }
 
   const targetForm = check.target as DeepSeekFormId;
-  const isRevert = mode === 'revert';
+  const isRevert = mode === 'revert' || mode === 'revert_all';
   if (!isRevert && check.cost > 0) {
     self.spendBlastStock(check.cost);
   }
@@ -497,7 +457,7 @@ export function startDeepSeekTransformation(
   const pal = df.visuals.palette;
   host.sound.playSuperCharge();
   host.showBanner(
-    isRevert ? `降阶 → ${df.nameZh}` : `TRANSFORM! ${df.nameZh}`,
+    isRevert ? (mode === 'revert_all' ? `解除变身 → ${df.nameZh}` : `降阶 → ${df.nameZh}`) : `TRANSFORM! ${df.nameZh}`,
     isRevert ? '气力回复 +40' : `${df.tierLabelZh} · ${df.roleZh}`,
     pal.sonarRingPrimary,
     1.35
@@ -511,8 +471,8 @@ export function startDeepSeekTransformation(
     if (self.state !== 'transform' || !self.pendingTransformTarget) return;
     self.setForm(self.pendingTransformTarget);
     if (isRevert) {
-      self.addKi(40);
-      self.transformCooldown = 6.0;
+      self.addKi(mode === 'revert_all' ? 75 : 40);
+      self.transformCooldown = 2.0;
     } else {
       self.addKi(80);
     }
