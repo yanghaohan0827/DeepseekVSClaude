@@ -76,63 +76,57 @@ export class MobileControlsView {
       layer.style.setProperty('--mc-opacity', String(snap.touchLayout.opacity));
     }
 
-    // 动态更新按钮上的按键文字（与自定义 8 键 J/K/U/I/O/M/N/P 实时同步！）
+    // 动态更新按钮上的按键文字（与自定义 8 键 上行 U/I/O、下行 J/K/L 实时同步！）
     const kb = snap.keyBindings;
     const setBtnLabel = (id: string, actionCode: string, sub: string) => {
       const el = this.root.querySelector(id);
       if (el) el.innerHTML = `${formatKeyCode(actionCode)}<small>${sub}</small>`;
     };
+    setBtnLabel('#mc-btn-u', kb.guard, '防/反');
+    setBtnLabel('#mc-btn-i', kb.ki, '气弹');
+    setBtnLabel('#mc-btn-o', kb.charge, '聚气');
     setBtnLabel('#mc-btn-j', kb.light, '蓄力攻');
     setBtnLabel('#mc-btn-k', kb.dash, '冲刺');
-    setBtnLabel('#mc-btn-i', kb.ki, '气弹');
-    setBtnLabel('#mc-btn-u', kb.guard, '防/反');
-    setBtnLabel('#mc-btn-o', kb.charge, '聚气');
-    setBtnLabel('#mc-btn-p', kb.transform, '变身');
+    setBtnLabel('#mc-btn-l', kb.transform, '变身');
     const upEl = this.root.querySelector('#mc-up');
     if (upEl) upEl.textContent = `${formatKeyCode(kb.up)}▲`;
     const downEl = this.root.querySelector('#mc-down');
     if (downEl) downEl.textContent = `${formatKeyCode(kb.down)}▼`;
 
-    // 同步变身后快捷「降阶」按钮可见性
-    const revBtn = this.root.querySelector('#mc-revert') as HTMLElement | null;
-    if (revBtn) {
-      const isTransformed =
-        (snap.player.id === 'claude' && snap.player.formId !== 'haiku') ||
-        (snap.player.id === 'deepseek' && snap.player.formId !== 'flash');
-      revBtn.style.display = isTransformed ? 'inline-flex' : 'none';
+    // 同步手机端快捷技能栏显隐开关（支持设置页一键隐藏以保持纯净视野）
+    const stripEl = this.root.querySelector('#mc-skills') as HTMLElement | null;
+    if (stripEl) {
+      stripEl.style.display = snap.showMobileSkillShortcuts ? 'flex' : 'none';
     }
 
     // 同步技能快捷按钮状态（仅变化时更新 DOM 避免打断点击）
     const skillChips = snap.player.skillChips.filter((c) => c.slot && c.slot !== 'transform');
     const sig = skillChips.map((c) => `${c.slot}:${c.ready ? 1 : 0}:${c.highlight ? 1 : 0}:${c.cost}`).join('|');
-    if (sig !== this.lastSkillSignature) {
+    if (sig !== this.lastSkillSignature && stripEl) {
       this.lastSkillSignature = sig;
-      const strip = this.root.querySelector('#mc-skills');
-      if (strip) {
-        strip.innerHTML = skillChips
-          .map(
-            (c) => `
-            <button class="mc-skill ${c.ready ? 'ready' : ''} ${c.highlight ? 'ult' : ''}" data-slot="${c.slot}">
-              <span class="mc-skill-key">${c.key}</span>
-              <span class="mc-skill-name">${c.name.split('·').pop()}</span>
-            </button>
-          `
-          )
-          .join('');
-        strip.querySelectorAll('.mc-skill').forEach((btn) => {
-          btn.addEventListener('pointerdown', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            const slot = (btn as HTMLElement).dataset.slot as SkillSlot;
-            this.actions.onSkill(slot);
-          });
+      stripEl.innerHTML = skillChips
+        .map(
+          (c) => `
+          <button class="mc-skill ${c.ready ? 'ready' : ''} ${c.highlight ? 'ult' : ''}" data-slot="${c.slot}">
+            <span class="mc-skill-key">${c.key}</span>
+            <span class="mc-skill-name">${c.name.split('·').pop()}</span>
+          </button>
+        `
+        )
+        .join('');
+      stripEl.querySelectorAll('.mc-skill').forEach((btn) => {
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const slot = (btn as HTMLElement).dataset.slot as SkillSlot;
+          this.actions.onSkill(slot);
         });
-      }
+      });
     }
 
     // 同步变身按钮高亮
     const txChip = snap.player.skillChips.find((c) => c.slot === 'transform');
-    const txBtn = this.root.querySelector('#mc-btn-p') as HTMLElement | null;
+    const txBtn = this.root.querySelector('#mc-btn-l') as HTMLElement | null;
     if (txBtn && txChip) {
       txBtn.classList.toggle('ready', txChip.ready);
     }
@@ -150,11 +144,11 @@ export class MobileControlsView {
       <div class="mc-layer">
         <div id="mc-rotate-hint" class="mc-rotate-hint" style="display:none;">建议横屏游玩，视野与搓招更舒适 ⟳</div>
 
+        <div class="mc-stick-zone" id="mc-stick-zone"></div>
         <div class="mc-left">
           <div class="mc-move-extras">
             <button class="mc-mini" id="mc-up">M▲</button>
             <button class="mc-mini" id="mc-down">N▼</button>
-            <button class="mc-mini dash" id="mc-revert" style="display:none;align-items:center;justify-content:center;">解除</button>
           </div>
           <div class="mc-joystick" id="mc-stick">
             <div class="mc-stick-ring"></div>
@@ -165,12 +159,12 @@ export class MobileControlsView {
         <div class="mc-right">
           <div class="mc-skills" id="mc-skills"></div>
           <div class="mc-pad">
-            <button class="mc-btn mc-l" id="mc-btn-o">O<small>聚气</small></button>
-            <button class="mc-btn mc-t" id="mc-btn-p">P<small>变身</small></button>
             <button class="mc-btn mc-o" id="mc-btn-u">U<small>防/反</small></button>
-            <button class="mc-btn mc-k" id="mc-btn-k">K<small>冲刺</small></button>
-            <button class="mc-btn mc-j" id="mc-btn-j">J<small>蓄力攻</small></button>
             <button class="mc-btn mc-i" id="mc-btn-i">I<small>气弹</small></button>
+            <button class="mc-btn mc-l" id="mc-btn-o">O<small>聚气</small></button>
+            <button class="mc-btn mc-j" id="mc-btn-j">J<small>蓄力攻</small></button>
+            <button class="mc-btn mc-k" id="mc-btn-k">K<small>冲刺</small></button>
+            <button class="mc-btn mc-t" id="mc-btn-l">L<small>变身</small></button>
           </div>
         </div>
       </div>
@@ -191,36 +185,72 @@ export class MobileControlsView {
   }
 
   private bindJoystick(): void {
+    const zone = this.root.querySelector('#mc-stick-zone') as HTMLElement | null;
     const stick = this.root.querySelector('#mc-stick') as HTMLElement | null;
     const knob = this.root.querySelector('#mc-knob') as HTMLElement | null;
     if (!stick || !knob) return;
 
     const maxR = 44;
 
-    stick.addEventListener('pointerdown', (e) => {
+    const startStick = (e: PointerEvent, reposition: boolean) => {
       e.preventDefault();
       if (this.stickPointerId !== null) return;
       this.stickPointerId = e.pointerId;
-      stick.setPointerCapture(e.pointerId);
-      const rect = stick.getBoundingClientRect();
-      this.stickOrigin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      const captureEl = reposition && zone ? zone : stick;
+      try {
+        captureEl.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+      if (reposition && zone) {
+        const isRot = document.documentElement.classList.contains('force-landscape');
+        const zr = zone.getBoundingClientRect();
+        const sr = stick.getBoundingClientRect();
+        const baseCx = sr.left + sr.width / 2;
+        const baseCy = sr.top + sr.height / 2;
+        const rawDx = e.clientX - baseCx;
+        const rawDy = e.clientY - baseCy;
+        const lx = isRot ? rawDy : rawDx;
+        const ly = isRot ? -rawDx : rawDy;
+        const clampX = Math.max(-42, Math.min(zr.width * 0.48, lx));
+        const clampY = Math.max(-zr.height * 0.46, Math.min(28, ly));
+        stick.style.transform = `translate(${clampX}px, ${clampY}px)`;
+        this.stickOrigin = { x: e.clientX, y: e.clientY };
+      } else {
+        const rect = stick.getBoundingClientRect();
+        this.stickOrigin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+      }
+      stick.classList.add('active');
       this.updateStick(e.clientX, e.clientY, knob, maxR);
-    });
+    };
 
-    stick.addEventListener('pointermove', (e) => {
+    const moveStick = (e: PointerEvent) => {
       if (e.pointerId !== this.stickPointerId) return;
       e.preventDefault();
       this.updateStick(e.clientX, e.clientY, knob, maxR);
-    });
+    };
 
     const endStick = (e: PointerEvent) => {
       if (e.pointerId !== this.stickPointerId) return;
       this.stickPointerId = null;
+      stick.classList.remove('active');
+      stick.style.transform = '';
       knob.style.transform = 'translate(0px, 0px)';
       this.actions.onMove(0, 0);
     };
+
+    // 直接拖摇杆 或 点左半屏空白区域自动跟随浮现摇杆！
+    stick.addEventListener('pointerdown', (e) => startStick(e, false));
+    stick.addEventListener('pointermove', moveStick);
     stick.addEventListener('pointerup', endStick);
     stick.addEventListener('pointercancel', endStick);
+
+    if (zone) {
+      zone.addEventListener('pointerdown', (e) => startStick(e, true));
+      zone.addEventListener('pointermove', moveStick);
+      zone.addEventListener('pointerup', endStick);
+      zone.addEventListener('pointercancel', endStick);
+    }
   }
 
   private updateStick(clientX: number, clientY: number, knob: HTMLElement, maxR: number): void {
@@ -277,18 +307,6 @@ export class MobileControlsView {
     this.bindHold('#mc-btn-k', (h) => this.actions.onHold('dash', h));
     this.bindHold('#mc-btn-o', (h) => this.actions.onHold('charge', h));
     this.bindHold('#mc-btn-u', (h) => this.actions.onHold('guard', h));
-
-    const revBtn = this.root.querySelector('#mc-revert') as HTMLElement | null;
-    if (revBtn) {
-      revBtn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        revBtn.classList.add('pressed');
-        this.actions.onTransform('revert');
-      });
-      const rUp = () => revBtn.classList.remove('pressed');
-      revBtn.addEventListener('pointerup', rUp);
-      revBtn.addEventListener('pointercancel', rUp);
-    }
 
     const jBtn = this.root.querySelector('#mc-btn-j') as HTMLElement | null;
     if (jBtn) {
@@ -348,17 +366,17 @@ export class MobileControlsView {
       iBtn.addEventListener('pointercancel', iUp);
     }
 
-    const pBtn = this.root.querySelector('#mc-btn-p') as HTMLElement | null;
-    if (pBtn) {
-      let pPtr: number | null = null;
-      pBtn.addEventListener('pointerdown', (e) => {
+    const lBtn = this.root.querySelector('#mc-btn-l') as HTMLElement | null;
+    if (lBtn) {
+      let lPtr: number | null = null;
+      lBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (pPtr !== null) return;
-        pPtr = e.pointerId;
-        pBtn.classList.add('pressed');
+        if (lPtr !== null) return;
+        lPtr = e.pointerId;
+        lBtn.classList.add('pressed');
         try {
-          pBtn.setPointerCapture(e.pointerId);
+          lBtn.setPointerCapture(e.pointerId);
         } catch {
           // ignore
         }
@@ -369,18 +387,18 @@ export class MobileControlsView {
           this.actions.onTransform('revert_all');
         }, 550);
       });
-      const pUp = (e: PointerEvent) => {
-        if (pPtr !== null && e.pointerId !== pPtr) return;
-        pPtr = null;
-        pBtn.classList.remove('pressed');
+      const lUp = (e: PointerEvent) => {
+        if (lPtr !== null && e.pointerId !== lPtr) return;
+        lPtr = null;
+        lBtn.classList.remove('pressed');
         if (this.transformTimer) window.clearTimeout(this.transformTimer);
         if (this.transformDownAt && !this.transformLongFired) {
           this.actions.onTransform('next');
         }
         this.transformDownAt = 0;
       };
-      pBtn.addEventListener('pointerup', pUp);
-      pBtn.addEventListener('pointercancel', pUp);
+      lBtn.addEventListener('pointerup', lUp);
+      lBtn.addEventListener('pointercancel', lUp);
     }
   }
 }

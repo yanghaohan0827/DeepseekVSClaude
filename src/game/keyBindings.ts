@@ -37,7 +37,7 @@ export const BINDABLE_ACTIONS: BindableAction[] = [
   'transform',
 ];
 
-/** 对齐《电光火石 3》模拟器常用 8 键：J/K/U/I/O/M/N/P */
+/** 对齐键盘自然手指排布 3×2：上行 U/I/O，下行 J/K/L（L=变身，↓+L=降阶），升降 M/N */
 export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   light: 'KeyJ',
   dash: 'KeyK',
@@ -46,7 +46,7 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   charge: 'KeyO',
   up: 'KeyM',
   down: 'KeyN',
-  transform: 'KeyP',
+  transform: 'KeyL',
 };
 
 export const DEFAULT_TOUCH_LAYOUT: TouchLayout = {
@@ -54,8 +54,8 @@ export const DEFAULT_TOUCH_LAYOUT: TouchLayout = {
   opacity: 0.85,
 };
 
-// 升级 key 版本为 v2，避免老用户缓存的旧键位 (L/T/Space/C) 覆盖新默认 8 键
-const STORAGE_KEYS_KEY = 'sparking_ai_key_bindings_v2';
+// 升级 key 版本为 v3，避免旧缓存的 KeyP 覆盖新的默认变身键 KeyL
+const STORAGE_KEYS_KEY = 'sparking_ai_key_bindings_v3';
 const STORAGE_TOUCH_KEY = 'sparking_ai_touch_layout_v1';
 
 export function loadKeyBindings(): KeyBindings {

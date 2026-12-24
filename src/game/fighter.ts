@@ -179,6 +179,8 @@ export class Fighter {
   public lightChargeTime = 0;
   public activeRush: ActiveRushChase | null = null;
 
+  public currentGroundY = 0; // 当前位置下方真实地形高度（供接触软阴影与脚底环精确接地）
+
   private auraIntensity = 0;
   private activeClipName = '';
   private lastComboStepPlayed = -1;
@@ -892,7 +894,7 @@ export class Fighter {
         return { ok: true, target: 'r', cost: 3 };
       }
       if (idx >= DEEPSEEK_FORM_ORDER.length - 1) {
-        return { ok: false, target: null, cost: 0, reason: '已达终极档位 R（↓+P 降阶 / 长按 P 解除）' };
+        return { ok: false, target: null, cost: 0, reason: '已达终极档位 R（↓+L 降阶 / 长按 L 解除）' };
       }
       const step = DEEPSEEK_CONFIG.transformation.upgradeSteps[idx];
       const nextForm = step?.to ?? DEEPSEEK_FORM_ORDER[idx + 1];
@@ -929,7 +931,7 @@ export class Fighter {
       }
     }
 
-    if (idx >= FORM_ORDER.length - 1) return { ok: false, target: null, cost: 0, reason: '已达终极形态（↓+P 降阶 / 长按 P 解除）' };
+    if (idx >= FORM_ORDER.length - 1) return { ok: false, target: null, cost: 0, reason: '已达终极形态（↓+L 降阶 / 长按 L 解除）' };
     const nextForm = FORM_ORDER[idx + 1];
     if (nextForm === 'fable' && !fableUnlocked) {
       return { ok: false, target: nextForm, cost: 2, reason: '需 HP≤50% 或 Sparking' };
@@ -1337,13 +1339,26 @@ export class Fighter {
     const auraScale = (this.sparking ? 1.18 : 1.0 + this.auraIntensity * 0.1) * this.auraScaleMul;
     auraMesh.scale.set(auraScale, auraScale * (0.95 + Math.sin(elapsed * 22) * 0.07), auraScale);
 
-    // 脚下聚气光环
+    // 脚下聚气光环（精确贴合当前地形高度）
+    const groundOffY = this.currentGroundY - this.pos.y + 0.09;
+    const heightAboveGround = Math.max(0, this.pos.y - this.currentGroundY);
     const ringMat = groundRing.material as THREE.MeshBasicMaterial;
     ringMat.opacity = Math.min(0.85, Math.max(0, (this.auraIntensity - 0.2) * 0.65));
     const ringScale = 0.85 + Math.sin(elapsed * 14) * 0.12 + this.auraIntensity * 0.35;
     groundRing.scale.setScalar(ringScale);
-    groundRing.visible = ringMat.opacity > 0.02 && this.pos.y < 6.0;
-    groundRing.position.y = Math.max(0.08, -this.pos.y + 0.08);
+    groundRing.visible = ringMat.opacity > 0.02 && heightAboveGround < 6.0;
+    groundRing.position.y = groundOffY;
+
+    // 接触软阴影圈（飞越高阴影越淡越小，贴地时清晰扎根地面！）
+    const cs = this.rig.contactShadow;
+    if (cs) {
+      cs.position.y = this.currentGroundY - this.pos.y + 0.07;
+      const shFade = Math.max(0, 1 - heightAboveGround / 28);
+      (cs.material as THREE.MeshBasicMaterial).opacity = shFade * 0.82;
+      const shScale = Math.max(0.45, 1.0 - heightAboveGround * 0.022);
+      cs.scale.setScalar(shScale);
+      cs.visible = shFade > 0.03;
+    }
 
     // 背后专属能量光环（变身形态常驻可见！）
     const alwaysEmblem =
@@ -1500,9 +1515,9 @@ export class Fighter {
       const tx = this.canTransform('next');
       const canRev = this.canTransform('revert').ok;
       chips.push({
-        key: 'P / ↓+O+U',
+        key: 'L / ↓+O+U',
         name: tx.target ? `变身·${CLAUDE_MOVESET.forms[tx.target as FormId].nameZh}` : '已达终极',
-        cost: tx.target ? `${tx.cost}${stockUnit}` : canRev ? '↓+P 降阶' : '',
+        cost: tx.target ? `${tx.cost}${stockUnit}` : canRev ? '↓+L 降阶' : '',
         ready: tx.ok,
         highlight: tx.ok,
         slot: 'transform',
@@ -1559,9 +1574,9 @@ export class Fighter {
       const tx = this.canTransform('next');
       const canRev = this.canTransform('revert').ok;
       chips.push({
-        key: 'P / ↓+O+U',
+        key: 'L / ↓+O+U',
         name: tx.target ? `升阶·${getDeepSeekForm(tx.target as DeepSeekFormId).nameZh}` : '已达终极 R',
-        cost: tx.target ? `${tx.cost}${stockUnit}` : canRev ? '↓+P 降阶' : '',
+        cost: tx.target ? `${tx.cost}${stockUnit}` : canRev ? '↓+L 降阶' : '',
         ready: tx.ok,
         highlight: tx.ok,
         slot: 'transform',

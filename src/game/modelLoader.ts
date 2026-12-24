@@ -46,6 +46,7 @@ export interface LoadedFighterRig {
   auraMat: THREE.ShaderMaterial;
   auraMesh: THREE.Mesh;
   groundRing: THREE.Mesh;
+  contactShadow: THREE.Mesh; // 贴地软阴影圈（消除角色浮空感）
   emblemGroup: THREE.Group; // 当前激活的背后能量光环
   formEmblems?: Partial<Record<AnyFormId, THREE.Group>>; // CLAUDE 四形态 / DEEPSEEK 三形态专属背环
   riceBowlRig?: RiceBowlRig; // DeepSeek 独立可拆卸白米饭碗挂件
@@ -733,6 +734,32 @@ export async function loadFighterRig(
   groundRing.position.y = 0.08;
   root.add(groundRing);
 
+  // 程序化贴地接触软阴影（随高度自动变小变淡，立体接地感拉满！）
+  const sc = document.createElement('canvas');
+  sc.width = 128;
+  sc.height = 128;
+  const sctx = sc.getContext('2d')!;
+  const sg = sctx.createRadialGradient(64, 64, 8, 64, 64, 60);
+  sg.addColorStop(0, 'rgba(6, 10, 18, 0.72)');
+  sg.addColorStop(0.55, 'rgba(6, 10, 18, 0.34)');
+  sg.addColorStop(1, 'rgba(6, 10, 18, 0)');
+  sctx.fillStyle = sg;
+  sctx.fillRect(0, 0, 128, 128);
+  const shadowTex = new THREE.CanvasTexture(sc);
+  const shadowGeo = new THREE.PlaneGeometry(2.55, 2.55);
+  shadowGeo.rotateX(-Math.PI / 2);
+  const contactShadow = new THREE.Mesh(
+    shadowGeo,
+    new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    })
+  );
+  contactShadow.position.y = 0.07;
+  root.add(contactShadow);
+
   // 背后专属能量徽环（爆气或必杀时强烈显形！）
   let formEmblems: Partial<Record<AnyFormId, THREE.Group>> | undefined;
   let emblemGroup: THREE.Group;
@@ -778,6 +805,7 @@ export async function loadFighterRig(
     auraMat,
     auraMesh,
     groundRing,
+    contactShadow,
     emblemGroup,
     formEmblems,
     riceBowlRig,

@@ -10,6 +10,9 @@ export class SoundEngine {
   private chargeGain: GainNode | null = null;
   private beamOsc: OscillatorNode | null = null;
   private beamGain: GainNode | null = null;
+  private ambientOsc: OscillatorNode | null = null;
+  private ambientGain: GainNode | null = null;
+  private heartbeatCooldown = 0;
   public muted = false;
 
   public unlock(): void {
@@ -29,6 +32,7 @@ export class SoundEngine {
     if (this.muted) {
       this.stopCharge();
       this.stopBeam();
+      this.stopAmbient();
     }
     return this.muted;
   }
@@ -232,6 +236,129 @@ export class SoundEngine {
     src.connect(filter).connect(g).connect(ctx.destination);
     src.start(now);
     src.stop(now + 0.32);
+  }
+
+  /** 角色差异化气弹音效：Claude 清脆星鸣 / DeepSeek 水声脉冲 / GPT 紫炎低沉 */
+  public playBlastForFighter(fighterId: string): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    if (fighterId === 'deepseek') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1180, now);
+      osc.frequency.exponentialRampToValueAtTime(340, now + 0.12);
+      g.gain.setValueAtTime(0.11, now);
+    } else if (fighterId === 'dragon') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(640, now);
+      osc.frequency.exponentialRampToValueAtTime(140, now + 0.14);
+      g.gain.setValueAtTime(0.14, now);
+    } else {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(1020, now);
+      osc.frequency.exponentialRampToValueAtTime(280, now + 0.11);
+      g.gain.setValueAtTime(0.1, now);
+    }
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+    osc.connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  /** 建筑倒塌厚重滚石低频轰鸣 */
+  public playCollapse(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(92, now);
+    osc.frequency.exponentialRampToValueAtTime(24, now + 0.72);
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(240, now);
+    g.gain.setValueAtTime(0.24, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.78);
+    osc.connect(lp).connect(g).connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.8);
+
+    if (this.noiseBuffer) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(620, now);
+      f.frequency.exponentialRampToValueAtTime(110, now + 0.75);
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.22, now);
+      ng.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+      src.connect(f).connect(ng).connect(ctx.destination);
+      src.start(now);
+      src.stop(now + 0.82);
+    }
+  }
+
+  /** 动态战斗氛围音（Sparking 嗡鸣 + 最后 30s 脉冲心跳） */
+  public updateAmbient(dt: number, sparkingActive: boolean, lowTime: boolean): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    if (sparkingActive) {
+      if (!this.ambientOsc) {
+        const osc = ctx.createOscillator();
+        const lp = ctx.createBiquadFilter();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.value = 62;
+        lp.type = 'lowpass';
+        lp.frequency.value = 180;
+        g.gain.setValueAtTime(0.0001, ctx.currentTime);
+        g.gain.linearRampToValueAtTime(0.045, ctx.currentTime + 0.25);
+        osc.connect(lp).connect(g).connect(ctx.destination);
+        osc.start();
+        this.ambientOsc = osc;
+        this.ambientGain = g;
+      }
+    } else if (this.ambientOsc) {
+      this.stopAmbient();
+    }
+
+    if (lowTime) {
+      this.heartbeatCooldown -= dt;
+      if (this.heartbeatCooldown <= 0) {
+        this.heartbeatCooldown = 0.85;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(112, now);
+        osc.frequency.exponentialRampToValueAtTime(48, now + 0.14);
+        g.gain.setValueAtTime(0.09, now);
+        g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+        osc.connect(g).connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.17);
+      }
+    } else {
+      this.heartbeatCooldown = 0;
+    }
+  }
+
+  public stopAmbient(): void {
+    if (!this.ambientOsc || !this.ambientGain || !this.ctx) return;
+    const osc = this.ambientOsc;
+    const g = this.ambientGain;
+    this.ambientOsc = null;
+    this.ambientGain = null;
+    g.gain.setTargetAtTime(0.0001, this.ctx.currentTime, 0.08);
+    try {
+      osc.stop(this.ctx.currentTime + 0.25);
+    } catch {
+      // ignore
+    }
   }
 
   public playKiBlast(): void {

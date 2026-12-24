@@ -84,6 +84,7 @@ const hud = new HudView(uiRoot, {
   },
   onSetTrainingSandbox: (patch) => engine.setTrainingSandbox(patch),
   onResetBuildings: () => engine.resetArenaBuildings(),
+  onToggleMobileSkillShortcuts: (show) => engine.setShowMobileSkillShortcuts(show),
 });
 
 const mobile = new MobileControlsView(mobileRoot, {

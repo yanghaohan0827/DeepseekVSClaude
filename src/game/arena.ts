@@ -36,6 +36,15 @@ export interface DebrisChunk {
   radius: number;
 }
 
+export interface DustPuff {
+  mesh: THREE.Mesh;
+  vel: THREE.Vector3;
+  life: number;
+  maxLife: number;
+  growSpeed: number;
+  mat: THREE.MeshBasicMaterial;
+}
+
 export interface ArenaPickup {
   id: number;
   kind: 'token' | 'ki' | 'rice';
@@ -70,6 +79,7 @@ export interface ArenaHandles {
     isHeavyBreak: boolean
   ): number;
   spawnCrater(x: number, z: number, radius: number): void;
+  clampCameraFromObstacles(lookPos: THREE.Vector3, camPos: THREE.Vector3): THREE.Vector3;
   removePickup(id: number): void;
   resetDestructibles(): void;
   dispose(): void;
@@ -178,6 +188,41 @@ function makeFloorTexture(mapId: MapId): THREE.CanvasTexture {
   return tex;
 }
 
+/** 程序化细颗粒凹凸贴图（BumpMap），消除塑料平坦色块感 */
+function makeSurfaceBumpTexture(repeat = 8, contrast = 1.0): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const img = ctx.createImageData(256, 256);
+  const d = img.data;
+  for (let i = 0; i < 256 * 256; i++) {
+    const n = (Math.random() - 0.5) * 140 * contrast + 128;
+    const v = Math.max(0, Math.min(255, n));
+    d[i * 4 + 0] = v;
+    d[i * 4 + 1] = v;
+    d[i * 4 + 2] = v;
+    d[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  // 叠加柔和石缝/建筑板缝线条
+  ctx.strokeStyle = 'rgba(70,70,70,0.28)';
+  ctx.lineWidth = 2;
+  for (let p = 0; p < 256; p += 64) {
+    ctx.beginPath();
+    ctx.moveTo(p, 0);
+    ctx.lineTo(p, 256);
+    ctx.moveTo(0, p);
+    ctx.lineTo(256, p);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  return tex;
+}
+
 function makeBuildingWindowTexture(accentHex: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
@@ -281,7 +326,17 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
   mainGeo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
   mainGeo.computeVertexNormals();
 
-  const mainMat = new THREE.MeshToonMaterial({ color: 0xffffff, map: floorTex, vertexColors: true });
+  const floorBump = makeSurfaceBumpTexture(10, mapId === 'wasteland' ? 1.15 : 0.75);
+  const buildingBump = makeSurfaceBumpTexture(3, 0.9);
+  const mainMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: floorTex,
+    bumpMap: floorBump,
+    bumpScale: mapId === 'wasteland' ? 0.42 : mapId === 'sanctuary' ? 0.2 : 0.16,
+    roughness: mapId === 'cybercity' ? 0.62 : 0.88,
+    metalness: mapId === 'cybercity' ? 0.25 : 0.04,
+    vertexColors: true,
+  });
   const mainPlatform = new THREE.Mesh(mainGeo, mainMat);
   mainPlatform.receiveShadow = true;
   group.add(mainPlatform);
@@ -441,24 +496,28 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
   // ====== 可破坏建筑与山体（绝不一碰就碎！分材质与耐久） ======
   const destructibles: Destructible[] = [];
   const debrisChunks: DebrisChunk[] = [];
+  const dustPuffs: DustPuff[] = [];
   const craters: THREE.Mesh[] = [];
   const pickups: ArenaPickup[] = [];
   let nextPickupId = 1;
   const debrisGroup = new THREE.Group();
+  const dustGroup = new THREE.Group();
   const craterGroup = new THREE.Group();
   const pickupGroup = new THREE.Group();
   const buildingGroup = new THREE.Group();
-  group.add(buildingGroup, debrisGroup, craterGroup, pickupGroup);
+  group.add(buildingGroup, debrisGroup, dustGroup, craterGroup, pickupGroup);
 
   const cityTex = mapId === 'cybercity' ? makeBuildingWindowTexture(profile.accent) : null;
 
   const populateDestructibles = () => {
     while (buildingGroup.children.length > 0) buildingGroup.remove(buildingGroup.children[0]);
     while (debrisGroup.children.length > 0) debrisGroup.remove(debrisGroup.children[0]);
+    while (dustGroup.children.length > 0) dustGroup.remove(dustGroup.children[0]);
     while (craterGroup.children.length > 0) craterGroup.remove(craterGroup.children[0]);
     while (pickupGroup.children.length > 0) pickupGroup.remove(pickupGroup.children[0]);
     destructibles.length = 0;
     debrisChunks.length = 0;
+    dustPuffs.length = 0;
     craters.length = 0;
     pickups.length = 0;
 
@@ -509,6 +568,8 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
         mat = new THREE.MeshStandardMaterial({
           color: baseColorHex,
           map: cityTex ?? undefined,
+          bumpMap: buildingBump,
+          bumpScale: 0.14,
           roughness: 0.35,
           metalness: 0.45,
           emissive: idx % 3 === 0 ? '#0d315c' : '#081833',
@@ -520,7 +581,9 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
         baseColorHex = idx % 2 === 0 ? '#c3b2ff' : '#85e4ff';
         mat = new THREE.MeshStandardMaterial({
           color: baseColorHex,
-          roughness: 0.2,
+          bumpMap: buildingBump,
+          bumpScale: 0.1,
+          roughness: 0.22,
           metalness: 0.55,
           emissive: idx % 2 === 0 ? '#322078' : '#0d4e78',
           emissiveIntensity: 0.4,
@@ -529,12 +592,24 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
         geo = new THREE.ConeGeometry(sp.w * 0.88, sp.h, 7);
         geo.translate(0, sp.h * 0.5, 0);
         baseColorHex = idx % 2 === 0 ? '#9c7858' : '#7b5d46';
-        mat = new THREE.MeshToonMaterial({ color: baseColorHex });
+        mat = new THREE.MeshStandardMaterial({
+          color: baseColorHex,
+          bumpMap: buildingBump,
+          bumpScale: 0.55,
+          roughness: 0.92,
+          metalness: 0.02,
+        });
       } else {
         geo = new THREE.CylinderGeometry(sp.w * 0.46, sp.w * 0.56, sp.h, 7);
         geo.translate(0, sp.h * 0.5, 0);
         baseColorHex = idx % 2 === 0 ? '#b28e6a' : '#8c6d51';
-        mat = new THREE.MeshToonMaterial({ color: baseColorHex });
+        mat = new THREE.MeshStandardMaterial({
+          color: baseColorHex,
+          bumpMap: buildingBump,
+          bumpScale: 0.45,
+          roughness: 0.9,
+          metalness: 0.02,
+        });
       }
 
       const bodyMesh = new THREE.Mesh(geo, mat);
@@ -600,15 +675,56 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
 
   populateDestructibles();
 
+  // 共享粒子几何体（避免手机端连续拆楼反复 new/GC 导致掉帧！）
+  const sharedDustGeo = new THREE.SphereGeometry(1, 9, 7);
+  const sharedOctaGeo = new THREE.OctahedronGeometry(1, 0);
+  const sharedDodecaGeo = new THREE.DodecahedronGeometry(1, 0);
+
+  /** 建筑倒塌 / 砸地粉尘烟幕爆发 */
+  const dustColorHex = mapId === 'cybercity' ? '#7b8eb8' : mapId === 'sanctuary' ? '#dfd4ff' : '#cbb492';
+  const spawnDustCloud = (center: THREE.Vector3, count: number, radiusScale = 1.0) => {
+    for (let i = 0; i < count; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: dustColorHex,
+        transparent: true,
+        opacity: 0.52,
+        depthWrite: false,
+      });
+      const r0 = (1.8 + Math.random() * 1.9) * radiusScale;
+      const mesh = new THREE.Mesh(sharedDustGeo, mat);
+      mesh.scale.setScalar(r0);
+      const a = Math.random() * Math.PI * 2;
+      const off = Math.random() * 4.2 * radiusScale;
+      mesh.position.set(
+        center.x + Math.cos(a) * off,
+        center.y + 0.8 + Math.random() * 3.5,
+        center.z + Math.sin(a) * off
+      );
+      dustGroup.add(mesh);
+      const life = 1.45 + Math.random() * 1.15;
+      dustPuffs.push({
+        mesh,
+        vel: new THREE.Vector3(
+          Math.cos(a) * (2.5 + Math.random() * 5.2),
+          2.2 + Math.random() * 3.8,
+          Math.sin(a) * (2.5 + Math.random() * 5.2)
+        ),
+        life,
+        maxLife: life,
+        growSpeed: 0.65 + Math.random() * 0.75,
+        mat,
+      });
+    }
+  };
+
   const spawnDebrisBurst = (b: Destructible, dir: THREE.Vector3, count: number, scale = 1.0) => {
     const col = b.baseColor.clone();
     for (let i = 0; i < count; i++) {
       const sz = (0.7 + Math.random() * 1.35) * scale;
-      const geo = b.material === 'glass' || b.material === 'alloy'
-        ? new THREE.OctahedronGeometry(sz, 0)
-        : new THREE.DodecahedronGeometry(sz, 0);
+      const geo = b.material === 'glass' || b.material === 'alloy' ? sharedOctaGeo : sharedDodecaGeo;
       const mat = new THREE.MeshToonMaterial({ color: i % 3 === 0 ? col.clone().offsetHSL(0, 0, 0.14) : col });
       const mesh = new THREE.Mesh(geo, mat);
+      mesh.scale.setScalar(sz);
       const h = Math.random() * Math.max(4, b.height * 0.78);
       mesh.position.set(
         b.pos.x + (Math.random() - 0.5) * b.radius * 1.4,
@@ -736,6 +852,7 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
       b.fallAngle = 0;
       b.fallSpeed = 0.65;
       spawnDebrisBurst(b, flat, 16, 1.05);
+      spawnDustCloud(b.pos, 10, 1.15);
       spawnCrater(b.pos.x, b.pos.z, b.radius * 1.65);
 
       const dropped = b.canDropPickup ? spawnPickup(b.pos) : null;
@@ -791,6 +908,7 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
             b.group.quaternion.identity();
             if (b.crackedMesh) b.crackedMesh.visible = true;
             spawnDebrisBurst(b, new THREE.Vector3(0, 1, 0), 10, 0.85);
+            spawnDustCloud(b.pos, 12, 1.35);
           }
         }
       }
@@ -846,6 +964,23 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
         }
       }
 
+      // 更新建筑倒塌粉尘烟幕球（柔和膨胀上升淡出）
+      for (let i = dustPuffs.length - 1; i >= 0; i--) {
+        const dp = dustPuffs[i];
+        dp.life -= dt;
+        if (dp.life <= 0) {
+          dustGroup.remove(dp.mesh);
+          dp.mat.dispose();
+          dustPuffs.splice(i, 1);
+          continue;
+        }
+        const t = dp.life / dp.maxLife;
+        dp.mesh.position.addScaledVector(dp.vel, dt);
+        dp.vel.multiplyScalar(Math.max(0, 1 - dt * 1.6));
+        dp.mesh.scale.addScalar(dp.growSpeed * dt);
+        dp.mat.opacity = t * 0.46;
+      }
+
       // 更新掉落物（悬停自转）
       for (let i = pickups.length - 1; i >= 0; i--) {
         const pk = pickups[i];
@@ -886,6 +1021,46 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
 
     spawnCrater,
 
+    /** 镜头避障：防止玩家背靠高楼/山体时镜头扎进墙体挡住画面，同时防穿地下 */
+    clampCameraFromObstacles(lookPos: THREE.Vector3, desiredCam: THREE.Vector3): THREE.Vector3 {
+      const out = desiredCam.clone();
+      const seg = out.clone().sub(lookPos);
+      const segLen = seg.length();
+      if (segLen < 0.1) return out;
+      const segDir = seg.clone().divideScalar(segLen);
+      let minT = segLen;
+
+      for (const b of destructibles) {
+        if (b.state === 'falling' || b.state === 'destroyed') continue;
+        // 检查视线水平方向是否穿过建筑圆柱
+        const ox = lookPos.x - b.pos.x;
+        const oz = lookPos.z - b.pos.z;
+        const dx = segDir.x;
+        const dz = segDir.z;
+        const a = dx * dx + dz * dz;
+        if (a < 1e-4) continue;
+        const bCoeff = 2 * (ox * dx + oz * dz);
+        const rPad = b.radius + 1.15;
+        const c = ox * ox + oz * oz - rPad * rPad;
+        const disc = bCoeff * bCoeff - 4 * a * c;
+        if (disc < 0) continue;
+        const tHit = (-bCoeff - Math.sqrt(disc)) / (2 * a);
+        if (tHit > 1.2 && tHit < minT) {
+          const hitY = lookPos.y + segDir.y * tHit;
+          if (hitY <= b.height + 1.2 && hitY >= b.pos.y - 1.0) {
+            minT = Math.max(2.8, tHit - 0.55);
+          }
+        }
+      }
+
+      if (minT < segLen) {
+        out.copy(lookPos).addScaledVector(segDir, minT);
+      }
+      const gY = getGroundHeight(out.x, out.z);
+      if (out.y < gY + 1.4) out.y = gY + 1.4;
+      return out;
+    },
+
     removePickup(id: number) {
       const idx = pickups.findIndex((p) => p.id === id);
       if (idx >= 0) {
@@ -902,10 +1077,14 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
     },
 
     dispose() {
+      const disposed = new Set<THREE.BufferGeometry>();
       group.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
-          m.geometry.dispose();
+          if (!disposed.has(m.geometry)) {
+            disposed.add(m.geometry);
+            m.geometry.dispose();
+          }
           if (Array.isArray(m.material)) m.material.forEach((mm) => mm.dispose());
           else m.material.dispose();
         }

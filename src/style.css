@@ -1413,6 +1413,75 @@ html, body, #app {
   border-color: rgba(255, 130, 60, 0.65);
 }
 
+.roster-pill.locked {
+  opacity: 0.5;
+  border-style: dashed;
+  border-color: rgba(180, 200, 255, 0.35);
+  cursor: not-allowed;
+}
+
+/* ====== 四档 AI 卡片 / 动态跟随摇杆热区 / 屏幕外敌人三角箭头 ====== */
+.mode-cards.four {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.mode-card.super {
+  border-color: rgba(255, 92, 132, 0.45);
+  background: linear-gradient(135deg, rgba(64, 14, 34, 0.85), rgba(16, 22, 48, 0.88));
+}
+
+.mode-card.super.active {
+  border-color: #ff4f8b;
+  box-shadow: 0 0 22px rgba(255, 75, 135, 0.6);
+}
+
+.mode-card.super .mc-tag {
+  color: #ff99bb;
+}
+
+.mc-stick-zone {
+  position: fixed;
+  left: 0;
+  bottom: 0;
+  width: 44%;
+  height: 68%;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 1;
+}
+
+.mc-left {
+  z-index: 3;
+}
+
+.mc-right {
+  z-index: 3;
+}
+
+.mc-joystick {
+  transition: opacity 0.14s ease;
+  opacity: 0.72;
+}
+
+.mc-joystick.active {
+  opacity: 1;
+  border-color: rgba(110, 225, 255, 0.82);
+}
+
+.offscreen-arrow {
+  position: fixed;
+  width: 0;
+  height: 0;
+  border-top: 9px solid transparent;
+  border-bottom: 9px solid transparent;
+  border-left: 16px solid #ff7a2b;
+  opacity: 0.82;
+  filter: drop-shadow(0 0 6px rgba(0, 0, 0, 0.85));
+  pointer-events: none;
+  z-index: 24;
+}
+
 .rp-dot {
   width: 10px;
   height: 10px;

@@ -132,7 +132,22 @@ export class SparkingEngine {
   private lastGuardDownAt = 0;
   private keyBindings: KeyBindings = loadKeyBindings();
   private touchLayout: TouchLayout = loadTouchLayout();
+  private showMobileSkillShortcuts = (() => {
+    try {
+      const v = localStorage.getItem('sparking_ai_mobile_skills_v1');
+      return v === null ? true : v === '1';
+    } catch {
+      return true;
+    }
+  })();
   private suspendKeys = false;
+  // 140ms 输入缓冲队列：在硬直/动作末段提前按下的指令不会丢失，收招瞬间无缝衔接！
+  private inputBuffer: {
+    kind: 'attack' | 'skill' | 'guard' | 'transform';
+    skillSlot?: SkillSlot;
+    transformAction?: 'next' | 'skip' | 'revert' | 'revert_all';
+    expiresAt: number;
+  } | null = null;
 
   // 经典 Beam Clash 对波状态
   private clashActive = false;
@@ -421,6 +436,17 @@ export class SparkingEngine {
     this.emitHud();
   }
 
+  public setShowMobileSkillShortcuts(show: boolean): void {
+    this.showMobileSkillShortcuts = show;
+    try {
+      localStorage.setItem('sparking_ai_mobile_skills_v1', show ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    this.sound.playUI();
+    this.emitHud();
+  }
+
   public setSuspendKeys(suspend: boolean): void {
     this.suspendKeys = suspend;
   }
@@ -442,6 +468,7 @@ export class SparkingEngine {
     if (p) {
       this.sound.stopCharge();
       this.sound.stopBeam();
+      this.sound.stopAmbient();
     }
     this.emitHud();
   }
@@ -614,6 +641,11 @@ export class SparkingEngine {
 
   public triggerVirtualTransform(mode: 'next' | 'skip' | 'revert' | 'revert_all'): void {
     this.sound.unlock();
+    // 摇杆朝下点 L（变身键）直接触发向下变身/降阶！
+    if (mode === 'next' && this.getComboDirection().downHeld) {
+      this.queued.transformAction = 'revert';
+      return;
+    }
     this.queued.transformAction = mode;
   }
 
@@ -622,6 +654,7 @@ export class SparkingEngine {
     this.sound.playUI();
     this.sound.stopCharge();
     this.sound.stopBeam();
+    this.sound.stopAmbient();
     this.paused = false;
     this.effects.clearAll();
     this.scheduledEvents = [];
@@ -947,6 +980,35 @@ export class SparkingEngine {
     const guardHeld = (this.keys.has(kb.guard) || this.virtualHolds.guard) && !chargeHeld;
     const attackHeld = (this.keys.has(kb.light) || this.virtualHolds.attack) && !chargeHeld && !guardHeld;
 
+    // 140ms 输入缓冲：收集玩家提前按下的指令，收招瞬间自动衔接！
+    const bufNow = performance.now();
+    const bufMs = 140;
+    if (this.queued.skillSlot) {
+      this.inputBuffer = { kind: 'skill', skillSlot: this.queued.skillSlot, expiresAt: bufNow + bufMs };
+    } else if (this.queued.attack) {
+      this.inputBuffer = { kind: 'attack', expiresAt: bufNow + bufMs };
+    } else if (this.queued.guardPressed) {
+      this.inputBuffer = { kind: 'guard', expiresAt: bufNow + bufMs };
+    } else if (this.queued.transformAction) {
+      this.inputBuffer = { kind: 'transform', transformAction: this.queued.transformAction, expiresAt: bufNow + bufMs };
+    }
+
+    // 若玩家处于可立即出招状态且存在未过期缓冲，自动补发
+    if (this.fighters && this.phase === 'fight' && !this.player.isBusyLocked() && this.inputBuffer && this.inputBuffer.expiresAt >= bufNow) {
+      if (this.inputBuffer.kind === 'skill' && this.inputBuffer.skillSlot && !this.queued.skillSlot) {
+        this.queued.skillSlot = this.inputBuffer.skillSlot;
+        this.inputBuffer = null;
+      } else if (this.inputBuffer.kind === 'attack' && !this.queued.attack && this.player.state === 'idle') {
+        this.queued.attack = true;
+        this.inputBuffer = null;
+      } else if (this.inputBuffer.kind === 'transform' && this.inputBuffer.transformAction && !this.queued.transformAction && this.player.state === 'idle') {
+        this.queued.transformAction = this.inputBuffer.transformAction;
+        this.inputBuffer = null;
+      }
+    } else if (this.inputBuffer && this.inputBuffer.expiresAt < bufNow) {
+      this.inputBuffer = null;
+    }
+
     const inp: FighterInput = {
       moveForward: mf,
       moveRight: mr,
@@ -1104,11 +1166,20 @@ export class SparkingEngine {
     } else if (this.phase === 'fight') {
       this.roundTimer = Math.max(0, this.roundTimer - dt);
       const pInput = this.readPlayerInput();
-      const eInput = this.ai.computeInput(e, p, dt, this.mode, this.trainingSandbox.aiPreset);
+      const eInput = this.ai.computeInput(
+        e,
+        p,
+        dt,
+        this.mode,
+        this.trainingSandbox.aiPreset,
+        this.effects.projectiles,
+        this.arena.destructibles
+      );
 
       this.stepScheduledEvents(dt);
       this.updateFighter(p, e, pInput, dt, true);
       this.updateFighter(e, p, eInput, dt, false);
+      this.sound.updateAmbient(dt, p.sparking || e.sparking, this.roundTimer > 0 && this.roundTimer <= 30);
 
       // 练习模式自动缓慢回血 + 沙盒开关
       if (this.mode === 'training') {
@@ -2349,7 +2420,7 @@ export class SparkingEngine {
       if (delay > 0) this.schedule(delay, self.profile.id, fireFn);
       else fireFn();
     }
-    this.sound.playKiBlast();
+    this.sound.playBlastForFighter(self.profile.id);
   }
 
   private startGenericSuper(self: Fighter, isUlt: boolean, isPlayer: boolean): void {
@@ -2408,6 +2479,7 @@ export class SparkingEngine {
 
     // 地面与飞行高度约束（真实起伏地形接地 + 大地图上限 48m）
     const groundY = this.arena.getGroundHeight(f.pos.x, f.pos.z);
+    f.currentGroundY = groundY;
     if (f.pos.y < groundY) {
       f.pos.y = groundY;
       if (f.vel.y < -8) {
@@ -2443,7 +2515,8 @@ export class SparkingEngine {
         // 1) 爆气冲刺直接撞穿高楼/山石！
         if (f.sparking && f.state === 'dash' && f.vel.length() > 36) {
           const res = this.arena.damageDestructible(b, 140, hitDir, true);
-          this.sound.playExplosion();
+          if (res.broken) this.sound.playCollapse();
+          else this.sound.playExplosion();
           this.effects.spawnHitSpark(f.chestPos, f.getThemeColors().core, true);
           this.shakeIntensity = Math.max(this.shakeIntensity, res.broken ? 0.9 : 0.45);
           if (res.broken) continue;
@@ -2588,7 +2661,7 @@ export class SparkingEngine {
             this.sound.playExplosion();
             this.shakeIntensity = Math.max(this.shakeIntensity, 0.95);
           } else if (resB.broken) {
-            this.sound.playExplosion();
+            this.sound.playCollapse();
             this.shakeIntensity = Math.max(this.shakeIntensity, 0.65);
           } else {
             this.effects.spawnHitSpark(proj.pos, proj.color, false);
@@ -2723,7 +2796,7 @@ export class SparkingEngine {
           if (cl.y <= b.height + beam.width && Math.hypot(cl.x - b.pos.x, cl.z - b.pos.z) <= b.radius + beam.width) {
             const br = this.arena.damageDestructible(b, (beam.isUlt ? 340 : 195) * dt, beam.dir, true);
             if (br.broken) {
-              this.sound.playExplosion();
+              this.sound.playCollapse();
               this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
             }
           }
@@ -2804,8 +2877,15 @@ export class SparkingEngine {
     const e = this.enemy;
     this.clashTimer -= dt;
 
-    // AI 根据难度自动顶波
-    const aiPush = this.mode === 'hard' ? 0.23 : 0.14;
+    // AI 根据难度自动顶波（super_ai 模拟人类极限高频连打手速，零作弊倍率！）
+    const aiPush =
+      this.mode === 'super_ai'
+        ? 0.36
+        : this.mode === 'hard'
+          ? 0.23
+          : this.mode === 'easy'
+            ? 0.09
+            : 0.14;
     this.clashProgress = Math.max(0.02, this.clashProgress - aiPush * dt);
 
     const pOrigin = p.chestPos.clone().addScaledVector(p.forward, 1.3);
@@ -2887,6 +2967,7 @@ export class SparkingEngine {
     this.phaseTimer = 999;
     this.sound.stopCharge();
     this.sound.stopBeam();
+    this.sound.stopAmbient();
     this.sound.playExplosion();
     this.effects.clearAll();
     const p = this.player;
@@ -2983,10 +3064,11 @@ export class SparkingEngine {
       .addScaledVector(right, this.chaseCamTimer > 0 ? 1.2 : 1.9)
       .add(new THREE.Vector3(0, 3.0 + Math.max(0, (p.pos.y - e.pos.y) * 0.12), 0));
 
-    desiredCam.y = Math.max(1.2, desiredCam.y);
-
     const desiredLook = p.chestPos.clone().lerp(e.chestPos, 0.62);
-    this.camPos.lerp(desiredCam, Math.min(1, dt * 7.5));
+    const verticalLift = THREE.MathUtils.clamp((p.pos.y - e.pos.y) * 0.22, -1.6, 3.8);
+    desiredCam.y += verticalLift;
+    const safeCam = this.arena.clampCameraFromObstacles(desiredLook, desiredCam);
+    this.camPos.lerp(safeCam, Math.min(1, dt * 8.2));
     this.camLook.lerp(desiredLook, Math.min(1, dt * 9.5));
     this.applyCameraShake();
   }
@@ -2998,6 +3080,36 @@ export class SparkingEngine {
     this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z + sz);
     this.camera.lookAt(this.camLook);
     this.shakeIntensity = Math.max(0, this.shakeIntensity - 0.045);
+  }
+
+  /** 计算敌人在屏幕视野外时的边缘方向三角箭头位置与旋转角（无任何文字！） */
+  private computeOffscreenEnemy(): HudSnapshot['offscreenEnemy'] {
+    if (this.phase !== 'fight' || !this.fighters) return null;
+    const e = this.enemy;
+    const proj = e.chestPos.clone().project(this.camera);
+    const behind = proj.z > 1;
+    let nx = proj.x;
+    let ny = proj.y;
+    if (!behind && Math.abs(nx) <= 0.96 && Math.abs(ny) <= 0.96) {
+      return null;
+    }
+    if (behind) {
+      nx = -nx;
+      ny = -ny;
+    }
+    const len = Math.max(0.001, Math.hypot(nx, ny));
+    const ux = nx / len;
+    const uy = ny / len;
+    const xPct = THREE.MathUtils.clamp(50 + ux * 44, 5, 95);
+    const yPct = THREE.MathUtils.clamp(50 - uy * 40, 10, 90);
+    const angleDeg = (Math.atan2(-uy, ux) * 180) / Math.PI;
+    return {
+      active: true,
+      xPct,
+      yPct,
+      angleDeg,
+      color: e.getThemeColors().outer,
+    };
   }
 
   private emitHud(): void {
@@ -3045,6 +3157,8 @@ export class SparkingEngine {
       destructionPct: Math.round(this.arena.destructionPct * 100),
       battleStats: this.finalBattleStats,
       trainingSandbox: { ...this.trainingSandbox },
+      showMobileSkillShortcuts: this.showMobileSkillShortcuts,
+      offscreenEnemy: this.computeOffscreenEnemy(),
     });
   }
 }

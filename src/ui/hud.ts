@@ -50,6 +50,7 @@ export interface HudActions {
   onToggleFullscreen: () => void;
   onSetTrainingSandbox: (patch: Partial<TrainingSandbox>) => void;
   onResetBuildings: () => void;
+  onToggleMobileSkillShortcuts: (show: boolean) => void;
 }
 
 const CLAUDE_FORM_ORDER: FormId[] = ['haiku', 'sonnet', 'opus', 'fable'];
@@ -171,6 +172,21 @@ export class HudView {
     if (timerEl) timerEl.textContent = String(snap.timer).padStart(3, '0');
     const destEl = this.root.querySelector('#hud-destruct');
     if (destEl) destEl.textContent = `💥 ${snap.destructionPct}%`;
+
+    // 屏幕外敌人极小方向三角箭头（无文字）
+    const offEl = this.root.querySelector('#offscreen-arrow') as HTMLElement | null;
+    if (offEl) {
+      if (snap.offscreenEnemy && snap.offscreenEnemy.active) {
+        const oe = snap.offscreenEnemy;
+        offEl.style.display = 'block';
+        offEl.style.left = `${oe.xPct}%`;
+        offEl.style.top = `${oe.yPct}%`;
+        offEl.style.transform = `translate(-50%, -50%) rotate(${oe.angleDeg}deg)`;
+        offEl.style.borderLeftColor = oe.color;
+      } else {
+        offEl.style.display = 'none';
+      }
+    }
 
     // 连击显示
     this.updateCombo('p-combo', snap.player);
@@ -402,22 +418,32 @@ export class HudView {
   private renderModePage(snap: HudSnapshot): void {
     this.root.innerHTML = `
       <div class="page-overlay page-sub">
-        <div class="sub-panel narrow">
+        <div class="sub-panel wide">
           <div class="sub-header">
             <button class="back-chip" id="mode-back">‹ 返回</button>
             <h2>选择对战难度</h2>
           </div>
 
-          <div class="mode-cards">
+          <div class="mode-cards four">
+            <button class="mode-card ${snap.mode === 'easy' ? 'active' : ''}" data-mode="easy">
+              <div class="mc-tag">TIER 1 · ROOKIE</div>
+              <div class="mc-title">新兵 AI</div>
+              <div class="mc-desc">节奏舒缓、极少防御与弹反，适合轻松上手练连段</div>
+            </button>
             <button class="mode-card ${snap.mode === 'pve' ? 'active' : ''}" data-mode="pve">
-              <div class="mc-tag">NORMAL</div>
-              <div class="mc-title">标准 AI 对战</div>
-              <div class="mc-desc">适合熟悉 BT3 连段派生、变身节奏与必杀对波</div>
+              <div class="mc-tag">TIER 2 · NORMAL</div>
+              <div class="mc-title">标准 AI</div>
+              <div class="mc-desc">懂避障冲刺、拉距聚气、适度防反与变身</div>
             </button>
             <button class="mode-card hard ${snap.mode === 'hard' ? 'active' : ''}" data-mode="hard">
-              <div class="mc-tag">BRUTAL</div>
-              <div class="mc-title">狂暴 AI 对决</div>
-              <div class="mc-desc">高频进攻、闪避反击与激情对波，体验电光火石极限压力</div>
+              <div class="mc-tag">TIER 3 · MASTER</div>
+              <div class="mc-title">宗师 AI</div>
+              <div class="mc-desc">高频连段、双角色智能变身、会受身与弹反，刺激但可战胜</div>
+            </button>
+            <button class="mode-card super ${snap.mode === 'super_ai' ? 'active' : ''}" data-mode="super_ai">
+              <div class="mc-tag">OMEGA · 零作弊公平</div>
+              <div class="mc-title">🔥 满血超级 AI</div>
+              <div class="mc-desc">同血同气零隐藏倍率，帧级弹道预测/极限弹反/完美博弈</div>
             </button>
           </div>
 
@@ -443,7 +469,16 @@ export class HudView {
     const ids: FighterId[] = ['deepseek', 'claude', 'dragon'];
     const pProf = FIGHTER_PROFILES[snap.playerId];
     const eProf = FIGHTER_PROFILES[snap.enemyId];
-    const modeLabel = snap.mode === 'training' ? '自由练习' : snap.mode === 'hard' ? '狂暴 AI' : '标准 AI';
+    const modeLabel =
+      snap.mode === 'training'
+        ? '自由练习'
+        : snap.mode === 'easy'
+          ? '新兵 AI'
+          : snap.mode === 'hard'
+            ? '宗师 AI'
+            : snap.mode === 'super_ai'
+              ? '🔥 超级 AI'
+              : '标准 AI';
 
     const formTabs = (id: FighterId): string => {
       if (id === 'deepseek') {
@@ -461,20 +496,28 @@ export class HudView {
       return '<span class="form-static">基础形态</span>';
     };
 
-    const rosterHtml = ids
-      .map((id) => {
-        const p = FIGHTER_PROFILES[id];
-        const is1P = snap.playerId === id;
-        const isCpu = snap.enemyId === id;
-        return `
-          <button class="roster-pill ${id} ${is1P ? 'is-p1' : ''} ${isCpu ? 'is-cpu' : ''}" id="pick-${id}">
-            <span class="rp-dot" style="background:${p.primaryColor}"></span>
-            <span class="rp-name">${p.name}</span>
-            <span class="rp-badge">${is1P ? '1P' : isCpu ? 'CPU' : ''}</span>
-          </button>
-        `;
-      })
-      .join('');
+    const rosterHtml =
+      ids
+        .map((id) => {
+          const p = FIGHTER_PROFILES[id];
+          const is1P = snap.playerId === id;
+          const isCpu = snap.enemyId === id;
+          return `
+            <button class="roster-pill ${id} ${is1P ? 'is-p1' : ''} ${isCpu ? 'is-cpu' : ''}" id="pick-${id}">
+              <span class="rp-dot" style="background:${p.primaryColor}"></span>
+              <span class="rp-name">${p.name}</span>
+              <span class="rp-badge">${is1P ? '1P' : isCpu ? 'CPU' : ''}</span>
+            </button>
+          `;
+        })
+        .join('') +
+      `
+        <button class="roster-pill gemini locked" disabled title="Gemini 敬请期待">
+          <span class="rp-dot" style="background:linear-gradient(135deg,#4285f4,#9b72cb,#d96570)"></span>
+          <span class="rp-name">GEMINI</span>
+          <span class="rp-badge">SOON</span>
+        </button>
+      `;
 
     this.root.innerHTML = `
       <div class="page-overlay page-select">
@@ -746,6 +789,14 @@ export class HudView {
           </div>
         </div>
 
+        <div class="setting-row">
+          <div>
+            <div class="st-label">手机技能快捷栏</div>
+            <div class="st-desc">关闭后仅保留 U/I/O/J/K/L 纯手搓按键，视野更清爽</div>
+          </div>
+          <button class="toggle-btn ${snap.showMobileSkillShortcuts ? 'on' : ''}" id="set-mc-skills">${snap.showMobileSkillShortcuts ? '显示' : '隐藏'}</button>
+        </div>
+
         <div class="setting-card">
           <div class="sc-head">
             <span class="st-label">手机触控外观（实时生效）</span>
@@ -802,6 +853,9 @@ export class HudView {
     });
     this.root.querySelector('#set-mute')?.addEventListener('click', () => this.actions.onToggleMute());
     this.root.querySelector('#set-fullscreen')?.addEventListener('click', () => this.actions.onToggleFullscreen());
+    this.root.querySelector('#set-mc-skills')?.addEventListener('click', () => {
+      this.actions.onToggleMobileSkillShortcuts(!snap.showMobileSkillShortcuts);
+    });
     this.root.querySelector('#set-rice')?.addEventListener('click', () => {
       this.actions.onToggleRicePersona(!snap.ricePersonaEnabled);
     });
@@ -931,6 +985,7 @@ export class HudView {
     this.root.innerHTML = `
       <div id="fx-blind-overlay" class="fx-screen-overlay blind" style="opacity:0;"></div>
       <div id="fx-timestop-overlay" class="fx-screen-overlay timestop" style="opacity:0;"></div>
+      <div id="offscreen-arrow" class="offscreen-arrow" style="display:none;"></div>
 
       <div class="hud-top">
         ${renderFighterBlock('p', pProf, '1P', 'player')}

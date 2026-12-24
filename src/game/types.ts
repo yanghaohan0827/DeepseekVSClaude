@@ -84,7 +84,7 @@ export interface TrainingSandbox {
   aiPreset: TrainingAiPreset;
 }
 
-export type GameMode = 'pve' | 'hard' | 'training';
+export type GameMode = 'easy' | 'pve' | 'hard' | 'super_ai' | 'training';
 
 export type GamePhase = 'menu' | 'intro' | 'fight' | 'clash' | 'ko';
 
@@ -194,7 +194,7 @@ export const FIGHTER_PROFILES: Record<FighterId, FighterProfile> = {
   },
   dragon: {
     id: 'dragon',
-    name: 'SILVERIA',
+    name: 'GPT',
     title: '银翼龙姬 · 紫瞳圣焰',
     modelUrl: './models/dragon.glb',
     primaryColor: '#a86cff',
@@ -252,6 +252,14 @@ export interface HudSnapshot {
   destructionPct: number;
   battleStats: BattleStats | null;
   trainingSandbox: TrainingSandbox;
+  showMobileSkillShortcuts: boolean;
+  offscreenEnemy: {
+    active: boolean;
+    xPct: number; // 0..100
+    yPct: number; // 0..100
+    angleDeg: number;
+    color: string;
+  } | null;
 }
 
 export interface HudSkillChip {
