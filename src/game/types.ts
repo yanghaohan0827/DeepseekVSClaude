@@ -232,6 +232,7 @@ export interface HudSnapshot {
   bannerColor: string;
   bannerKey: number;
   clashActive: boolean;
+  clashKind: 'beam' | 'rush';
   clashProgress: number; // 0 = enemy wins, 0.5 = tie, 1 = player wins
   clashMashCount: number;
   muted: boolean;

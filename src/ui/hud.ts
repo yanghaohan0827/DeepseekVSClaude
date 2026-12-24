@@ -239,14 +239,15 @@ export class HudView {
       }
     }
 
-    // 对波狂点条
+    // 对波 / 冲撞高速连打狂点条
     const clashWrap = this.root.querySelector('#clash-wrap') as HTMLElement | null;
     if (clashWrap) {
       if (snap.clashActive) {
         const pct = Math.round(snap.clashProgress * 100);
+        const label = snap.clashKind === 'rush' ? 'SPEED CLASH' : 'BEAM CLASH';
         clashWrap.innerHTML = `
           <div class="clash-overlay">
-            <div class="clash-title">⚡ BEAM CLASH (${snap.clashMashCount})</div>
+            <div class="clash-title">⚡ ${label} (${snap.clashMashCount})</div>
             <div class="clash-bar-shell" style="background:linear-gradient(90deg, ${snap.enemy.primaryColor}, #102040);">
               <div class="clash-bar-player" style="width:${pct}%;background:linear-gradient(90deg, ${snap.player.primaryColor}, #fff5a8);"></div>
               <div class="clash-divider" style="left:${pct}%;"></div>

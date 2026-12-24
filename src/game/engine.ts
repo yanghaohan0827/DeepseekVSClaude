@@ -149,11 +149,16 @@ export class SparkingEngine {
     expiresAt: number;
   } | null = null;
 
-  // 经典 Beam Clash 对波状态
+  // 经典 Beam Clash / 大球对拼 / Speed Impact 冲撞高速连打状态
   private clashActive = false;
+  private clashKind: 'beam' | 'rush' = 'beam';
   private clashProgress = 0.5;
   private clashTimer = 0;
   private clashMashCount = 0;
+  private clashCooldown = 0;
+  private clashFlurryTimer = 0;
+  private clashPlayerBallIdx = -1;
+  private clashEnemyBallIdx = -1;
   private playerBeam: ActiveBeam | null = null;
   private enemyBeam: ActiveBeam | null = null;
 
@@ -528,6 +533,10 @@ export class SparkingEngine {
 
   public setVirtualHold(btn: 'dash' | 'charge' | 'guard' | 'attack', held: boolean): void {
     this.sound.unlock();
+    if (this.phase === 'clash' && held && btn === 'charge') {
+      this.registerClashMash();
+      return;
+    }
     const now = performance.now();
     this.virtualHolds[btn] = held;
     if (held) {
@@ -678,6 +687,9 @@ export class SparkingEngine {
     this.effects.clearAll();
     this.scheduledEvents = [];
     this.clashActive = false;
+    this.clashCooldown = 0;
+    this.clashPlayerBallIdx = -1;
+    this.clashEnemyBallIdx = -1;
     this.playerBeam = null;
     this.enemyBeam = null;
     this.winner = null;
@@ -799,14 +811,8 @@ export class SparkingEngine {
     if (!firstPress) return;
 
     if (this.phase === 'clash') {
-      if (
-        e.code === kb.light ||
-        e.code === kb.dash ||
-        e.code === kb.ki ||
-        e.code === kb.charge ||
-        e.code === kb.up ||
-        e.code === 'Space'
-      ) {
+      // 统一狂按 J / I / O 对拼！
+      if (e.code === kb.light || e.code === kb.ki || e.code === kb.charge) {
         this.registerClashMash();
       }
       return;
@@ -1193,8 +1199,13 @@ export class SparkingEngine {
         }
       }
 
-      // 双方防穿模分离 & 战报实时统计
+      // 双方防穿模分离 & 对拼冷却
+      this.clashCooldown = Math.max(0, this.clashCooldown - dt);
       this.resolveBodySeparation(p, e);
+      // 双方同时爆气冲刺 / O+K 超高速冲刺 / 肉身突进技能正面相撞 => 触发 BT3 高速连打！
+      if (this.checkRushClash(p, e)) {
+        return;
+      }
       // 捡取废墟掉落的黄金 Token / 气力 / 大碗米饭
       this.updatePickups(p, e);
       // 射弹碰撞（含建筑拆迁 & 爆气自动弹飞小气弹）
@@ -2590,6 +2601,27 @@ export class SparkingEngine {
     }
   }
 
+  /** 检查双方是否同时高速冲刺 / 爆气冲刺 / 肉身突进技能正面相撞 => 触发高速连打！ */
+  private checkRushClash(p: Fighter, e: Fighter): boolean {
+    if (this.clashActive || this.clashCooldown > 0) return false;
+    const isChargingRush = (f: Fighter) =>
+      Boolean(f.activeRush) || (f.state === 'dash' && f.vel.length() > 26);
+    if (!isChargingRush(p) || !isChargingRush(e)) return false;
+
+    const toE = e.chestPos.clone().sub(p.chestPos);
+    const dist = toE.length();
+    if (dist > 4.4 || dist < 0.01) return false;
+    const dirPE = toE.divideScalar(dist);
+    const pDir = p.vel.lengthSq() > 1 ? p.vel.clone().normalize() : p.forward;
+    const eDir = e.vel.lengthSq() > 1 ? e.vel.clone().normalize() : e.forward;
+    // 确保两人真的相向对冲，而不是擦肩或同向追跑
+    if (pDir.dot(dirPE) > 0.25 && eDir.dot(dirPE) < -0.25) {
+      this.startClash('rush');
+      return true;
+    }
+    return false;
+  }
+
   private resolveBodySeparation(a: Fighter, b: Fighter): void {
     const diff = b.pos.clone().sub(a.pos);
     diff.y = 0;
@@ -2772,10 +2804,51 @@ export class SparkingEngine {
     const p = this.player;
     const e = this.enemy;
 
-    // 双方同时发波 => 触发经典《电光火石 3》对波 Beam Clash！
-    if (this.playerBeam && this.enemyBeam && !this.clashActive) {
-      this.startClash();
-      return;
+    // 1) 修复背向乱射误触发：严格判断双方光束/大球是否真实正对相向！
+    if (!this.clashActive && this.clashCooldown <= 0) {
+      const toE = e.chestPos.clone().sub(p.chestPos);
+      const flatLen = toE.length();
+      const dirPE = flatLen > 0.01 ? toE.clone().divideScalar(flatLen) : new THREE.Vector3(0, 0, 1);
+
+      // A) 光束 vs 光束
+      if (this.playerBeam && this.enemyBeam) {
+        const pToward = this.playerBeam.dir.dot(dirPE) > 0.35;
+        const eToward = this.enemyBeam.dir.dot(dirPE) < -0.35;
+        if (pToward && eToward && flatLen < 68) {
+          this.startClash('beam');
+          return;
+        }
+      }
+
+      // B) 光束 vs 巨型能量球 & 巨型能量球 vs 巨型能量球
+      const pBallIdx = this.effects.projectiles.findIndex((pr) => pr.owner === p.profile.id && pr.isEnergyBall);
+      const eBallIdx = this.effects.projectiles.findIndex((pr) => pr.owner === e.profile.id && pr.isEnergyBall);
+      if (this.playerBeam && eBallIdx >= 0 && this.playerBeam.dir.dot(dirPE) > 0.35) {
+        const eb = this.effects.projectiles[eBallIdx];
+        if (eb.vel.clone().normalize().dot(dirPE) < -0.2 && eb.pos.distanceTo(p.chestPos) < this.playerBeam.length + 14) {
+          this.clashEnemyBallIdx = eBallIdx;
+          this.startClash('beam');
+          return;
+        }
+      }
+      if (this.enemyBeam && pBallIdx >= 0 && this.enemyBeam.dir.dot(dirPE) < -0.35) {
+        const pb = this.effects.projectiles[pBallIdx];
+        if (pb.vel.clone().normalize().dot(dirPE) > 0.2 && pb.pos.distanceTo(e.chestPos) < this.enemyBeam.length + 14) {
+          this.clashPlayerBallIdx = pBallIdx;
+          this.startClash('beam');
+          return;
+        }
+      }
+      if (pBallIdx >= 0 && eBallIdx >= 0) {
+        const pb = this.effects.projectiles[pBallIdx];
+        const eb = this.effects.projectiles[eBallIdx];
+        if (pb.pos.distanceTo(eb.pos) <= pb.radius + eb.radius + 3.5) {
+          this.clashPlayerBallIdx = pBallIdx;
+          this.clashEnemyBallIdx = eBallIdx;
+          this.startClash('beam');
+          return;
+        }
+      }
     }
 
     for (const beam of [...this.effects.beams]) {
@@ -2852,22 +2925,39 @@ export class SparkingEngine {
     }
   }
 
-  private startClash(): void {
+  private startClash(kind: 'beam' | 'rush'): void {
     this.phase = 'clash';
+    this.clashKind = kind;
     this.clashActive = true;
     this.clashProgress = 0.5;
-    this.clashTimer = 6.2;
+    this.clashTimer = kind === 'rush' ? 4.2 : 6.0;
     this.clashMashCount = 0;
+    this.clashFlurryTimer = 0;
 
     const p = this.player;
     const e = this.enemy;
+    p.activeRush = null;
+    e.activeRush = null;
+    p.vel.set(0, 0, 0);
+    e.vel.set(0, 0, 0);
     p.state = 'clash';
     e.state = 'clash';
+
+    if (kind === 'rush') {
+      // 双方拉到中点正面对峙 2.2m 间距展开高速互殴连打！
+      const mid = p.pos.clone().lerp(e.pos, 0.5);
+      const axis = e.pos.clone().sub(p.pos).setY(0);
+      if (axis.lengthSq() < 0.01) axis.set(1, 0, 0);
+      else axis.normalize();
+      p.pos.copy(mid).addScaledVector(axis, -1.1);
+      e.pos.copy(mid).addScaledVector(axis, 1.1);
+    }
+
     p.faceTowards(e.pos, 1);
     e.faceTowards(p.pos, 1);
 
-    this.showBanner('BEAM CLASH!', '', '#ffe35c', 1.2);
-    this.callbacks.onFlash('#ffffff', 0.65);
+    this.showBanner(kind === 'rush' ? 'SPEED CLASH!' : 'BEAM CLASH!', '', '#ffe35c', 0.9);
+    this.callbacks.onFlash('#ffffff', 0.62);
     this.sound.playSparkingBurst();
     this.emitHud();
   }
@@ -2875,9 +2965,11 @@ export class SparkingEngine {
   private stepClash(dt: number): void {
     const p = this.player;
     const e = this.enemy;
+    const pCol = p.getThemeColors();
+    const eCol = e.getThemeColors();
     this.clashTimer -= dt;
 
-    // AI 根据难度自动顶波（super_ai 模拟人类极限高频连打手速，零作弊倍率！）
+    // AI 根据难度自动顶波/拼拳（super_ai 模拟人类极限高频连打手速，零作弊倍率！）
     const aiPush =
       this.mode === 'super_ai'
         ? 0.36
@@ -2892,46 +2984,96 @@ export class SparkingEngine {
     const eOrigin = e.chestPos.clone().addScaledVector(e.forward, 1.3);
     const clashPoint = pOrigin.clone().lerp(eOrigin, this.clashProgress);
 
-    if (this.playerBeam) {
-      this.playerBeam.origin.copy(pOrigin);
-      this.playerBeam.dir.copy(clashPoint.clone().sub(pOrigin).normalize());
-      this.playerBeam.length = Math.max(1, pOrigin.distanceTo(clashPoint));
-      this.effects.updateBeamTransform(this.playerBeam);
-    }
-    if (this.enemyBeam) {
-      this.enemyBeam.origin.copy(eOrigin);
-      this.enemyBeam.dir.copy(clashPoint.clone().sub(eOrigin).normalize());
-      this.enemyBeam.length = Math.max(1, eOrigin.distanceTo(clashPoint));
-      this.effects.updateBeamTransform(this.enemyBeam);
+    if (this.clashKind === 'beam') {
+      if (this.playerBeam) {
+        this.playerBeam.origin.copy(pOrigin);
+        this.playerBeam.dir.copy(clashPoint.clone().sub(pOrigin).normalize());
+        this.playerBeam.length = Math.max(1, pOrigin.distanceTo(clashPoint));
+        this.effects.updateBeamTransform(this.playerBeam);
+      }
+      if (this.enemyBeam) {
+        this.enemyBeam.origin.copy(eOrigin);
+        this.enemyBeam.dir.copy(clashPoint.clone().sub(eOrigin).normalize());
+        this.enemyBeam.length = Math.max(1, eOrigin.distanceTo(clashPoint));
+        this.effects.updateBeamTransform(this.enemyBeam);
+      }
+      // 若有参与对拼的巨型能量球，冻结并贴合对波交界点
+      if (this.clashPlayerBallIdx >= 0 && this.effects.projectiles[this.clashPlayerBallIdx]) {
+        const pb = this.effects.projectiles[this.clashPlayerBallIdx];
+        pb.pos.copy(clashPoint).addScaledVector(p.forward, -0.6);
+        pb.mesh.position.copy(pb.pos);
+        pb.vel.set(0, 0, 0);
+      }
+      if (this.clashEnemyBallIdx >= 0 && this.effects.projectiles[this.clashEnemyBallIdx]) {
+        const eb = this.effects.projectiles[this.clashEnemyBallIdx];
+        eb.pos.copy(clashPoint).addScaledVector(e.forward, -0.6);
+        eb.mesh.position.copy(eb.pos);
+        eb.vel.set(0, 0, 0);
+      }
+
+      // 使用当前变身形态色绘制对波光球！
+      this.effects.updateClashOrb(true, clashPoint, pCol.outer, eCol.outer, this.elapsed);
+
+      // 侧视剧场对波镜头
+      const mid = p.chestPos.clone().lerp(e.chestPos, 0.5);
+      const axis = e.pos.clone().sub(p.pos).setY(0).normalize();
+      const side = new THREE.Vector3(-axis.z, 0, axis.x);
+      const dist = Math.max(13, p.pos.distanceTo(e.pos) * 0.92);
+      const targetCam = mid.clone().addScaledVector(side, dist).add(new THREE.Vector3(0, 3.2, 0));
+      this.camPos.lerp(targetCam, Math.min(1, dt * 6));
+      this.camLook.lerp(clashPoint, Math.min(1, dt * 8));
+    } else {
+      // 高速冲撞连打（Speed Impact）热血互殴演出！
+      const mid = p.chestPos.clone().lerp(e.chestPos, 0.5);
+      this.clashFlurryTimer -= dt;
+      if (this.clashFlurryTimer <= 0) {
+        this.clashFlurryTimer = 0.085;
+        const jx = (Math.random() - 0.5) * 1.1;
+        const jy = (Math.random() - 0.5) * 0.9;
+        const jz = (Math.random() - 0.5) * 1.1;
+        const sparkPos = mid.clone().add(new THREE.Vector3(jx, jy, jz));
+        const isP = Math.random() < this.clashProgress;
+        this.effects.spawnHitSpark(sparkPos, isP ? pCol.core : eCol.core, true);
+        this.effects.spawnShockwaveRing(sparkPos, isP ? pCol.outer : eCol.outer, 0.25, 16, 0.16, true);
+        this.effects.spawnAfterimage(p.rig.ghostGeometry, p.pos, p.yaw, pCol.outer, 0.18);
+        this.effects.spawnAfterimage(e.rig.ghostGeometry, e.pos, e.yaw, eCol.outer, 0.18);
+        this.sound.playHit(Math.random() < 0.35);
+      }
+
+      // 动态近景环绕镜头
+      const ang = this.elapsed * 1.65;
+      const targetCam = mid.clone().add(new THREE.Vector3(Math.cos(ang) * 7.2, 1.85 + Math.sin(this.elapsed * 3) * 0.4, Math.sin(ang) * 7.2));
+      this.camPos.lerp(targetCam, Math.min(1, dt * 8));
+      this.camLook.lerp(mid, Math.min(1, dt * 10));
     }
 
-    this.effects.updateClashOrb(true, clashPoint, p.profile.auraOuterColor, e.profile.auraOuterColor, this.elapsed);
     this.effects.setSpeedLines(0.95, '#fff4b8');
-    this.shakeIntensity = Math.max(this.shakeIntensity, 0.45);
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.48);
     p.syncVisuals(dt, this.elapsed, e.pos.clone().sub(p.pos));
     e.syncVisuals(dt, this.elapsed, p.pos.clone().sub(e.pos));
-    this.arena.update(dt, this.elapsed, 0.88, this.clashProgress >= 0.5 ? p.profile.auraOuterColor : e.profile.auraOuterColor);
+    this.arena.update(dt, this.elapsed, 0.88, this.clashProgress >= 0.5 ? pCol.outer : eCol.outer);
     this.effects.update(dt, this.elapsed);
-
-    // 侧视剧场对波镜头
-    const mid = p.chestPos.clone().lerp(e.chestPos, 0.5);
-    const axis = e.pos.clone().sub(p.pos).setY(0).normalize();
-    const side = new THREE.Vector3(-axis.z, 0, axis.x);
-    const dist = Math.max(13, p.pos.distanceTo(e.pos) * 0.92);
-    const targetCam = mid.clone().addScaledVector(side, dist).add(new THREE.Vector3(0, 3.2, 0));
-    this.camPos.lerp(targetCam, Math.min(1, dt * 6));
-    this.camLook.lerp(clashPoint, Math.min(1, dt * 8));
     this.applyCameraShake();
 
     if (this.clashTimer <= 0 || this.clashProgress >= 0.94 || this.clashProgress <= 0.06) {
       const playerWon = this.clashProgress >= 0.5;
       const winF = playerWon ? p : e;
       const loseF = playerWon ? e : p;
+      const winCol = winF.getThemeColors();
+      const margin = Math.min(1, Math.abs(this.clashProgress - 0.5) * 2);
+
+      // 动态差额伤害：险胜较低，碾压拉满！
+      const clashDmg =
+        this.clashKind === 'rush'
+          ? 140 + margin * 80 // 140 ~ 220
+          : 180 + margin * 140; // 180 ~ 320
 
       this.clashActive = false;
+      this.clashCooldown = 1.2;
       this.effects.updateClashOrb(false, clashPoint, '#fff', '#fff', 0);
       this.sound.stopBeam();
       this.sound.playExplosion();
+
       if (this.playerBeam) this.effects.removeBeam(this.playerBeam);
       if (this.enemyBeam) this.effects.removeBeam(this.enemyBeam);
       this.playerBeam = null;
@@ -2939,24 +3081,26 @@ export class SparkingEngine {
       p.activeBeamRef = null;
       e.activeBeamRef = null;
 
+      // 清理参与对拼的大球（先按高索引删避免下标错位）
+      const idxs = [this.clashPlayerBallIdx, this.clashEnemyBallIdx].filter((v) => v >= 0).sort((a, b) => b - a);
+      for (const bi of idxs) {
+        if (this.effects.projectiles[bi]) this.effects.removeProjectile(bi);
+      }
+      this.clashPlayerBallIdx = -1;
+      this.clashEnemyBallIdx = -1;
+
       const knockDir = loseF.pos.clone().sub(winF.pos).setY(0).normalize();
-      const clashRes = loseF.takeDamage(280, 1.15, knockDir.multiplyScalar(42).add(new THREE.Vector3(0, 10, 0)), {
+      const clashRes = loseF.takeDamage(clashDmg, 1.15, knockDir.multiplyScalar(42).add(new THREE.Vector3(0, 10, 0)), {
         guardable: false,
         isHeavyOrSkill: true,
         isSkill: true,
       });
       winF.registerHitDealt(clashRes.dealt, 'skill');
       winF.state = 'idle';
-      this.effects.spawnShockwaveRing(loseF.chestPos, winF.profile.auraOuterColor, 1.2, 42, 0.65, true);
-      this.effects.spawnHitSpark(loseF.chestPos, winF.profile.auraCoreColor, true);
-      this.callbacks.onFlash('#ffffff', 0.85);
+      this.effects.spawnShockwaveRing(loseF.chestPos, winCol.outer, 1.2, 42, 0.65, true);
+      this.effects.spawnHitSpark(loseF.chestPos, winCol.core, true);
+      this.callbacks.onFlash('#ffffff', 0.82);
       this.shakeIntensity = 1.25;
-      this.showBanner(
-        playerWon ? 'BREAK THROUGH!' : 'OVERPOWERED!',
-        playerWon ? `${p.profile.name} 击破对波！` : `${e.profile.name} 压制胜利！`,
-        winF.profile.auraOuterColor,
-        1.5
-      );
       this.phase = loseF.hp <= 0 ? 'ko' : 'fight';
       if (loseF.hp <= 0) this.finishBattle();
     }
@@ -3137,6 +3281,7 @@ export class SparkingEngine {
       bannerColor: this.bannerColor,
       bannerKey: this.bannerKey,
       clashActive: this.clashActive,
+      clashKind: this.clashKind,
       clashProgress: this.clashProgress,
       clashMashCount: this.clashMashCount,
       muted: this.sound.muted,
