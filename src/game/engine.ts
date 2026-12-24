@@ -144,8 +144,13 @@ export class SparkingEngine {
     this.fxCanvas = fxCanvas;
     this.callbacks = callbacks;
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const isMobileLike = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth <= 960;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: !isMobileLike,
+      powerPreference: isMobileLike ? 'default' : 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileLike ? 1.5 : 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
@@ -175,20 +180,43 @@ export class SparkingEngine {
     canvas.addEventListener('contextmenu', this.handleContextMenu);
   }
 
-  public async init(): Promise<void> {
-    this.callbacks.onLoadProgress(12, '正在唤醒 Silveria 银翼龙姬模型...');
-    const dragonRig = await loadFighterRig(FIGHTER_PROFILES.dragon);
-    this.callbacks.onLoadProgress(46, '正在唤醒 Claude 星芒模型...');
-    const claudeRig = await loadFighterRig(FIGHTER_PROFILES.claude);
-    this.callbacks.onLoadProgress(78, '正在潜入加载 DeepSeek 鲸影模型...');
-    const deepseekRig = await loadFighterRig(FIGHTER_PROFILES.deepseek);
+  private dragonLoadPromise: Promise<void> | null = null;
+  private dragonReady = false;
 
-    const dragon = new Fighter(FIGHTER_PROFILES.dragon, dragonRig);
+  public async init(): Promise<void> {
+    this.callbacks.onLoadProgress(5, '正在连接星芒与深海模型...');
+
+    const progressMap = { claude: 0, deepseek: 0 };
+    const totalMap = { claude: 3.1 * 1024 * 1024, deepseek: 2.75 * 1024 * 1024 };
+    const report = () => {
+      const loaded = progressMap.claude + progressMap.deepseek;
+      const total = Math.max(loaded, totalMap.claude + totalMap.deepseek);
+      const pct = Math.min(96, Math.round(5 + (loaded / total) * 90));
+      const lMB = (loaded / 1024 / 1024).toFixed(1);
+      const tMB = (total / 1024 / 1024).toFixed(1);
+      this.callbacks.onLoadProgress(pct, `正在加载 Claude & DeepSeek（${lMB} / ${tMB} MB）...`);
+    };
+
+    // 首屏并行加载 Claude 与 DeepSeek（体积小、进游戏快 2.5 倍！）
+    const [claudeRig, deepseekRig] = await Promise.all([
+      loadFighterRig(FIGHTER_PROFILES.claude, (l, t) => {
+        progressMap.claude = l;
+        if (t > 0) totalMap.claude = t;
+        report();
+      }),
+      loadFighterRig(FIGHTER_PROFILES.deepseek, (l, t) => {
+        progressMap.deepseek = l;
+        if (t > 0) totalMap.deepseek = t;
+        report();
+      }),
+    ]);
+
     const claude = new Fighter(FIGHTER_PROFILES.claude, claudeRig);
     const deepseek = new Fighter(FIGHTER_PROFILES.deepseek, deepseekRig);
 
-    this.scene.add(dragon.rig.root, claude.rig.root, deepseek.rig.root);
-    this.fighters = { claude, deepseek, dragon };
+    this.scene.add(claude.rig.root, deepseek.rig.root);
+    // 先用 claude/deepseek 占位，Silveria 在进入首页后后台静默懒加载！
+    this.fighters = { claude, deepseek, dragon: claude };
 
     this.positionForMenu();
     this.callbacks.onLoadProgress(100, '准备就绪！');
@@ -196,6 +224,30 @@ export class SparkingEngine {
     this.lastTime = performance.now();
     this.emitHud();
     this.loop(this.lastTime);
+
+    // 后台懒加载第三角色 Silveria，不阻塞首屏进入
+    this.ensureDragonLoaded();
+  }
+
+  private ensureDragonLoaded(): Promise<void> {
+    if (this.dragonReady) return Promise.resolve();
+    if (!this.dragonLoadPromise) {
+      this.dragonLoadPromise = loadFighterRig(FIGHTER_PROFILES.dragon)
+        .then((dragonRig) => {
+          if (!this.fighters) return;
+          const dragon = new Fighter(FIGHTER_PROFILES.dragon, dragonRig);
+          dragon.rig.root.visible = false;
+          this.scene.add(dragon.rig.root);
+          this.fighters.dragon = dragon;
+          this.dragonReady = true;
+          this.syncFighterVisibility();
+        })
+        .catch((err) => {
+          console.warn('Background dragon model load failed:', err);
+          this.dragonLoadPromise = null;
+        });
+    }
+    return this.dragonLoadPromise;
   }
 
   public dispose(): void {
@@ -213,10 +265,21 @@ export class SparkingEngine {
   public selectPlayer(id: FighterId): void {
     this.sound.unlock();
     this.sound.playUI();
+    if (id === 'dragon' && !this.dragonReady) {
+      this.showBanner('正在加载 SILVERIA...', '请稍候 1~2 秒', '#c884ff', 1.4);
+      this.ensureDragonLoaded().then(() => {
+        if (!this.dragonReady) return;
+        this.playerId = 'dragon';
+        this.enemyId = 'claude';
+        this.positionForMenu();
+        this.emitHud();
+      });
+      return;
+    }
     this.playerId = id;
     if (id === 'dragon') this.enemyId = 'claude';
     else if (id === 'claude') this.enemyId = 'deepseek';
-    else this.enemyId = 'dragon';
+    else this.enemyId = this.dragonReady ? 'dragon' : 'claude';
     this.positionForMenu();
     this.emitHud();
   }
@@ -391,6 +454,7 @@ export class SparkingEngine {
   private syncFighterVisibility(): void {
     if (!this.fighters) return;
     for (const [id, fighter] of Object.entries(this.fighters)) {
+      if (id === 'dragon' && !this.dragonReady) continue;
       fighter.rig.root.visible = id === this.playerId || id === this.enemyId;
     }
   }

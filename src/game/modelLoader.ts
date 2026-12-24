@@ -338,8 +338,20 @@ function createRiceBowlRig(): RiceBowlRig {
   };
 }
 
-export async function loadFighterRig(profile: FighterProfile): Promise<LoadedFighterRig> {
-  const gltf = await loader.loadAsync(profile.modelUrl);
+export async function loadFighterRig(
+  profile: FighterProfile,
+  onProgress?: (loaded: number, total: number) => void
+): Promise<LoadedFighterRig> {
+  const gltf = await new Promise<Awaited<ReturnType<GLTFLoader['loadAsync']>>>((resolve, reject) => {
+    loader.load(
+      profile.modelUrl,
+      (res) => resolve(res),
+      (evt) => {
+        if (onProgress) onProgress(evt.loaded, evt.total || 0);
+      },
+      (err) => reject(err)
+    );
+  });
   let foundSkinned: THREE.SkinnedMesh | null = null;
   let foundMesh: THREE.Mesh | null = null;
   gltf.scene.traverse((obj) => {

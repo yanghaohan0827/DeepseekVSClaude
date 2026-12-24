@@ -9,3 +9,4 @@ Thumbs.db
 /*.stl
 /20261224*.glb
 public/models/.static/
+public/models/.hd/

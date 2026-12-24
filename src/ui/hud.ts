@@ -53,17 +53,21 @@ export class HudView {
     this.actions = actions;
   }
 
-  public showLoading(pct: number, label: string): void {
+  public showLoading(pct: number, label: string, canRetry = false): void {
     this.root.innerHTML = `
       <div class="loading-screen">
         <div class="title-kicker">SPARKING! AI ARENA</div>
         <h1 class="game-title" style="font-size:clamp(32px,6vw,52px);">AI 电光火石</h1>
-        <div class="loading-sub">${label}</div>
+        <div class="loading-sub" style="text-align:center;max-width:86vw;line-height:1.5;">${label}</div>
         <div class="loading-bar">
           <div class="loading-bar-fill" style="width:${Math.min(100, Math.max(0, pct))}%"></div>
         </div>
+        ${canRetry ? '<button class="bt3-primary-btn" id="btn-retry-load" style="margin-top:8px;">刷新重试</button>' : ''}
       </div>
     `;
+    if (canRetry) {
+      this.root.querySelector('#btn-retry-load')?.addEventListener('click', () => location.reload());
+    }
   }
 
   private detachTitleKey(): void {

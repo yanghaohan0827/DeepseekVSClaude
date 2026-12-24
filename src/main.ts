@@ -43,6 +43,20 @@ const mobile = new MobileControlsView(mobileRoot, {
   onTransform: (mode) => engine.triggerVirtualTransform(mode),
 });
 
+let fatalShown = false;
+function showFatal(msg: string): void {
+  if (fatalShown) return;
+  fatalShown = true;
+  hud.showLoading(0, `加载异常：${msg}（点此刷新重试）`, true);
+}
+
+window.addEventListener('error', (e) => {
+  showFatal(e.message || '未知脚本错误');
+});
+window.addEventListener('unhandledrejection', (e) => {
+  showFatal(e.reason instanceof Error ? e.reason.message : String(e.reason));
+});
+
 engine = new SparkingEngine(gameCanvas, fxCanvas, {
   onHudUpdate: (snap) => {
     hud.render(snap);
@@ -54,5 +68,5 @@ engine = new SparkingEngine(gameCanvas, fxCanvas, {
 
 engine.init().catch((err) => {
   console.error('Failed to initialize game:', err);
-  hud.showLoading(0, `模型加载失败：${err instanceof Error ? err.message : String(err)}`);
+  showFatal(err instanceof Error ? err.message : String(err));
 });
