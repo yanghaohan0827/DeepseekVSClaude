@@ -1,5 +1,6 @@
 import type { FormId } from './data/movesetTypes';
 import type { DeepSeekFormId } from './data/deepseekData';
+import type { KeyBindings, TouchLayout } from './keyBindings';
 
 export type AnyFormId = FormId | DeepSeekFormId;
 export type MobileControlsMode = 'auto' | 'on' | 'off';
@@ -165,6 +166,8 @@ export interface HudSnapshot {
   kiPopupText: string;
   kiPopupKey: number;
   previewForms: Partial<Record<FighterId, AnyFormId>>;
+  keyBindings: KeyBindings;
+  touchLayout: TouchLayout;
 }
 
 export interface HudSkillChip {

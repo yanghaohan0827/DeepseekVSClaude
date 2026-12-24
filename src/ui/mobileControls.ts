@@ -1,4 +1,5 @@
 import type { SkillSlot } from '../game/data/movesetTypes';
+import { formatKeyCode } from '../game/keyBindings';
 import type { HudSnapshot } from '../game/types';
 
 export interface MobileControlActions {
@@ -67,6 +68,26 @@ export class MobileControlsView {
       this.mounted = true;
       this.active = true;
     }
+
+    // 实时应用自定义触控大小与透明度
+    const layer = this.root.querySelector('.mc-layer') as HTMLElement | null;
+    if (layer) {
+      layer.style.setProperty('--mc-scale', String(snap.touchLayout.scale));
+      layer.style.setProperty('--mc-opacity', String(snap.touchLayout.opacity));
+    }
+
+    // 动态更新按钮上的按键文字（与自定义键位同步！）
+    const kb = snap.keyBindings;
+    const setBtnLabel = (id: string, actionCode: string, sub: string) => {
+      const el = this.root.querySelector(id);
+      if (el) el.innerHTML = `${formatKeyCode(actionCode)}<small>${sub}</small>`;
+    };
+    setBtnLabel('#mc-btn-j', kb.light, '轻攻');
+    setBtnLabel('#mc-btn-k', kb.heavy, '重击');
+    setBtnLabel('#mc-btn-i', kb.ki, '气弹');
+    setBtnLabel('#mc-btn-o', kb.guard, '防/反');
+    setBtnLabel('#mc-btn-l', kb.charge, '蓄气');
+    setBtnLabel('#mc-btn-t', kb.transform, '变身');
 
     // 同步技能快捷按钮状态（仅变化时更新 DOM 避免打断点击）
     const skillChips = snap.player.skillChips.filter((c) => c.slot && c.slot !== 'transform');
@@ -142,6 +163,15 @@ export class MobileControlsView {
     `;
 
     this.lastSkillSignature = '';
+    // 禁止整个触控层触发浏览器长按菜单/复制气泡
+    const layer = this.root.querySelector('.mc-layer') as HTMLElement | null;
+    if (layer) {
+      layer.addEventListener('contextmenu', (e) => e.preventDefault());
+      layer.addEventListener('selectstart', (e) => e.preventDefault());
+      layer.addEventListener('touchstart', (e) => {
+        if ((e.target as HTMLElement).closest('button, .mc-joystick')) e.preventDefault();
+      }, { passive: false });
+    }
     this.bindJoystick();
     this.bindButtons();
   }

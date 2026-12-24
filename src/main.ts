@@ -1,7 +1,28 @@
 import './style.css';
 import { SparkingEngine } from './game/engine';
+import { enterMobileFullscreen, toggleFullscreen } from './game/keyBindings';
 import { HudView } from './ui/hud';
 import { MobileControlsView } from './ui/mobileControls';
+
+// 彻底禁用手机长按复制气泡、系统上下文菜单、选中与拖拽
+const blockDefault = (e: Event) => {
+  const t = e.target as HTMLElement | null;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) return;
+  e.preventDefault();
+};
+document.addEventListener('contextmenu', blockDefault, { passive: false });
+document.addEventListener('selectstart', blockDefault, { passive: false });
+document.addEventListener('dragstart', blockDefault, { passive: false });
+document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: false });
+
+// 手机端首次点击时自动尝试进入全屏 + 锁定横屏（符合浏览器安全策略的最大化全屏）
+const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+if (isTouchDevice) {
+  const autoFs = () => {
+    enterMobileFullscreen(true);
+  };
+  document.addEventListener('pointerup', autoFs, { once: true });
+}
 
 const gameCanvas = document.getElementById('game-canvas') as HTMLCanvasElement;
 const fxCanvas = document.getElementById('fx-canvas') as HTMLCanvasElement;
@@ -31,6 +52,14 @@ const hud = new HudView(uiRoot, {
   onToggleRicePersona: (enabled) => engine.setRicePersona(enabled),
   onSetMobileControls: (mode) => engine.setMobileControlsMode(mode),
   onSetPaused: (paused) => engine.setPaused(paused),
+  onSetKeyBinding: (action, code) => engine.setKeyBinding(action, code),
+  onResetKeyBindings: () => engine.resetKeyBindings(),
+  onSetTouchLayout: (patch) => engine.setTouchLayout(patch),
+  onResetTouchLayout: () => engine.resetTouchLayout(),
+  onSetSuspendKeys: (s) => engine.setSuspendKeys(s),
+  onToggleFullscreen: () => {
+    toggleFullscreen();
+  },
 });
 
 const mobile = new MobileControlsView(mobileRoot, {

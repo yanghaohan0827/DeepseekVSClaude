@@ -7,6 +7,13 @@ import {
 } from '../game/data/deepseekData';
 import type { FormId } from '../game/data/movesetTypes';
 import {
+  ACTION_LABELS,
+  BINDABLE_ACTIONS,
+  formatKeyCode,
+  type BindableAction,
+  type TouchLayout,
+} from '../game/keyBindings';
+import {
   FIGHTER_PROFILES,
   type AnyFormId,
   type FighterHudState,
@@ -28,6 +35,12 @@ export interface HudActions {
   onToggleRicePersona: (enabled: boolean) => void;
   onSetMobileControls: (mode: MobileControlsMode) => void;
   onSetPaused: (paused: boolean) => void;
+  onSetKeyBinding: (action: BindableAction, code: string) => void;
+  onResetKeyBindings: () => void;
+  onSetTouchLayout: (patch: Partial<TouchLayout>) => void;
+  onResetTouchLayout: () => void;
+  onSetSuspendKeys: (suspend: boolean) => void;
+  onToggleFullscreen: () => void;
 }
 
 const CLAUDE_FORM_ORDER: FormId[] = ['haiku', 'sonnet', 'opus', 'fable'];
@@ -46,6 +59,8 @@ export class HudView {
   private returnToPause = false;
   private pausedOverlayOpen = false;
   private titleKeyHandler: ((e: KeyboardEvent) => void) | null = null;
+  private rebindAction: BindableAction | null = null;
+  private rebindKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private latestSnap: HudSnapshot | null = null;
 
   constructor(root: HTMLElement, actions: HudActions) {
@@ -77,8 +92,18 @@ export class HudView {
     }
   }
 
+  private detachRebindKey(): void {
+    if (this.rebindKeyHandler) {
+      window.removeEventListener('keydown', this.rebindKeyHandler, true);
+      this.rebindKeyHandler = null;
+    }
+    this.rebindAction = null;
+    this.actions.onSetSuspendKeys(false);
+  }
+
   private goPage(page: MenuPage): void {
     this.detachTitleKey();
+    this.detachRebindKey();
     this.menuPage = page;
     this.lastRenderedPage = '';
     if (this.latestSnap) this.render(this.latestSnap);
@@ -595,14 +620,27 @@ export class HudView {
     });
   }
 
-  /** 6) 游戏设置页 */
+  /** 6) 游戏设置页（音效 / 鲸鱼娘皮肤 / 全屏 / 按键自定义 / 手机触控外观） */
   private renderSettingsPage(snap: HudSnapshot): void {
+    const kb = snap.keyBindings;
+    const keyRows = BINDABLE_ACTIONS.map((action) => {
+      const listening = this.rebindAction === action;
+      return `
+        <div class="kb-row">
+          <span class="kb-label">${ACTION_LABELS[action]}</span>
+          <button class="kb-btn ${listening ? 'listening' : ''}" data-action="${action}">
+            ${listening ? '请按新键...' : formatKeyCode(kb[action])}
+          </button>
+        </div>
+      `;
+    }).join('');
+
     this.root.innerHTML = `
       <div class="page-overlay page-sub">
-        <div class="sub-panel narrow">
+        <div class="sub-panel wide">
           <div class="sub-header">
             <button class="back-chip" id="set-back">‹ 返回</button>
-            <h2>游戏设置</h2>
+            <h2>游戏设置 & 按键自定义</h2>
           </div>
 
           <div class="settings-list">
@@ -624,6 +662,14 @@ export class HudView {
 
             <div class="setting-row">
               <div>
+                <div class="st-label">全屏与横屏锁定</div>
+                <div class="st-desc">手机浏览器首次点击自动尝试全屏；添加到主屏幕可享真·无地址栏全屏</div>
+              </div>
+              <button class="toggle-btn on" id="set-fullscreen">⛶ 进入全屏</button>
+            </div>
+
+            <div class="setting-row">
+              <div>
                 <div class="st-label">手机端虚拟摇杆与按键</div>
                 <div class="st-desc">“自动”在触屏或窄屏设备显示；也可在桌面强开预览</div>
               </div>
@@ -633,6 +679,29 @@ export class HudView {
                 <button class="seg-btn ${snap.mobileControlsMode === 'off' ? 'active' : ''}" data-mc="off">隐藏</button>
               </div>
             </div>
+
+            <div class="setting-card">
+              <div class="sc-head">
+                <span class="st-label">手机触控外观（实时生效）</span>
+                <button class="mini-reset" id="set-touch-reset">重置外观</button>
+              </div>
+              <div class="slider-row">
+                <span>按键大小：<b id="val-touch-scale">${Math.round(snap.touchLayout.scale * 100)}%</b></span>
+                <input type="range" id="range-touch-scale" min="0.75" max="1.35" step="0.05" value="${snap.touchLayout.scale}" />
+              </div>
+              <div class="slider-row">
+                <span>透明度：<b id="val-touch-opacity">${Math.round(snap.touchLayout.opacity * 100)}%</b></span>
+                <input type="range" id="range-touch-opacity" min="0.4" max="1.0" step="0.05" value="${snap.touchLayout.opacity}" />
+              </div>
+            </div>
+
+            <div class="setting-card">
+              <div class="sc-head">
+                <span class="st-label">自定义按键映射（同步PC键盘与手机按键标签，冲突自动互换）</span>
+                <button class="mini-reset" id="set-kb-reset">恢复默认键位</button>
+              </div>
+              <div class="kb-grid">${keyRows}</div>
+            </div>
           </div>
         </div>
       </div>
@@ -640,12 +709,72 @@ export class HudView {
 
     this.root.querySelector('#set-back')?.addEventListener('click', () => this.goPage('home'));
     this.root.querySelector('#set-mute')?.addEventListener('click', () => this.actions.onToggleMute());
+    this.root.querySelector('#set-fullscreen')?.addEventListener('click', () => this.actions.onToggleFullscreen());
     this.root.querySelector('#set-rice')?.addEventListener('click', () => {
       this.actions.onToggleRicePersona(!snap.ricePersonaEnabled);
     });
     this.root.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.actions.onSetMobileControls((btn as HTMLElement).dataset.mc as MobileControlsMode);
+      });
+    });
+
+    const scaleInput = this.root.querySelector('#range-touch-scale') as HTMLInputElement | null;
+    if (scaleInput) {
+      scaleInput.addEventListener('input', () => {
+        const val = parseFloat(scaleInput.value);
+        const label = this.root.querySelector('#val-touch-scale');
+        if (label) label.textContent = `${Math.round(val * 100)}%`;
+        this.actions.onSetTouchLayout({ scale: val });
+      });
+    }
+    const opInput = this.root.querySelector('#range-touch-opacity') as HTMLInputElement | null;
+    if (opInput) {
+      opInput.addEventListener('input', () => {
+        const val = parseFloat(opInput.value);
+        const label = this.root.querySelector('#val-touch-opacity');
+        if (label) label.textContent = `${Math.round(val * 100)}%`;
+        this.actions.onSetTouchLayout({ opacity: val });
+      });
+    }
+    this.root.querySelector('#set-touch-reset')?.addEventListener('click', () => {
+      this.actions.onResetTouchLayout();
+      this.lastRenderedPage = '';
+      if (this.latestSnap) this.render(this.latestSnap);
+    });
+
+    this.root.querySelector('#set-kb-reset')?.addEventListener('click', () => {
+      this.detachRebindKey();
+      this.actions.onResetKeyBindings();
+      this.lastRenderedPage = '';
+      if (this.latestSnap) this.render(this.latestSnap);
+    });
+
+    this.root.querySelectorAll('.kb-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const action = (btn as HTMLElement).dataset.action as BindableAction;
+        this.detachRebindKey();
+        this.rebindAction = action;
+        this.actions.onSetSuspendKeys(true);
+        this.renderSettingsPage(this.latestSnap!);
+
+        this.rebindKeyHandler = (e: KeyboardEvent) => {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.code === 'Escape') {
+            this.detachRebindKey();
+            if (this.latestSnap) this.renderSettingsPage(this.latestSnap);
+            return;
+          }
+          const targetAction = this.rebindAction;
+          this.detachRebindKey();
+          if (targetAction) {
+            this.actions.onSetKeyBinding(targetAction, e.code);
+          }
+          this.lastRenderedPage = '';
+          if (this.latestSnap) this.render(this.latestSnap);
+        };
+        window.addEventListener('keydown', this.rebindKeyHandler, true);
       });
     });
   }
@@ -664,6 +793,12 @@ export class HudView {
     this.root.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.classList.toggle('active', (btn as HTMLElement).dataset.mc === snap.mobileControlsMode);
     });
+    if (!this.rebindAction) {
+      this.root.querySelectorAll('.kb-btn').forEach((btn) => {
+        const act = (btn as HTMLElement).dataset.action as BindableAction;
+        if (act) btn.textContent = formatKeyCode(snap.keyBindings[act]);
+      });
+    }
   }
 
   private renderBattleShell(snap: HudSnapshot): void {
@@ -733,10 +868,12 @@ export class HudView {
       <div class="skill-dock desktop-only" id="p-skill-dock"></div>
 
       <div class="hud-actions">
+        <button class="mini-btn" id="btn-fs">⛶</button>
         <button class="mini-btn" id="btn-pause">⏸ 菜单</button>
       </div>
     `;
 
+    this.root.querySelector('#btn-fs')?.addEventListener('click', () => this.actions.onToggleFullscreen());
     this.root.querySelector('#btn-pause')?.addEventListener('click', () => {
       if (this.pausedOverlayOpen) {
         this.closePauseOverlay();

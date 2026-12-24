@@ -11,6 +11,17 @@ import { EffectsManager, type ActiveBeam } from './effects';
 import { Fighter, type FighterInput } from './fighter';
 import { loadFighterRig } from './modelLoader';
 import {
+  DEFAULT_KEY_BINDINGS,
+  DEFAULT_TOUCH_LAYOUT,
+  loadKeyBindings,
+  loadTouchLayout,
+  saveKeyBindings,
+  saveTouchLayout,
+  type BindableAction,
+  type KeyBindings,
+  type TouchLayout,
+} from './keyBindings';
+import {
   FIGHTER_PROFILES,
   type AnyFormId,
   type FighterId,
@@ -95,6 +106,9 @@ export class SparkingEngine {
   // 手机端虚拟输入状态（独立 pointerId 追踪）
   private virtualMove = { forward: 0, right: 0, up: 0 };
   private virtualHolds = { dash: false, charge: false, guard: false };
+  private keyBindings: KeyBindings = loadKeyBindings();
+  private touchLayout: TouchLayout = loadTouchLayout();
+  private suspendKeys = false;
 
   // 经典 Beam Clash 对波状态
   private clashActive = false;
@@ -312,6 +326,44 @@ export class SparkingEngine {
     this.emitHud();
   }
 
+  public setKeyBinding(action: BindableAction, code: string): void {
+    const prevCode = this.keyBindings[action];
+    // 防冲突：若新键已被别的动作占用，则自动互换
+    for (const k of Object.keys(this.keyBindings) as BindableAction[]) {
+      if (k !== action && this.keyBindings[k] === code) {
+        this.keyBindings[k] = prevCode;
+      }
+    }
+    this.keyBindings[action] = code;
+    saveKeyBindings(this.keyBindings);
+    this.sound.playUI();
+    this.emitHud();
+  }
+
+  public resetKeyBindings(): void {
+    this.keyBindings = { ...DEFAULT_KEY_BINDINGS };
+    saveKeyBindings(this.keyBindings);
+    this.sound.playUI();
+    this.emitHud();
+  }
+
+  public setTouchLayout(patch: Partial<TouchLayout>): void {
+    this.touchLayout = { ...this.touchLayout, ...patch };
+    saveTouchLayout(this.touchLayout);
+    this.emitHud();
+  }
+
+  public resetTouchLayout(): void {
+    this.touchLayout = { ...DEFAULT_TOUCH_LAYOUT };
+    saveTouchLayout(this.touchLayout);
+    this.sound.playUI();
+    this.emitHud();
+  }
+
+  public setSuspendKeys(suspend: boolean): void {
+    this.suspendKeys = suspend;
+  }
+
   public setPreviewForm(id: FighterId, form: AnyFormId): void {
     if (!this.fighters) return;
     this.previewForms[id] = form;
@@ -511,7 +563,9 @@ export class SparkingEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
-    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+    if (this.suspendKeys) return;
+    const kb = this.keyBindings;
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) || e.code === kb.up) {
       e.preventDefault();
     }
     this.sound.unlock();
@@ -522,18 +576,25 @@ export class SparkingEngine {
     if (!firstPress) return;
 
     if (this.phase === 'clash') {
-      if (e.code === 'KeyJ' || e.code === 'Space' || e.code === 'KeyK' || e.code === 'KeyI' || e.code === 'KeyL') {
+      if (
+        e.code === kb.light ||
+        e.code === kb.heavy ||
+        e.code === kb.ki ||
+        e.code === kb.charge ||
+        e.code === kb.up ||
+        e.code === 'Space'
+      ) {
         this.registerClashMash();
       }
       return;
     }
 
-    const lHeld = this.keys.has('KeyL');
-    const oHeld = this.keys.has('KeyO');
+    const lHeld = this.keys.has(kb.charge);
+    const oHeld = this.keys.has(kb.guard);
     const upHeld = this.keys.has('KeyW') || this.keys.has('ArrowUp');
     const downHeld = this.keys.has('KeyS') || this.keys.has('ArrowDown');
 
-    if (e.code === 'KeyI') {
+    if (e.code === kb.ki) {
       if (lHeld) {
         this.queued.skillSlot = downHeld ? 'ultimate' : upHeld ? 'blast2_b' : 'blast2_a';
         return;
@@ -547,7 +608,7 @@ export class SparkingEngine {
       return;
     }
 
-    if (e.code === 'KeyO') {
+    if (e.code === kb.guard) {
       if (lHeld) {
         if (downHeld) {
           this.triggerTransformDown(now);
@@ -556,7 +617,7 @@ export class SparkingEngine {
         }
         return;
       }
-      if (this.keys.has('KeyI')) {
+      if (this.keys.has(kb.ki)) {
         this.queued.perception = true;
         return;
       }
@@ -564,17 +625,17 @@ export class SparkingEngine {
       return;
     }
 
-    if (e.code === 'KeyT') {
+    if (e.code === kb.transform) {
       this.triggerTransformDown(now);
       return;
     }
 
-    if (e.code === 'KeyJ') this.queued.attack = true;
-    if (e.code === 'KeyK') {
+    if (e.code === kb.light) this.queued.attack = true;
+    if (e.code === kb.heavy) {
       this.heavyDownAt = now;
       this.queued.heavyPressed = true;
     }
-    if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+    if (e.code === kb.dash || (kb.dash === 'ShiftLeft' && e.code === 'ShiftRight')) {
       this.queued.dashPressed = true;
     }
   };
@@ -592,19 +653,20 @@ export class SparkingEngine {
   }
 
   private handleKeyUp = (e: KeyboardEvent): void => {
+    const kb = this.keyBindings;
     this.keys.delete(e.code);
     const now = performance.now();
-    if (e.code === 'KeyK' && this.heavyDownAt > 0) {
+    if (e.code === kb.heavy && this.heavyDownAt > 0) {
       this.queued.heavyReleased = true;
       this.queued.heavyHoldMs = now - this.heavyDownAt;
       this.heavyDownAt = 0;
     }
-    if (e.code === 'KeyI' && this.blastDownAt > 0) {
+    if (e.code === kb.ki && this.blastDownAt > 0) {
       this.queued.blastReleased = true;
       this.queued.blastHoldMs = now - this.blastDownAt;
       this.blastDownAt = 0;
     }
-    if (e.code === 'KeyT' || e.code === 'KeyO') {
+    if (e.code === kb.transform || e.code === kb.guard) {
       this.transformDownAt = 0;
       this.transformRevertFired = false;
     }
@@ -630,13 +692,14 @@ export class SparkingEngine {
   };
 
   private readPlayerInput(): FighterInput {
+    const kb = this.keyBindings;
     let mf = 0, mr = 0, mu = 0;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) mf += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) mf -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) mr += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) mr -= 1;
-    if (this.keys.has('Space')) mu += 1;
-    if (this.keys.has('KeyC') || this.keys.has('ControlLeft')) mu -= 1;
+    if (this.keys.has(kb.up)) mu += 1;
+    if (this.keys.has(kb.down) || (kb.down === 'KeyC' && this.keys.has('ControlLeft'))) mu -= 1;
 
     // 合并手机端虚拟摇杆与升降
     if (Math.abs(this.virtualMove.forward) > 0.05) mf = this.virtualMove.forward;
@@ -648,31 +711,31 @@ export class SparkingEngine {
       this.transformDownAt > 0 &&
       !this.transformRevertFired &&
       now - this.transformDownAt >= 1000 &&
-      (this.keys.has('KeyT') || (this.keys.has('KeyL') && this.keys.has('KeyO') && mf < 0))
+      (this.keys.has(kb.transform) || (this.keys.has(kb.charge) && this.keys.has(kb.guard) && mf < 0))
     ) {
       this.transformRevertFired = true;
       this.queued.transformAction = 'revert';
     }
 
-    const chargeHeld = this.keys.has('KeyL') || this.virtualHolds.charge;
-    const guardHeld = (this.keys.has('KeyO') || this.virtualHolds.guard) && !chargeHeld;
+    const chargeHeld = this.keys.has(kb.charge) || this.virtualHolds.charge;
+    const guardHeld = (this.keys.has(kb.guard) || this.virtualHolds.guard) && !chargeHeld;
 
     const inp: FighterInput = {
       moveForward: mf,
       moveRight: mr,
       moveUp: mu,
-      dash: this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.virtualHolds.dash,
+      dash: this.keys.has(kb.dash) || (kb.dash === 'ShiftLeft' && this.keys.has('ShiftRight')) || this.virtualHolds.dash,
       dashPressed: this.queued.dashPressed,
       charge: chargeHeld,
       guard: guardHeld,
       guardPressed: this.queued.guardPressed,
       attackPressed: this.queued.attack,
       heavyPressed: this.queued.heavyPressed,
-      heavyHeld: this.keys.has('KeyK'),
+      heavyHeld: this.keys.has(kb.heavy),
       heavyReleased: this.queued.heavyReleased,
       heavyHoldMs: this.queued.heavyHoldMs,
       blastPressed: this.queued.blastPressed,
-      blastHeld: this.keys.has('KeyI') && !chargeHeld && !guardHeld,
+      blastHeld: this.keys.has(kb.ki) && !chargeHeld && !guardHeld,
       blastReleased: this.queued.blastReleased,
       blastHoldMs: this.queued.blastHoldMs,
       perceptionPressed: this.queued.perception,
@@ -2118,6 +2181,8 @@ export class SparkingEngine {
       kiPopupText: this.kiPopupText,
       kiPopupKey: this.kiPopupKey,
       previewForms: { ...this.previewForms },
+      keyBindings: { ...this.keyBindings },
+      touchLayout: { ...this.touchLayout },
     });
   }
 }

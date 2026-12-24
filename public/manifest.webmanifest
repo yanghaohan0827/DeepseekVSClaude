@@ -1,0 +1,9 @@
+{
+  "name": "AI 电光火石：星芒 VS 深海",
+  "short_name": "AI电光火石",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0a1428",
+  "theme_color": "#0a162d",
+  "start_url": "./"
+}
