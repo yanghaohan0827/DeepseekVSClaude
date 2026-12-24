@@ -245,14 +245,24 @@ export class MobileControlsView {
   private bindHold(id: string, onChange: (held: boolean) => void): void {
     const el = this.root.querySelector(id) as HTMLElement | null;
     if (!el) return;
+    let activeId: number | null = null;
     const down = (e: PointerEvent) => {
       e.preventDefault();
+      e.stopPropagation();
+      if (activeId !== null) return;
+      activeId = e.pointerId;
       el.classList.add('pressed');
-      el.setPointerCapture(e.pointerId);
+      try {
+        el.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
       onChange(true);
     };
     const up = (e: PointerEvent) => {
+      if (activeId !== null && e.pointerId !== activeId) return;
       e.preventDefault();
+      activeId = null;
       el.classList.remove('pressed');
       onChange(false);
     };
@@ -282,14 +292,24 @@ export class MobileControlsView {
 
     const jBtn = this.root.querySelector('#mc-btn-j') as HTMLElement | null;
     if (jBtn) {
+      let jPtr: number | null = null;
       jBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
+        e.stopPropagation();
+        if (jPtr !== null) return;
+        jPtr = e.pointerId;
         jBtn.classList.add('pressed');
-        jBtn.setPointerCapture(e.pointerId);
+        try {
+          jBtn.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
         this.attackDownAt = performance.now();
         this.actions.onPress('attack');
       });
-      const jUp = () => {
+      const jUp = (e: PointerEvent) => {
+        if (jPtr !== null && e.pointerId !== jPtr) return;
+        jPtr = null;
         jBtn.classList.remove('pressed');
         const hold = this.attackDownAt ? performance.now() - this.attackDownAt : 0;
         this.attackDownAt = 0;
@@ -301,14 +321,24 @@ export class MobileControlsView {
 
     const iBtn = this.root.querySelector('#mc-btn-i') as HTMLElement | null;
     if (iBtn) {
+      let iPtr: number | null = null;
       iBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
+        e.stopPropagation();
+        if (iPtr !== null) return;
+        iPtr = e.pointerId;
         iBtn.classList.add('pressed');
-        iBtn.setPointerCapture(e.pointerId);
+        try {
+          iBtn.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
         this.blastDownAt = performance.now();
         this.actions.onPress('blast');
       });
-      const iUp = () => {
+      const iUp = (e: PointerEvent) => {
+        if (iPtr !== null && e.pointerId !== iPtr) return;
+        iPtr = null;
         iBtn.classList.remove('pressed');
         const hold = this.blastDownAt ? performance.now() - this.blastDownAt : 0;
         this.blastDownAt = 0;
@@ -320,10 +350,18 @@ export class MobileControlsView {
 
     const pBtn = this.root.querySelector('#mc-btn-p') as HTMLElement | null;
     if (pBtn) {
+      let pPtr: number | null = null;
       pBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
+        e.stopPropagation();
+        if (pPtr !== null) return;
+        pPtr = e.pointerId;
         pBtn.classList.add('pressed');
-        pBtn.setPointerCapture(e.pointerId);
+        try {
+          pBtn.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
         this.transformDownAt = performance.now();
         this.transformLongFired = false;
         this.transformTimer = window.setTimeout(() => {
@@ -331,7 +369,9 @@ export class MobileControlsView {
           this.actions.onTransform('revert_all');
         }, 550);
       });
-      const pUp = () => {
+      const pUp = (e: PointerEvent) => {
+        if (pPtr !== null && e.pointerId !== pPtr) return;
+        pPtr = null;
         pBtn.classList.remove('pressed');
         if (this.transformTimer) window.clearTimeout(this.transformTimer);
         if (this.transformDownAt && !this.transformLongFired) {

@@ -106,7 +106,10 @@ export class SparkingEngine {
 
   // 手机端虚拟输入状态（独立 pointerId 追踪）
   private virtualMove = { forward: 0, right: 0, up: 0 };
-  private virtualHolds = { dash: false, charge: false, guard: false, attack: false };
+  private virtualHolds = { dash: false, charge: false, guard: false, attack: false, blast: false };
+  private suppressBlastRelease = false;
+  private lastBlastDownAt = 0;
+  private lastGuardDownAt = 0;
   private keyBindings: KeyBindings = loadKeyBindings();
   private touchLayout: TouchLayout = loadTouchLayout();
   private suspendKeys = false;
@@ -403,20 +406,90 @@ export class SparkingEngine {
     this.virtualMove.up = up;
   }
 
+  /** 统一读取当前合并后的垂直/前后方向（键盘 + 手机摇杆，阈值 0.25 容错更跟手） */
+  private getComboDirection(): { upHeld: boolean; downHeld: boolean } {
+    const kbUp = this.keys.has('KeyW') || this.keys.has('ArrowUp');
+    const kbDown = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    const upHeld = kbUp || this.virtualMove.forward > 0.25;
+    const downHeld = kbDown || this.virtualMove.forward < -0.25;
+    return { upHeld, downHeld };
+  }
+
+  /** 判断此刻是否在聚气 O / 防御 U / 气弹 I 按住状态（同时兼容键盘 + 手机触控） */
+  private isChargeHeldNow(): boolean {
+    return this.keys.has(this.keyBindings.charge) || this.virtualHolds.charge;
+  }
+
+  private isGuardHeldNow(): boolean {
+    return this.keys.has(this.keyBindings.guard) || this.virtualHolds.guard;
+  }
+
+  private isBlastHeldNow(): boolean {
+    return this.keys.has(this.keyBindings.ki) || this.virtualHolds.blast;
+  }
+
+  /** 触发 O+I / I+O（含 ↑ / ↓ 方向）必杀技与终极奥义 */
+  private fireBlastCombo(): void {
+    const { upHeld, downHeld } = this.getComboDirection();
+    this.queued.skillSlot = downHeld ? 'ultimate' : upHeld ? 'blast2_b' : 'blast2_a';
+    this.queued.blastPressed = false;
+    this.queued.blastReleased = false;
+    this.suppressBlastRelease = true;
+    this.blastDownAt = 0;
+  }
+
+  /** 触发 O+U / U+O（含 ↑ / ↓ 方向）战术技与变身 */
+  private fireGuardCombo(now: number): void {
+    const { upHeld, downHeld } = this.getComboDirection();
+    if (downHeld) {
+      this.triggerTransformDown(now, false);
+    } else {
+      this.queued.skillSlot = upHeld ? 'blast1_b' : 'blast1_a';
+    }
+    this.queued.guardPressed = false;
+  }
+
   public setVirtualHold(btn: 'dash' | 'charge' | 'guard' | 'attack', held: boolean): void {
     this.sound.unlock();
+    const now = performance.now();
     this.virtualHolds[btn] = held;
     if (held) {
-      if (btn === 'dash') this.queued.dashPressed = true;
-      if (btn === 'guard') this.queued.guardPressed = true;
-      if (btn === 'attack') {
-        this.lightDownAt = performance.now();
+      if (btn === 'dash') {
+        this.queued.dashPressed = true;
+      } else if (btn === 'charge') {
+        // 手机端支持先按 I 再按 O（I+O），以及先按 U 再按 O（U+O）！
+        if (this.isBlastHeldNow() || now - this.lastBlastDownAt <= 280) {
+          this.fireBlastCombo();
+          return;
+        }
+        if (this.isGuardHeldNow() || now - this.lastGuardDownAt <= 220) {
+          this.fireGuardCombo(now);
+          return;
+        }
+      } else if (btn === 'guard') {
+        this.lastGuardDownAt = now;
+        // 手机端支持按住 O 再按 U（O+U / ↑+O+U / ↓+O+U）
+        if (this.isChargeHeldNow()) {
+          this.fireGuardCombo(now);
+          return;
+        }
+        if (this.isBlastHeldNow()) {
+          this.queued.perception = true;
+          this.suppressBlastRelease = true;
+          return;
+        }
+        this.queued.guardPressed = true;
+      } else if (btn === 'attack') {
+        this.lightDownAt = now;
         this.lightChargeFired = false;
       }
     } else if (btn === 'attack' && this.lightDownAt > 0) {
       this.queued.attackReleased = true;
-      this.queued.attackHoldMs = performance.now() - this.lightDownAt;
+      this.queued.attackHoldMs = now - this.lightDownAt;
       this.lightDownAt = 0;
+    } else if (btn === 'guard') {
+      this.transformDownAt = 0;
+      this.transformRevertFired = false;
     }
   }
 
@@ -426,14 +499,31 @@ export class SparkingEngine {
       return;
     }
     this.sound.unlock();
+    const now = performance.now();
     if (btn === 'attack') {
       this.queued.attack = true;
-      this.lightDownAt = performance.now();
+      this.lightDownAt = now;
       this.lightChargeFired = false;
       this.virtualHolds.attack = true;
     }
     if (btn === 'heavy') this.queued.heavyPressed = true;
-    if (btn === 'blast') this.queued.blastPressed = true;
+    if (btn === 'blast') {
+      this.virtualHolds.blast = true;
+      this.lastBlastDownAt = now;
+      this.suppressBlastRelease = false;
+      // 手机端支持按住 O 再按 I（O+I / ↑+O+I / ↓+O+I）！
+      if (this.isChargeHeldNow()) {
+        this.fireBlastCombo();
+        return;
+      }
+      if (this.isGuardHeldNow()) {
+        this.queued.perception = true;
+        this.suppressBlastRelease = true;
+        return;
+      }
+      this.blastDownAt = now;
+      this.queued.blastPressed = true;
+    }
     if (btn === 'perception') this.queued.perception = true;
   }
 
@@ -450,6 +540,12 @@ export class SparkingEngine {
       this.queued.heavyReleased = true;
       this.queued.heavyHoldMs = holdMs;
     } else {
+      this.virtualHolds.blast = false;
+      this.blastDownAt = 0;
+      if (this.suppressBlastRelease) {
+        this.suppressBlastRelease = false;
+        return;
+      }
       this.queued.blastReleased = true;
       this.queued.blastHoldMs = holdMs;
     }
@@ -621,18 +717,20 @@ export class SparkingEngine {
       return;
     }
 
-    const chargeHeld = this.keys.has(kb.charge);
-    const guardHeld = this.keys.has(kb.guard);
-    const upHeld = this.keys.has('KeyW') || this.keys.has('ArrowUp');
-    const downHeld = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    const chargeHeld = this.isChargeHeldNow();
+    const guardHeld = this.isGuardHeldNow();
+    const { downHeld } = this.getComboDirection();
 
     if (e.code === kb.ki) {
+      this.lastBlastDownAt = now;
+      this.suppressBlastRelease = false;
       if (chargeHeld) {
-        this.queued.skillSlot = downHeld ? 'ultimate' : upHeld ? 'blast2_b' : 'blast2_a';
+        this.fireBlastCombo();
         return;
       }
       if (guardHeld) {
         this.queued.perception = true;
+        this.suppressBlastRelease = true;
         return;
       }
       this.blastDownAt = now;
@@ -640,17 +738,28 @@ export class SparkingEngine {
       return;
     }
 
-    if (e.code === kb.guard) {
-      if (chargeHeld) {
-        if (downHeld) {
-          this.triggerTransformDown(now, false);
-        } else {
-          this.queued.skillSlot = upHeld ? 'blast1_b' : 'blast1_a';
-        }
+    if (e.code === kb.charge) {
+      // PC 端同样支持先按 I 再按 O（I+O）以及先按 U 再按 O（U+O）！
+      if (this.isBlastHeldNow() || now - this.lastBlastDownAt <= 220) {
+        this.fireBlastCombo();
         return;
       }
-      if (this.keys.has(kb.ki)) {
+      if (guardHeld || now - this.lastGuardDownAt <= 200) {
+        this.fireGuardCombo(now);
+        return;
+      }
+      return;
+    }
+
+    if (e.code === kb.guard) {
+      this.lastGuardDownAt = now;
+      if (chargeHeld) {
+        this.fireGuardCombo(now);
+        return;
+      }
+      if (this.isBlastHeldNow()) {
         this.queued.perception = true;
+        this.suppressBlastRelease = true;
         return;
       }
       this.queued.guardPressed = true;
@@ -704,9 +813,14 @@ export class SparkingEngine {
       this.lightChargeFired = false;
     }
     if (e.code === kb.ki && this.blastDownAt > 0) {
-      this.queued.blastReleased = true;
-      this.queued.blastHoldMs = now - this.blastDownAt;
+      const holdMs = now - this.blastDownAt;
       this.blastDownAt = 0;
+      if (this.suppressBlastRelease) {
+        this.suppressBlastRelease = false;
+      } else {
+        this.queued.blastReleased = true;
+        this.queued.blastHoldMs = holdMs;
+      }
     }
     if (e.code === kb.transform || e.code === kb.guard) {
       this.transformDownAt = 0;
@@ -787,7 +901,7 @@ export class SparkingEngine {
       heavyReleased: this.queued.heavyReleased,
       heavyHoldMs: this.queued.heavyHoldMs,
       blastPressed: this.queued.blastPressed,
-      blastHeld: this.keys.has(kb.ki) && !chargeHeld && !guardHeld,
+      blastHeld: (this.keys.has(kb.ki) || this.virtualHolds.blast) && !chargeHeld && !guardHeld,
       blastReleased: this.queued.blastReleased,
       blastHoldMs: this.queued.blastHoldMs,
       perceptionPressed: this.queued.perception,
