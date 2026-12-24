@@ -114,7 +114,7 @@ export class MobileControlsView {
     const editor = this.root.querySelector('#mc-editor') as HTMLElement;
     const applyItemScale = () => {
       editor.style.setProperty('--ed-scale', String(layout.scale));
-      editor.style.setProperty('--ed-opacity', String(Math.max(0.65, layout.opacity)));
+      editor.style.setProperty('--ed-opacity', String(layout.opacity));
     };
     applyItemScale();
 
@@ -222,7 +222,7 @@ export class MobileControlsView {
       layer.style.setProperty('--mc-gap', `${tl.gap ?? 8}px`);
     }
 
-    // 应用独立自定义按键位置（如果有保存坐标则精确定位，否则维持默认舒适布局）
+    // 应用独立自定义按键位置（保证 .mc-left/.mc-right 无 transform，custom-pos 1:1 精确对齐全屏百分比！）
     const applyPos = (selector: string, id: TouchButtonId, isScaledBtn = true) => {
       const el = this.root.querySelector(selector) as HTMLElement | null;
       if (!el) return;
@@ -242,13 +242,13 @@ export class MobileControlsView {
         el.style.top = '';
         el.style.right = '';
         el.style.bottom = '';
-        if (id !== 'stick') el.style.transform = '';
+        el.style.transform = '';
       }
     };
-    applyPos('#mc-stick', 'stick', false);
+    applyPos('#mc-stick', 'stick', true);
     applyPos('#mc-up', 'up', true);
     applyPos('#mc-down', 'down', true);
-    applyPos('#mc-skills', 'skills', false);
+    applyPos('#mc-skills', 'skills', true);
     applyPos('#mc-btn-u', 'u', true);
     applyPos('#mc-btn-i', 'i', true);
     applyPos('#mc-btn-o', 'o', true);

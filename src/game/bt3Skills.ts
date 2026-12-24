@@ -183,7 +183,7 @@ export function tryCastClaudeSkill(
               speed: 44,
               radius: 0.72,
               life: 3.0,
-              homingDegPerSec: 140,
+              homingDegPerSec: 72,
               causesHitstun: true,
               chipRatio: 0.3,
               isSkill: true,
@@ -240,7 +240,7 @@ export function tryCastClaudeSkill(
             speed: 52,
             radius: 0.55,
             life: 2.5,
-            homingDegPerSec: 120,
+            homingDegPerSec: 65,
             causesHitstun: false,
             chipRatio: 0.25,
             isSkill: true,
@@ -457,6 +457,12 @@ function fireBeamSkill(self: Fighter, foe: Fighter, skill: SkillDef, host: Skill
     const origin = self.chestPos.clone().addScaledVector(dir, 1.3);
     const totalDmg = (skill.hit?.totalDamage ?? 180) * self.getProration(true);
     const width = skill.id === 'HAIKU_B2_RAY' ? 0.58 : skill.id === 'OPUS_B2_CANNON' ? 1.65 : 1.05;
+    // 发射前先清理可能残留的旧光束引用，防止异常重叠留存
+    if (self.activeBeamRef) {
+      host.effects.removeBeam(self.activeBeamRef as ActiveBeam);
+      self.activeBeamRef = null;
+      host.setBeamRef(isPlayer, null);
+    }
     const beam = host.effects.spawnBeam(self.profile.id, origin, dir, colors.core, colors.outer, isUlt, {
       width,
       damagePerSec: totalDmg / Math.max(0.6, fireDur * 0.75),
@@ -483,7 +489,7 @@ function fireBeamSkill(self: Fighter, foe: Fighter, skill: SkillDef, host: Skill
             speed: 62,
             radius: 0.9,
             life: 1.8,
-            homingDegPerSec: 120,
+            homingDegPerSec: 65,
             pierce: true,
             causesHitstun: true,
             perceptionDeflectable: false,

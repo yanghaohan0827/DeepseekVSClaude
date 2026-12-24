@@ -1552,7 +1552,7 @@ export class SparkingEngine {
           const dir = attacker.chestPos.clone().sub(defender.chestPos).normalize();
           this.effects.spawnKiBlast(defender.profile.id, defender.chestPos.clone().addScaledVector(dir, 1.3), dir, defColors.outer, defColors.core, 28, {
             speed: 55,
-            homingDegPerSec: 80,
+            homingDegPerSec: 52,
             causesHitstun: true,
           });
           this.sound.playGuard();
@@ -1884,7 +1884,7 @@ export class SparkingEngine {
               const bDir = foe.chestPos.clone().sub(self.chestPos).normalize();
               this.effects.spawnKiBlast(self.profile.id, self.chestPos.clone().addScaledVector(bDir, 1.2), bDir, '#ffc93c', '#ffffff', 8, {
                 speed: 55,
-                homingDegPerSec: 110,
+                homingDegPerSec: 58,
               });
             }
 
@@ -2708,7 +2708,7 @@ export class SparkingEngine {
           {
             speed: spd,
             radius: rad,
-            homingDegPerSec: spec?.homingDegPerSec ?? (isCharged ? 65 : 45),
+            homingDegPerSec: Math.min(58, spec?.homingDegPerSec ?? (isCharged ? 45 : 32)),
             pierce: spec?.pierce ?? false,
             causesHitstun: isCharged || Boolean(spec?.causesHitstun),
           }
@@ -3281,11 +3281,28 @@ export class SparkingEngine {
         proj.mesh.rotation.x += dt * 1.4;
       }
 
-      // 追踪转向
+      // 公平可控的气弹追踪（真正按角度/秒限速 + 超过前向锥角立即停止追踪，绝不 180° 掉头锁死！）
       if (proj.homingDegPerSec > 0 && attacker.blindTimer <= 0) {
-        const desired = target.chestPos.clone().sub(proj.pos).normalize();
-        const turnRate = Math.min(1, dt * (proj.homingDegPerSec / 32));
-        proj.vel.lerp(desired.multiplyScalar(proj.speed), turnRate);
+        const toTarget = target.chestPos.clone().sub(proj.pos);
+        const dist = toTarget.length();
+        if (dist > 0.5 && proj.vel.lengthSq() > 0.1) {
+          const curDir = proj.vel.clone().normalize();
+          const desiredDir = toTarget.divideScalar(dist);
+          const forwardDot = curDir.dot(desiredDir);
+          if (forwardDot > 0.35) {
+            const angle = Math.acos(Math.min(1, Math.max(-1, forwardDot)));
+            const effDegPerSec = Math.min(72, proj.homingDegPerSec * 0.58);
+            const maxStep = THREE.MathUtils.degToRad(effDegPerSec) * dt;
+            if (angle > 0.001) {
+              const t = Math.min(1, maxStep / angle);
+              curDir.lerp(desiredDir, t).normalize();
+              proj.vel.copy(curDir.multiplyScalar(proj.speed));
+            }
+          } else {
+            // 已经掠过对手侧翼/身后 => 停止追踪，玩家闪避成功！
+            proj.homingDegPerSec = 0;
+          }
+        }
       }
 
       const hitDist = proj.isEnergyBall ? proj.radius + 1.4 : proj.radius + 1.2;
@@ -3480,6 +3497,18 @@ export class SparkingEngine {
     for (const beam of [...this.effects.beams]) {
       const caster = beam.owner === p.profile.id ? p : e;
       const target = beam.owner === p.profile.id ? e : p;
+      // 兜底防留存：施法者一旦脱离发射/对拼状态或光束超时，立即销毁光束并停音！
+      if (
+        beam.life <= 0 ||
+        (caster.state !== 'super_fire' && caster.state !== 'ult_fire' && caster.state !== 'clash')
+      ) {
+        this.effects.removeBeam(beam);
+        if (caster === p && this.playerBeam === beam) this.playerBeam = null;
+        if (caster === e && this.enemyBeam === beam) this.enemyBeam = null;
+        if (caster.activeBeamRef === beam) caster.activeBeamRef = null;
+        if (this.effects.beams.length === 0) this.sound.stopBeam();
+        continue;
+      }
 
       beam.origin.copy(caster.chestPos).addScaledVector(beam.dir, 1.3);
       beam.length = Math.min(beam.maxLength, beam.length + dt * 115);

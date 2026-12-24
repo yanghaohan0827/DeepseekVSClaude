@@ -1986,6 +1986,12 @@ html, body, #app {
   position: fixed !important;
   margin: 0 !important;
   z-index: 38;
+  transform-origin: center center !important;
+}
+
+.mc-btn:not(.custom-pos).pressed,
+.mc-mini:not(.custom-pos).pressed {
+  transform: scale(calc(var(--mc-scale, 1) * 0.9));
 }
 
 .mc-btn.custom-pos.pressed,
@@ -2108,17 +2114,36 @@ textarea {
   user-select: auto !important;
 }
 
-/* ====== 触控层缩放与透明度自定义 ====== */
+/* ====== 触控层缩放与透明度自定义 ======
+ * 严禁给 .mc-left / .mc-right 加 transform，否则会导致内部 position:fixed(.custom-pos)
+ * 错误锚定在小容器内且被二次缩放！改为仅对末端控件独立应用 --mc-scale。 */
 .mc-layer {
   opacity: var(--mc-opacity, 0.85);
 }
 
-.mc-left {
+.mc-left,
+.mc-right {
+  transform: none !important;
+  backdrop-filter: none !important;
+  filter: none !important;
+}
+
+.mc-joystick:not(.custom-pos) {
   transform: scale(var(--mc-scale, 1));
   transform-origin: left bottom;
 }
 
-.mc-right {
+.mc-pad {
+  transform: none;
+}
+
+.mc-btn:not(.custom-pos),
+.mc-mini:not(.custom-pos) {
+  transform: scale(var(--mc-scale, 1));
+  transform-origin: center center;
+}
+
+.mc-skills:not(.custom-pos) {
   transform: scale(var(--mc-scale, 1));
   transform-origin: right bottom;
 }
@@ -3137,15 +3162,15 @@ input[type='range']::-webkit-slider-thumb {
 }
 
 .mc-ed-item.ed-stick {
-  width: 108px;
-  height: 108px;
+  width: 118px;
+  height: 118px;
   border-radius: 50%;
   font-size: 13px;
 }
 
 .mc-ed-item.ed-btn {
-  width: 54px;
-  height: 54px;
+  width: 56px;
+  height: 56px;
   border-radius: 50%;
 }
 
@@ -3154,7 +3179,7 @@ input[type='range']::-webkit-slider-thumb {
 .mc-ed-item.ed-btn.ed-l { border-color: #ffd85b; }
 
 .mc-ed-item.ed-mini {
-  min-width: 52px;
+  min-width: 48px;
   height: 36px;
   padding: 0 8px;
   border-radius: 10px;

@@ -608,12 +608,16 @@ export class EffectsManager {
       }
     }
 
-    // 更新光束 shader 时间与剩余时长
-    for (const b of this.beams) {
+    // 更新光束 shader 时间与剩余时长（到期强制清理，绝不异常留存！）
+    for (let i = this.beams.length - 1; i >= 0; i--) {
+      const b = this.beams[i];
       b.coreMat.uniforms.uTime.value = elapsed;
       b.outerMat.uniforms.uTime.value = elapsed;
       b.hitCooldown = Math.max(0, b.hitCooldown - dt);
-      b.life = Math.max(0, b.life - dt);
+      b.life -= dt;
+      if (b.life <= 0) {
+        this.removeBeam(b);
+      }
     }
 
     // 更新瞬时爆发特效

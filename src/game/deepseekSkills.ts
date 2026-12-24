@@ -155,7 +155,7 @@ export function tryCastDeepSeekSkill(
             speed: 44,
             radius: 0.58,
             life: 2.8,
-            homingDegPerSec: 155,
+            homingDegPerSec: 75,
             causesHitstun: true,
             chipRatio: skill.damage.chipRatio,
             isSkill: true,
