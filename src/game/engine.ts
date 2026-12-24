@@ -27,6 +27,7 @@ import {
   FIGHTER_PROFILES,
   MAP_PROFILES,
   type AiPersonality,
+  type AiTier,
   type AnyFormId,
   type AudioSettings,
   type BattleStats,
@@ -37,6 +38,7 @@ import {
   type HudSnapshot,
   type MapId,
   type MobileControlsMode,
+  type SpectatorCamMode,
   type TrainingSandbox,
 } from './types';
 
@@ -73,6 +75,10 @@ export class SparkingEngine {
   private effects: EffectsManager;
   private sound = new SoundEngine();
   private ai = new FighterAI();
+  private playerAi = new FighterAI();
+  private aiVsAiTier: AiTier = 'super_ai';
+  private spectatorCamMode: SpectatorCamMode = 'broadcast';
+  private spectatorSpeed = 1.0;
 
   private fighters: Record<FighterId, Fighter> | null = null;
   private playerId: FighterId = 'claude';
@@ -375,6 +381,46 @@ export class SparkingEngine {
     else if (id === 'claude') this.enemyId = 'deepseek';
     else this.enemyId = this.dragonReady ? 'dragon' : 'claude';
     this.positionForMenu();
+    this.emitHud();
+  }
+
+  public selectEnemy(id: FighterId): void {
+    this.sound.unlock();
+    this.sound.playUI();
+    if (id === 'dragon' && !this.dragonReady) {
+      this.showBanner('正在加载 SILVERIA...', '请稍候 1~2 秒', '#c884ff', 1.4);
+      this.ensureDragonLoaded().then(() => {
+        if (!this.dragonReady) return;
+        this.enemyId = 'dragon';
+        if (this.playerId === 'dragon') this.playerId = 'claude';
+        this.positionForMenu();
+        this.emitHud();
+      });
+      return;
+    }
+    this.enemyId = id;
+    if (this.enemyId === this.playerId) {
+      this.playerId = id === 'claude' ? 'deepseek' : 'claude';
+    }
+    this.positionForMenu();
+    this.emitHud();
+  }
+
+  public setAiVsAiTier(tier: AiTier): void {
+    this.aiVsAiTier = tier;
+    this.sound.playUI();
+    this.emitHud();
+  }
+
+  public setSpectatorCamMode(mode: SpectatorCamMode): void {
+    this.spectatorCamMode = mode;
+    this.sound.playUI();
+    this.emitHud();
+  }
+
+  public setSpectatorSpeed(spd: number): void {
+    this.spectatorSpeed = spd;
+    this.sound.playUI();
     this.emitHud();
   }
 
@@ -873,9 +919,19 @@ export class SparkingEngine {
     if (!firstPress) return;
 
     if (this.phase === 'clash') {
-      // 统一狂按 J / I / O 对拼！
-      if (e.code === kb.light || e.code === kb.ki || e.code === kb.charge) {
+      // 观战模式禁止玩家介入拼波；其余模式统一狂按 J / I / O 对拼！
+      if (this.mode !== 'ai_vs_ai' && (e.code === kb.light || e.code === kb.ki || e.code === kb.charge)) {
         this.registerClashMash();
+      }
+      return;
+    }
+
+    if (this.mode === 'ai_vs_ai' && (this.phase === 'fight' || this.phase === 'intro')) {
+      if (e.code === 'Tab' || e.code === 'KeyC') {
+        e.preventDefault();
+        const order: SpectatorCamMode[] = ['broadcast', 'follow_p1', 'follow_p2', 'overhead'];
+        const next = order[(order.indexOf(this.spectatorCamMode) + 1) % order.length];
+        this.setSpectatorCamMode(next);
       }
       return;
     }
@@ -1168,7 +1224,12 @@ export class SparkingEngine {
     this.rafId = requestAnimationFrame(this.loop);
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
-    const dt = Math.min(0.05, Math.max(0.001, rawDt));
+    const baseDt = Math.min(0.05, Math.max(0.001, rawDt));
+    const spdMul =
+      this.mode === 'ai_vs_ai' && (this.phase === 'fight' || this.phase === 'clash') && !this.paused
+        ? this.spectatorSpeed
+        : 1.0;
+    const dt = Math.min(0.06, baseDt * spdMul);
     this.elapsed += dt;
 
     if (this.fighters) {
@@ -1249,12 +1310,26 @@ export class SparkingEngine {
       }
     } else if (this.phase === 'fight') {
       this.roundTimer = Math.max(0, this.roundTimer - dt);
-      const pInput = this.readPlayerInput();
+      const isSpectate = this.mode === 'ai_vs_ai';
+      const activeAiTier: GameMode = isSpectate ? this.aiVsAiTier : this.mode;
+      const pInput = isSpectate
+        ? this.playerAi.computeInput(
+            p,
+            e,
+            dt,
+            activeAiTier,
+            'aggressive',
+            this.effects.projectiles,
+            this.arena.destructibles,
+            this.arena.pickups,
+            this.aiPersonality
+          )
+        : this.readPlayerInput();
       const eInput = this.ai.computeInput(
         e,
         p,
         dt,
-        this.mode,
+        activeAiTier,
         this.trainingSandbox.aiPreset,
         this.effects.projectiles,
         this.arena.destructibles,
@@ -3624,16 +3699,30 @@ export class SparkingEngine {
     const eCol = e.getThemeColors();
     this.clashTimer -= dt;
 
-    // AI 根据难度自动顶波/拼拳（super_ai 模拟人类极限高频连打手速，零作弊倍率！）
-    const aiPush =
-      this.mode === 'super_ai'
-        ? 0.36
-        : this.mode === 'hard'
-          ? 0.23
-          : this.mode === 'easy'
-            ? 0.09
-            : 0.14;
-    this.clashProgress = Math.max(0.02, this.clashProgress - aiPush * dt);
+    // AI 根据难度自动顶波/拼拳；观战模式双方 AI 实时角力博弈！
+    if (this.mode === 'ai_vs_ai') {
+      const base =
+        this.aiVsAiTier === 'super_ai'
+          ? 0.34
+          : this.aiVsAiTier === 'hard'
+            ? 0.24
+            : this.aiVsAiTier === 'easy'
+              ? 0.1
+              : 0.16;
+      const pPush = base * (0.65 + Math.random() * 0.72);
+      const ePush = base * (0.65 + Math.random() * 0.72);
+      this.clashProgress = Math.min(0.96, Math.max(0.04, this.clashProgress + (pPush - ePush) * dt * 1.45));
+    } else {
+      const aiPush =
+        this.mode === 'super_ai'
+          ? 0.36
+          : this.mode === 'hard'
+            ? 0.23
+            : this.mode === 'easy'
+              ? 0.09
+              : 0.14;
+      this.clashProgress = Math.max(0.02, this.clashProgress - aiPush * dt);
+    }
 
     const pOrigin = p.chestPos.clone().addScaledVector(p.forward, 1.3);
     const eOrigin = e.chestPos.clone().addScaledVector(e.forward, 1.3);
@@ -3903,6 +3992,63 @@ export class SparkingEngine {
       return;
     }
 
+    // AI vs AI 观战模式：四视角自由切换（导播自动广角 / 锁定 1P / 锁定 2P / 高空上帝俯瞰！）
+    if (this.mode === 'ai_vs_ai') {
+      const camMode = this.spectatorCamMode;
+      if (camMode === 'overhead') {
+        const mid = p.chestPos.clone().lerp(e.chestPos, 0.5);
+        const dist = Math.max(6, p.pos.distanceTo(e.pos));
+        const ang = this.elapsed * 0.14;
+        const desiredCam = mid
+          .clone()
+          .add(new THREE.Vector3(Math.sin(ang) * (18 + dist * 0.4), 26 + dist * 0.35, Math.cos(ang) * (18 + dist * 0.4)));
+        const safe = this.arena.clampCameraFromObstacles(mid, desiredCam);
+        this.camPos.lerp(safe, Math.min(1, dt * 4.5));
+        this.camLook.lerp(mid, Math.min(1, dt * 6));
+        this.applyCameraShake();
+        return;
+      }
+      if (camMode === 'follow_p1' || camMode === 'follow_p2') {
+        const focus = camMode === 'follow_p1' ? p : e;
+        const other = camMode === 'follow_p1' ? e : p;
+        const toOther = other.pos.clone().sub(focus.pos).setY(0);
+        const d = Math.max(2, toOther.length());
+        toOther.normalize();
+        const right = new THREE.Vector3(-toOther.z, 0, toOther.x);
+        const followD = THREE.MathUtils.clamp(6.8 + d * 0.16, 6.8, 14.5);
+        const desiredCam = focus.pos
+          .clone()
+          .addScaledVector(toOther, -followD)
+          .addScaledVector(right, 1.9)
+          .add(new THREE.Vector3(0, 3.0 + Math.max(0, (focus.pos.y - other.pos.y) * 0.12), 0));
+        const desiredLook = focus.chestPos.clone().lerp(other.chestPos, 0.62);
+        const safe = this.arena.clampCameraFromObstacles(desiredLook, desiredCam);
+        this.camPos.lerp(safe, Math.min(1, dt * 8));
+        this.camLook.lerp(desiredLook, Math.min(1, dt * 9.5));
+        this.applyCameraShake();
+        return;
+      }
+      // broadcast：电影感导播自动双人构图（随距离自动缩放，微慢环绕漂移）
+      const mid = p.chestPos.clone().lerp(e.chestPos, 0.5);
+      const axis = e.pos.clone().sub(p.pos).setY(0);
+      const d = Math.max(2.5, axis.length());
+      if (axis.lengthSq() < 0.01) axis.set(1, 0, 0);
+      else axis.normalize();
+      const side = new THREE.Vector3(-axis.z, 0, axis.x);
+      const drift = Math.sin(this.elapsed * 0.28) * 0.35;
+      const sideDist = THREE.MathUtils.clamp(7.5 + d * 0.52, 8.2, 22.0);
+      const desiredCam = mid
+        .clone()
+        .addScaledVector(side, sideDist * Math.cos(drift))
+        .addScaledVector(axis, sideDist * Math.sin(drift) * 0.5)
+        .add(new THREE.Vector3(0, 2.8 + Math.min(4.5, d * 0.12), 0));
+      const safe = this.arena.clampCameraFromObstacles(mid, desiredCam);
+      this.camPos.lerp(safe, Math.min(1, dt * 5.5));
+      this.camLook.lerp(mid, Math.min(1, dt * 7.5));
+      this.applyCameraShake();
+      return;
+    }
+
     // 必杀蓄力 / 变身短特写镜头
     if (p.state === 'super_charge' || p.state === 'ult_charge' || p.state === 'transform') {
       const side = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
@@ -4032,6 +4178,9 @@ export class SparkingEngine {
       trainingSandbox: { ...this.trainingSandbox },
       showMobileSkillShortcuts: this.showMobileSkillShortcuts,
       aiPersonality: this.aiPersonality,
+      aiVsAiTier: this.aiVsAiTier,
+      spectatorCamMode: this.spectatorCamMode,
+      spectatorSpeed: this.spectatorSpeed,
       audioSettings: { ...this.sound.audioSettings },
       hasKoReplay: this.koReplayFrames.length >= 2,
       koReplayActive: this.koReplayActive,

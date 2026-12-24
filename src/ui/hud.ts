@@ -21,6 +21,7 @@ import {
   FIGHTER_PROFILES,
   MAP_PROFILES,
   type AiPersonality,
+  type AiTier,
   type AnyFormId,
   type AudioSettings,
   type FighterHudState,
@@ -29,6 +30,7 @@ import {
   type HudSnapshot,
   type MapId,
   type MobileControlsMode,
+  type SpectatorCamMode,
   type TrainingAiPreset,
   type TrainingSandbox,
 } from '../game/types';
@@ -37,7 +39,11 @@ export type MenuPage = 'title' | 'home' | 'mode' | 'select' | 'movelist' | 'reco
 
 export interface HudActions {
   onSelectPlayer: (id: FighterId) => void;
+  onSelectEnemy: (id: FighterId) => void;
   onSelectMode: (mode: GameMode) => void;
+  onSetAiVsAiTier: (tier: AiTier) => void;
+  onSetSpectatorCam: (cam: SpectatorCamMode) => void;
+  onSetSpectatorSpeed: (spd: number) => void;
   onSelectMap: (mapId: MapId) => void;
   onPreviewForm: (id: FighterId, form: AnyFormId) => void;
   onStart: () => void;
@@ -75,6 +81,7 @@ export class HudView {
   private movelistChar: FighterId = 'deepseek';
   private movelistForm: AnyFormId = 'flash';
   private settingsTab: 'basic' | 'display' | 'keys' = 'basic';
+  private spectatePickSlot: 'p1' | 'p2' = 'p1';
   private returnToPause = false;
   private pausedOverlayOpen = false;
   private titleKeyHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -290,6 +297,17 @@ export class HudView {
       });
     }
 
+    // 同步观战模式视角与倍速按钮高亮
+    const specBar = this.root.querySelector('#spectator-bar');
+    if (specBar && snap.mode === 'ai_vs_ai') {
+      specBar.querySelectorAll('.spec-cam-btn').forEach((btn) => {
+        btn.classList.toggle('active', (btn as HTMLElement).dataset.cam === snap.spectatorCamMode);
+      });
+      specBar.querySelectorAll('.spec-spd-btn').forEach((btn) => {
+        btn.classList.toggle('active', Number((btn as HTMLElement).dataset.spd) === snap.spectatorSpeed);
+      });
+    }
+
     // KO 结算面板（含 AI Benchmark 评级报告 + 慢放重播！）
     const koWrap = this.root.querySelector('#ko-wrap') as HTMLElement | null;
     if (koWrap) {
@@ -405,18 +423,23 @@ export class HudView {
               <span class="mi-text"><strong>自由练习</strong><small>木桩测试 · 自动回珠</small></span>
               <span class="mi-arrow">›</span>
             </button>
-            <button class="bt3-menu-item" id="nav-movelist">
+            <button class="bt3-menu-item" id="nav-spectate">
               <span class="mi-idx">03</span>
+              <span class="mi-text"><strong>观战模式</strong><small>AI vs AI · 导播切镜</small></span>
+              <span class="mi-arrow">›</span>
+            </button>
+            <button class="bt3-menu-item" id="nav-movelist">
+              <span class="mi-idx">04</span>
               <span class="mi-text"><strong>招式图鉴</strong><small>连段派生 · 技能表</small></span>
               <span class="mi-arrow">›</span>
             </button>
             <button class="bt3-menu-item" id="nav-records">
-              <span class="mi-idx">04</span>
+              <span class="mi-idx">05</span>
               <span class="mi-text"><strong>战绩榜单</strong><small>胜率统计 · 历史战绩</small></span>
               <span class="mi-arrow">›</span>
             </button>
             <button class="bt3-menu-item" id="nav-settings">
-              <span class="mi-idx">05</span>
+              <span class="mi-idx">06</span>
               <span class="mi-text"><strong>游戏设置</strong><small>BGM/音效 · 鲸鱼娘 · 触控</small></span>
               <span class="mi-arrow">›</span>
             </button>
@@ -437,6 +460,11 @@ export class HudView {
     });
     this.root.querySelector('#nav-training')?.addEventListener('click', () => {
       this.actions.onSelectMode('training');
+      this.goPage('select');
+    });
+    this.root.querySelector('#nav-spectate')?.addEventListener('click', () => {
+      this.spectatePickSlot = 'p1';
+      this.actions.onSelectMode('ai_vs_ai');
       this.goPage('select');
     });
     this.root.querySelector('#nav-movelist')?.addEventListener('click', () => {
@@ -480,6 +508,11 @@ export class HudView {
               <div class="mc-title">🔥 满血超级 AI</div>
               <div class="mc-desc">同血同气零隐藏倍率，帧级弹道预测/极限弹反/完美博弈</div>
             </button>
+            <button class="mode-card spectate ${snap.mode === 'ai_vs_ai' ? 'active' : ''}" data-mode="ai_vs_ai">
+              <div class="mc-tag">SPECTATE · AI vs AI</div>
+              <div class="mc-title">👁 观战模式</div>
+              <div class="mc-desc">双 AI 自主巅峰对决，自由切换导播/1P/2P/俯瞰视角与倍速</div>
+            </button>
           </div>
 
           <div class="sub-footer">
@@ -507,13 +540,15 @@ export class HudView {
     const modeLabel =
       snap.mode === 'training'
         ? '自由练习'
-        : snap.mode === 'easy'
-          ? '新兵 AI'
-          : snap.mode === 'hard'
-            ? '宗师 AI'
-            : snap.mode === 'super_ai'
-              ? '🔥 超级 AI'
-              : '标准 AI';
+        : snap.mode === 'ai_vs_ai'
+          ? '👁 AI vs AI 观战'
+          : snap.mode === 'easy'
+            ? '新兵 AI'
+            : snap.mode === 'hard'
+              ? '宗师 AI'
+              : snap.mode === 'super_ai'
+                ? '🔥 超级 AI'
+                : '标准 AI';
 
     const formTabs = (id: FighterId): string => {
       if (id === 'deepseek') {
@@ -563,21 +598,34 @@ export class HudView {
         </div>
 
         <div class="sel-sides">
-          <div class="sel-card left ${snap.playerId}" id="sel-p1-card">
-            <div class="sc-tag">1P · PLAYER</div>
+          <div class="sel-card left ${snap.playerId} ${snap.mode === 'ai_vs_ai' && this.spectatePickSlot === 'p1' ? 'pick-active' : ''}" id="sel-p1-card">
+            <div class="sc-tag">${snap.mode === 'ai_vs_ai' ? '1P · AI（点击切换选择）' : '1P · PLAYER'}</div>
             <div class="sc-name">${pProf.name}</div>
             <div class="sc-title">${pProf.title}</div>
             <div class="sc-forms">${formTabs(snap.playerId)}</div>
           </div>
 
-          <div class="sel-card right ${snap.enemyId}" id="sel-cpu-card">
-            <div class="sc-tag">${snap.mode === 'training' ? '木桩 · DUMMY' : '2P · CPU'}</div>
+          <div class="sel-card right ${snap.enemyId} ${snap.mode === 'ai_vs_ai' && this.spectatePickSlot === 'p2' ? 'pick-active' : ''}" id="sel-cpu-card">
+            <div class="sc-tag">${snap.mode === 'training' ? '木桩 · DUMMY' : snap.mode === 'ai_vs_ai' ? '2P · AI（点击切换选择）' : '2P · CPU'}</div>
             <div class="sc-name">${eProf.name}</div>
             <div class="sc-title">${eProf.title}</div>
           </div>
         </div>
 
         <div class="sel-bottom">
+          ${
+            snap.mode === 'ai_vs_ai'
+              ? `<div class="personality-row">
+                  <span class="pers-label">双方 AI 强度</span>
+                  ${(['easy', 'pve', 'hard', 'super_ai'] as AiTier[])
+                    .map((t) => {
+                      const lbl = t === 'easy' ? '新兵' : t === 'pve' ? '标准' : t === 'hard' ? '宗师' : '🔥 超级AI';
+                      return `<button class="pers-pill tier-pill ${snap.aiVsAiTier === t ? 'active' : ''}" data-tier="${t}">${lbl}</button>`;
+                    })
+                    .join('')}
+                </div>`
+              : ''
+          }
           ${
             snap.mode !== 'training'
               ? `<div class="personality-row">
@@ -600,7 +648,7 @@ export class HudView {
               .join('')}
           </div>
           <div class="roster-row">${rosterHtml}</div>
-          <button class="bt3-primary-btn start-big" id="btn-start">▶ 确认出战</button>
+          <button class="bt3-primary-btn start-big" id="btn-start">${snap.mode === 'ai_vs_ai' ? '👁 开始观战' : '▶ 确认出战'}</button>
         </div>
       </div>
     `;
@@ -613,9 +661,34 @@ export class HudView {
       this.movelistForm = snap.playerId === 'deepseek' ? (snap.previewForms.deepseek ?? 'flash') : (snap.previewForms.claude ?? 'haiku');
       this.goPage('movelist');
     });
+    this.root.querySelector('#sel-p1-card')?.addEventListener('click', () => {
+      if (snap.mode === 'ai_vs_ai') {
+        this.spectatePickSlot = 'p1';
+        this.lastRenderedPage = '';
+        if (this.latestSnap) this.render(this.latestSnap);
+      }
+    });
+    this.root.querySelector('#sel-cpu-card')?.addEventListener('click', () => {
+      if (snap.mode === 'ai_vs_ai') {
+        this.spectatePickSlot = 'p2';
+        this.lastRenderedPage = '';
+        if (this.latestSnap) this.render(this.latestSnap);
+      }
+    });
+    this.root.querySelectorAll('.tier-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const t = (btn as HTMLElement).dataset.tier as AiTier;
+        this.actions.onSetAiVsAiTier(t);
+        this.root.querySelectorAll('.tier-pill').forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
     for (const id of ids) {
       this.root.querySelector(`#pick-${id}`)?.addEventListener('click', () => {
-        this.actions.onSelectPlayer(id);
+        if (snap.mode === 'ai_vs_ai' && this.spectatePickSlot === 'p2') {
+          this.actions.onSelectEnemy(id);
+        } else {
+          this.actions.onSelectPlayer(id);
+        }
         this.lastRenderedPage = '';
       });
     }
@@ -1205,7 +1278,7 @@ export class HudView {
       <div id="offscreen-arrow" class="offscreen-arrow" style="display:none;"></div>
 
       <div class="hud-top">
-        ${renderFighterBlock('p', pProf, '1P', 'player')}
+        ${renderFighterBlock('p', pProf, snap.mode === 'ai_vs_ai' ? 'AI·1' : '1P', 'player')}
 
         <div class="timer-box">
           <span class="timer-label">TIME</span>
@@ -1213,8 +1286,22 @@ export class HudView {
           <span class="timer-sub" id="hud-destruct">💥 0%</span>
         </div>
 
-        ${renderFighterBlock('e', eProf, snap.mode === 'training' ? '木桩' : 'CPU', 'enemy')}
+        ${renderFighterBlock('e', eProf, snap.mode === 'training' ? '木桩' : snap.mode === 'ai_vs_ai' ? 'AI·2' : 'CPU', 'enemy')}
       </div>
+
+      ${snap.mode === 'ai_vs_ai' ? `
+        <div class="spectator-bar" id="spectator-bar">
+          <span class="spec-tag">👁 观战视角</span>
+          <button class="spec-btn spec-cam-btn ${snap.spectatorCamMode === 'broadcast' ? 'active' : ''}" data-cam="broadcast">导播</button>
+          <button class="spec-btn spec-cam-btn ${snap.spectatorCamMode === 'follow_p1' ? 'active' : ''}" data-cam="follow_p1">1P</button>
+          <button class="spec-btn spec-cam-btn ${snap.spectatorCamMode === 'follow_p2' ? 'active' : ''}" data-cam="follow_p2">2P</button>
+          <button class="spec-btn spec-cam-btn ${snap.spectatorCamMode === 'overhead' ? 'active' : ''}" data-cam="overhead">俯瞰</button>
+          <span class="spec-sep">|</span>
+          <button class="spec-btn spec-spd-btn ${snap.spectatorSpeed === 0.5 ? 'active' : ''}" data-spd="0.5">0.5×</button>
+          <button class="spec-btn spec-spd-btn ${snap.spectatorSpeed === 1 ? 'active' : ''}" data-spd="1">1×</button>
+          <button class="spec-btn spec-spd-btn ${snap.spectatorSpeed === 1.5 ? 'active' : ''}" data-spd="1.5">1.5×</button>
+        </div>
+      ` : ''}
 
       ${snap.mode === 'training' ? `
         <div class="sandbox-bar" id="sandbox-wrap">
@@ -1244,13 +1331,24 @@ export class HudView {
       <div id="ko-wrap"></div>
       <div id="pause-wrap"></div>
 
-      <div class="skill-dock desktop-only" id="p-skill-dock"></div>
+      <div class="skill-dock desktop-only" id="p-skill-dock" style="${snap.mode === 'ai_vs_ai' ? 'display:none;' : ''}"></div>
 
       <div class="hud-actions">
         <button class="mini-btn" id="btn-fs">⛶</button>
         <button class="mini-btn" id="btn-pause">⏸ 菜单</button>
       </div>
     `;
+
+    this.root.querySelectorAll('.spec-cam-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.actions.onSetSpectatorCam((btn as HTMLElement).dataset.cam as SpectatorCamMode);
+      });
+    });
+    this.root.querySelectorAll('.spec-spd-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.actions.onSetSpectatorSpeed(Number((btn as HTMLElement).dataset.spd));
+      });
+    });
 
     this.root.querySelector('#btn-fs')?.addEventListener('click', () => this.actions.onToggleFullscreen());
     this.root.querySelector('#sb-tok')?.addEventListener('click', () => {

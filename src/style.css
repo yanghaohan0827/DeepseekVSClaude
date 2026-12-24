@@ -3226,3 +3226,76 @@ input[type='range']::-webkit-slider-thumb {
   }
 }
 
+/* ====== AI vs AI 观战模式样式 ====== */
+.mode-card.spectate {
+  border-color: rgba(120, 232, 255, 0.45);
+}
+
+.mode-card.spectate .mc-tag {
+  color: #7ee7ff;
+}
+
+.sel-card.pick-active {
+  border-color: #ffd85b !important;
+  box-shadow: 0 0 20px rgba(255, 216, 91, 0.5) !important;
+}
+
+.spectator-bar {
+  position: fixed;
+  bottom: max(14px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(8, 16, 36, 0.78);
+  border: 1px solid rgba(126, 231, 255, 0.42);
+  backdrop-filter: blur(6px);
+  z-index: 32;
+  white-space: nowrap;
+}
+
+.spec-tag {
+  font-size: 11px;
+  font-weight: 800;
+  color: #9beaff;
+  margin-right: 2px;
+}
+
+.spec-sep {
+  color: rgba(255, 255, 255, 0.25);
+  margin: 0 2px;
+}
+
+.spec-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(255, 255, 255, 0.08);
+  color: #dcecff;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.spec-btn.active {
+  border-color: #ffd85b;
+  background: rgba(255, 196, 61, 0.28);
+  color: #fff6c9;
+}
+
+@media (max-height: 520px), (max-width: 960px) and (orientation: landscape) {
+  .spectator-bar {
+    bottom: max(8px, env(safe-area-inset-bottom));
+    padding: 4px 8px;
+    gap: 4px;
+  }
+
+  .spec-btn {
+    padding: 3px 8px;
+    font-size: 10px;
+  }
+}
+

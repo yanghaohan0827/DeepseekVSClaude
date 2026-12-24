@@ -58,7 +58,7 @@ export class MobileControlsView {
   }
 
   private shouldShow(snap: HudSnapshot): boolean {
-    if (this.editing) return false;
+    if (this.editing || snap.mode === 'ai_vs_ai') return false;
     if (snap.phase !== 'fight' && snap.phase !== 'clash' && snap.phase !== 'intro') {
       return false;
     }

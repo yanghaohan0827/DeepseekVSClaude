@@ -132,7 +132,9 @@ export interface TrainingSandbox {
   aiPreset: TrainingAiPreset;
 }
 
-export type GameMode = 'easy' | 'pve' | 'hard' | 'super_ai' | 'training';
+export type GameMode = 'easy' | 'pve' | 'hard' | 'super_ai' | 'training' | 'ai_vs_ai';
+export type AiTier = 'easy' | 'pve' | 'hard' | 'super_ai';
+export type SpectatorCamMode = 'broadcast' | 'follow_p1' | 'follow_p2' | 'overhead';
 
 export type GamePhase = 'menu' | 'intro' | 'fight' | 'clash' | 'ko';
 
@@ -307,6 +309,9 @@ export interface HudSnapshot {
   trainingSandbox: TrainingSandbox;
   showMobileSkillShortcuts: boolean;
   aiPersonality: AiPersonality;
+  aiVsAiTier: AiTier;
+  spectatorCamMode: SpectatorCamMode;
+  spectatorSpeed: number;
   audioSettings: AudioSettings;
   hasKoReplay: boolean;
   koReplayActive: boolean;

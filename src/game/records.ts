@@ -22,6 +22,7 @@ export function createEmptyRecords(): CareerRecords {
       hard: { wins: 0, losses: 0 },
       super_ai: { wins: 0, losses: 0 },
       training: { wins: 0, losses: 0 },
+      ai_vs_ai: { wins: 0, losses: 0 },
     },
     history: [],
   };
@@ -57,7 +58,7 @@ export function recordBattleResult(params: {
   stats: BattleStats;
 }): CareerRecords {
   const cur = loadCareerRecords();
-  if (params.mode === 'training') return cur;
+  if (params.mode === 'training' || params.mode === 'ai_vs_ai') return cur;
 
   cur.totalBattles += 1;
   if (params.won) cur.totalWins += 1;

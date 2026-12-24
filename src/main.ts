@@ -112,7 +112,11 @@ let engine: SparkingEngine;
 
 const hud = new HudView(uiRoot, {
   onSelectPlayer: (id) => engine.selectPlayer(id),
+  onSelectEnemy: (id) => engine.selectEnemy(id),
   onSelectMode: (mode) => engine.selectMode(mode),
+  onSetAiVsAiTier: (t) => engine.setAiVsAiTier(t),
+  onSetSpectatorCam: (c) => engine.setSpectatorCamMode(c),
+  onSetSpectatorSpeed: (s) => engine.setSpectatorSpeed(s),
   onSelectMap: (mapId) => engine.selectMap(mapId),
   onPreviewForm: (id, form) => engine.setPreviewForm(id, form),
   onStart: () => engine.startBattle(),
