@@ -173,6 +173,7 @@ export class SparkingEngine {
   private blastChargeRingTimer = 0;
   private transformDownAt = 0;
   private lastTransformTapAt = 0;
+  private lastDashTapAt = 0;
   private transformRevertFired = false;
   private queued: {
     attack: boolean;
@@ -186,6 +187,7 @@ export class SparkingEngine {
     blastHoldMs: number;
     guardPressed: boolean;
     dashPressed: boolean;
+    grabPressed: boolean;
     perception: boolean;
     skillSlot: SkillSlot | null;
     transformAction: 'next' | 'skip' | 'revert' | 'revert_all' | null;
@@ -201,6 +203,7 @@ export class SparkingEngine {
     blastHoldMs: 0,
     guardPressed: false,
     dashPressed: false,
+    grabPressed: false,
     perception: false,
     skillSlot: null,
     transformAction: null,
@@ -541,7 +544,7 @@ export class SparkingEngine {
     this.virtualHolds[btn] = held;
     if (held) {
       if (btn === 'dash') {
-        this.queued.dashPressed = true;
+        this.triggerDashTap(now);
       } else if (btn === 'charge') {
         // 手机端支持先按 I 再按 O（I+O），以及先按 U 再按 O（U+O）！
         if (this.isBlastHeldNow() || now - this.lastBlastDownAt <= 280) {
@@ -878,9 +881,21 @@ export class SparkingEngine {
       this.queued.attack = true;
     }
     if (e.code === kb.dash) {
-      this.queued.dashPressed = true;
+      this.triggerDashTap(now);
     }
   };
+
+  /** 单按小冲刺 / 320ms 内双击冲刺 => 向前扑抓蒸馏！ */
+  private triggerDashTap(now: number): void {
+    const canGrab = this.phase === 'fight' && this.fighters && this.player.state !== 'knockback';
+    if (canGrab && now - this.lastDashTapAt <= 320) {
+      this.queued.grabPressed = true;
+      this.lastDashTapAt = 0;
+    } else {
+      this.lastDashTapAt = now;
+      this.queued.dashPressed = true;
+    }
+  }
 
   private triggerTransformDown(now: number, downHeld: boolean): void {
     // ↓ + P（或下方向+变身）：立刻降一阶！
@@ -1021,6 +1036,7 @@ export class SparkingEngine {
       moveUp: mu,
       dash: dashHeld,
       dashPressed: this.queued.dashPressed,
+      grabPressed: this.queued.grabPressed,
       hyperDash,
       charge: chargeHeld,
       guard: guardHeld,
@@ -1053,6 +1069,7 @@ export class SparkingEngine {
     this.queued.blastHoldMs = 0;
     this.queued.guardPressed = false;
     this.queued.dashPressed = false;
+    this.queued.grabPressed = false;
     this.queued.perception = false;
     this.queued.skillSlot = null;
     this.queued.transformAction = null;
@@ -1531,8 +1548,31 @@ export class SparkingEngine {
       }
     }
 
-    // 处于硬直/必杀/变身/击飞状态时更新计时与物理
+    // 处于硬直/必杀/变身/击飞/扑抓蒸馏状态时更新计时与物理
     if (self.isBusyLocked()) {
+      if (self.state === 'grab_lunge') {
+        this.stepGrabLunge(self, foe, dt);
+        this.applyPhysics(self, dt);
+        return;
+      }
+      if (self.state === 'grab_distill') {
+        this.stepGrabDistill(self, foe, dt, isPlayer);
+        this.applyPhysics(self, dt);
+        return;
+      }
+      if (self.state === 'grab_throw') {
+        this.stepGrabThrow(self, foe, dt);
+        this.applyPhysics(self, dt);
+        return;
+      }
+      if (self.state === 'grabbed') {
+        // 被抓期间由抓取者每帧精确同步到掌心，若抓取者意外脱离则立刻恢复
+        if (foe.state !== 'grab_distill' && foe.state !== 'grab_throw') {
+          self.state = 'idle';
+          self.stateTimer = 0;
+        }
+        return;
+      }
       self.stateTimer -= dt;
       if (self.state === 'super_charge' || self.state === 'ult_charge' || self.state === 'transform') {
         if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 16);
@@ -1797,6 +1837,12 @@ export class SparkingEngine {
     if (inp.transformAction) {
       if (self.isClaude && startTransformation(self, foe, inp.transformAction, this.createSkillHost())) return;
       if (self.isDeepSeek && startDeepSeekTransformation(self, foe, inp.transformAction, this.createSkillHost())) return;
+    }
+
+    // 1.5) 双击冲刺扑抓蒸馏（无视普通防御直接掐脖举起吸取 Token/饭团并狠狠摔下！）
+    if (inp.grabPressed && self.grabCooldown <= 0) {
+      this.startGrabLunge(self, foe);
+      return;
     }
 
     // 2) 技能组合槽位（O+U / ↑+O+U / O+I / ↑+O+I / ↓+O+I）
@@ -2497,11 +2543,22 @@ export class SparkingEngine {
     if (f.pos.y < groundY) {
       f.pos.y = groundY;
       if (f.vel.y < -8) {
-        this.effects.spawnShockwaveRing(new THREE.Vector3(f.pos.x, groundY + 0.12, f.pos.z), '#ffe8ba', 0.6, 18, 0.32);
+        const heavySlam = f.vel.y < -22;
+        this.effects.spawnShockwaveRing(
+          new THREE.Vector3(f.pos.x, groundY + 0.12, f.pos.z),
+          heavySlam ? '#ffd796' : '#ffe8ba',
+          heavySlam ? 0.9 : 0.6,
+          heavySlam ? 28 : 18,
+          heavySlam ? 0.44 : 0.32
+        );
         if (f.state === 'knockback') {
-          this.arena.spawnCrater(f.pos.x, f.pos.z, 2.8);
+          this.arena.spawnCrater(f.pos.x, f.pos.z, heavySlam ? 4.2 : 2.8);
+          if (heavySlam) {
+            this.sound.playGrabSlam();
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
+          }
           f.state = 'knockdown';
-          f.stateTimer = 0.52;
+          f.stateTimer = heavySlam ? 0.68 : 0.52;
         }
         f.vel.y = 0;
       } else {
@@ -2604,6 +2661,238 @@ export class SparkingEngine {
     }
   }
 
+  /** 双击冲刺扑抓起手：跨 Y 轴 3D 高速前扑抓人 */
+  private startGrabLunge(self: Fighter, foe: Fighter): void {
+    self.lightCharging = false;
+    self.lightChargeTime = 0;
+    self.state = 'grab_lunge';
+    self.stateTimer = 0.34;
+    self.grabPhase = 0;
+    self.grabVictimId = null;
+    self.grabDistillAccum = 0;
+    self.grabThrowFired = false;
+    self.grabRevertedVictim = false;
+    self.grabCooldown = 0.9;
+    if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
+    const toFoe = foe.chestPos.clone().sub(self.chestPos);
+    if (toFoe.lengthSq() > 0.01) {
+      self.vel.copy(toFoe.normalize().multiplyScalar(44));
+    }
+    this.sound.playDash();
+    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, self.getThemeColors().core, 0.25);
+  }
+
+  private stepGrabLunge(self: Fighter, foe: Fighter, dt: number): void {
+    self.stateTimer -= dt;
+    self.grabPhase = Math.min(1, 1 - self.stateTimer / 0.34);
+    const toFoe = foe.chestPos.clone().sub(self.chestPos);
+    const dist = toFoe.length();
+    if (dist > 0.05) {
+      self.vel.copy(toFoe.divideScalar(dist).multiplyScalar(44));
+      if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
+    }
+    if (self.afterimageTimer <= 0) {
+      this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, self.getThemeColors().outer, 0.22);
+      self.afterimageTimer = 0.06;
+    }
+
+    const ungrabbable =
+      foe.state === 'ko' ||
+      foe.state === 'clash' ||
+      foe.state === 'transform' ||
+      foe.state === 'grabbed' ||
+      foe.state === 'grab_distill' ||
+      foe.state === 'grab_throw' ||
+      foe.state === 'knockdown' ||
+      foe.state === 'time_stopped' ||
+      foe.invulnTimer > 0;
+
+    if (dist <= 3.1 && !ungrabbable) {
+      // 识破弹反姿态可反制扑抓
+      if (foe.perceptionTimer > 0) {
+        foe.perceptionTimer = 0;
+        self.vel.copy(self.forward.clone().multiplyScalar(-18));
+        self.state = 'hitstun';
+        self.stateTimer = 0.5;
+        self.grabCooldown = 1.4;
+        this.sound.playDeflect(true);
+        this.effects.spawnDeflectSpark(self.chestPos, foe.getThemeColors().core, true);
+        return;
+      }
+
+      // 扑抓命中！（无视普通防御直接破开龟防！）
+      self.state = 'grab_distill';
+      self.stateTimer = 0.95;
+      self.grabPhase = 0;
+      self.grabVictimId = foe.profile.id;
+      self.grabDistillAccum = 0;
+      self.grabDistillFxTimer = 0;
+      self.grabDistillTickTimer = 0;
+      self.grabRevertedVictim = false;
+      self.vel.set(0, 0, 0);
+      self.invulnTimer = Math.max(self.invulnTimer, 1.32);
+
+      foe.lightCharging = false;
+      foe.lightChargeTime = 0;
+      foe.activeRush = null;
+      foe.state = 'grabbed';
+      foe.stateTimer = 1.4;
+      foe.vel.set(0, 0, 0);
+      foe.invulnTimer = Math.max(foe.invulnTimer, 1.32);
+      if (foe.activeBeamRef) {
+        this.effects.removeBeam(foe.activeBeamRef as ActiveBeam);
+        if (foe === this.player) this.playerBeam = null;
+        else this.enemyBeam = null;
+        foe.activeBeamRef = null;
+      }
+
+      this.sound.playGrabCatch();
+      this.effects.spawnShockwaveRing(foe.chestPos, self.getThemeColors().core, 0.45, 22, 0.28, true);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
+      this.hitstop = Math.max(this.hitstop, 0.05);
+      return;
+    }
+
+    if (self.stateTimer <= 0) {
+      // 扑空：短暂收招硬直（可被对手抓后摇）
+      self.vel.multiplyScalar(0.2);
+      self.state = 'skill_cast';
+      self.stateTimer = 0.26;
+      self.grabCooldown = 1.15;
+    }
+  }
+
+  /** 掐脖举起并蒸馏对手 Token/饭团（绝不增加 Ki 气条，双方等量转移；吸空且变身中则强制退回常态！） */
+  private stepGrabDistill(self: Fighter, foe: Fighter, dt: number, isPlayer: boolean): void {
+    const dur = 0.95;
+    self.stateTimer -= dt;
+    self.grabPhase = Math.max(0, Math.min(1, 1 - self.stateTimer / dur));
+    self.vel.set(0, 0, 0);
+    foe.vel.set(0, 0, 0);
+    foe.state = 'grabbed';
+    foe.stateTimer = 0.5;
+    foe.faceTowards(self.pos, 1);
+
+    // 确保高空抓取时不会贴进地底
+    const minGrabY = this.arena.getGroundHeight(self.pos.x, self.pos.z) + 0.1;
+    if (self.pos.y < minGrabY) self.pos.y = minGrabY;
+
+    // 精确把被抓者脖颈（约 pos.y + 1.18m）锁在抓取者抬高的右手掌心！
+    const handPos = self.getGrabHandWorldPos();
+    const liftBlend = Math.min(1, self.grabPhase / 0.14);
+    const victimY = THREE.MathUtils.lerp(self.pos.y + 0.15, handPos.y - 1.18, liftBlend);
+    foe.pos.set(handPos.x, Math.max(minGrabY + 0.2, victimY), handPos.z);
+
+    // 中间 0.70s 持续蒸馏等量 Token/白米饭团（0.14 -> 0.84），上限 1.00 颗
+    if (self.grabPhase >= 0.14 && self.grabPhase <= 0.84 && self.grabDistillAccum < 1.0) {
+      const wantDrain = Math.min((1.0 / 0.7) * dt, 1.0 - self.grabDistillAccum);
+      const foeTotal = foe.getEffectiveStockValue();
+      const actualDrain = Math.min(wantDrain, foeTotal);
+      if (actualDrain > 0.0001) {
+        foe.setEffectiveStockValue(foeTotal - actualDrain);
+        // 严格只加 Token / 白米饭团，绝不加气条（Ki）！上限 5
+        self.setEffectiveStockValue(self.getEffectiveStockValue() + actualDrain);
+        self.grabDistillAccum += actualDrain;
+
+        // 吸光并且对方正处于变身状态 => 强制退出变身！
+        if (foe.getEffectiveStockValue() <= 0.001 && foe.isTransformed() && !self.grabRevertedVictim) {
+          self.grabRevertedVictim = true;
+          foe.setEffectiveStockValue(0);
+          const baseForm = foe.getBaseFormId();
+          if (baseForm) {
+            foe.setForm(baseForm);
+            foe.transformCooldown = 2.5;
+            this.sound.playGlassShatter();
+            this.effects.spawnShockwaveRing(foe.chestPos, '#ff9d5c', 0.65, 36, 0.5, true);
+            this.callbacks.onFlash('#fff0d8', 0.38);
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.65);
+            this.showBanner('DISTILL BREAK', `${foe.profile.name} ${foe.tokenUnit} 枯竭 · 强制退回常态`, '#ffd072', 1.25);
+          }
+        }
+      }
+
+      self.grabDistillFxTimer -= dt;
+      if (self.grabDistillFxTimer <= 0) {
+        self.grabDistillFxTimer = 0.042;
+        const c = self.getThemeColors();
+        const streamColor = foe.isDeepSeek && foe.ricePersonaEnabled ? '#c8f8ff' : c.outer;
+        this.effects.spawnDistillStream(foe.chestPos, handPos, streamColor, c.core);
+      }
+      self.grabDistillTickTimer -= dt;
+      if (self.grabDistillTickTimer <= 0) {
+        self.grabDistillTickTimer = 0.14;
+        this.sound.playDistillTick((self.grabPhase - 0.14) / 0.7);
+        this.effects.spawnShockwaveRing(handPos, self.getThemeColors().core, 0.25, 10, 0.18, true);
+      }
+    }
+
+    if (self.stateTimer <= 0) {
+      self.state = 'grab_throw';
+      self.stateTimer = 0.36;
+      self.grabPhase = 0;
+      self.grabThrowFired = false;
+      if (self.grabDistillAccum >= 0.05 && isPlayer) {
+        this.showBanner(
+          '蒸馏完成',
+          `+${self.grabDistillAccum.toFixed(2)} ${self.tokenUnit}`,
+          self.getThemeColors().core,
+          0.75
+        );
+      }
+    }
+  }
+
+  /** 抡臂狠狠把对方砸向地面！ */
+  private stepGrabThrow(self: Fighter, foe: Fighter, dt: number): void {
+    const dur = 0.36;
+    self.stateTimer -= dt;
+    self.grabPhase = Math.max(0, Math.min(1, 1 - self.stateTimer / dur));
+    self.vel.set(0, 0, 0);
+
+    if (!self.grabThrowFired) {
+      // 挥臂前段仍短暂随掌心举到顶点
+      const handPos = self.getGrabHandWorldPos();
+      const minY = this.arena.getGroundHeight(handPos.x, handPos.z) + 0.35;
+      foe.pos.set(handPos.x, Math.max(minY, handPos.y - 1.08), handPos.z);
+      foe.vel.set(0, 0, 0);
+
+      if (self.grabPhase >= 0.26) {
+        self.grabThrowFired = true;
+        foe.invulnTimer = 0;
+        const dir = foe.pos.clone().sub(self.pos).setY(0);
+        if (dir.lengthSq() < 0.01) dir.copy(self.forward);
+        else dir.normalize();
+        // 保证有明显下落高度，触发狠狠砸地弹坑与倒地！
+        const groundY = this.arena.getGroundHeight(foe.pos.x, foe.pos.z);
+        if (foe.pos.y < groundY + 1.4) foe.pos.y = groundY + 1.4;
+        const slamVel = new THREE.Vector3(dir.x * 20, -34, dir.z * 20);
+        const dmg = 58 * self.getProration(false);
+        const res = foe.takeDamage(dmg, 0.9, slamVel, {
+          guardable: false,
+          isHeavyOrSkill: true,
+          noStockGain: true, // 不给刚被吸空的对手反弹 Token 进度！
+        });
+        self.registerHitDealt(res.dealt, 'melee');
+        self.grabCooldown = 1.6;
+        self.grabVictimId = null;
+        this.sound.playGrabSlam();
+        this.effects.spawnHitSpark(foe.chestPos, self.getThemeColors().core, true);
+        this.effects.spawnShockwaveRing(foe.chestPos, self.getThemeColors().outer, 0.75, 34, 0.42, true);
+        this.callbacks.onFlash('#ffffff', 0.35);
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.85);
+        this.hitstop = Math.max(this.hitstop, 0.085);
+      }
+    }
+
+    if (self.stateTimer <= 0) {
+      self.state = 'idle';
+      self.invulnTimer = Math.min(self.invulnTimer, 0.08);
+      if (foe.state === 'grabbed') {
+        foe.state = 'idle';
+      }
+    }
+  }
+
   /** 检查双方是否同时高速冲刺 / 爆气冲刺 / 肉身突进技能正面相撞 => 触发高速连打！ */
   private checkRushClash(p: Fighter, e: Fighter): boolean {
     if (this.clashActive || this.clashCooldown > 0) return false;
@@ -2626,6 +2915,16 @@ export class SparkingEngine {
   }
 
   private resolveBodySeparation(a: Fighter, b: Fighter): void {
+    if (
+      a.state === 'grab_distill' ||
+      a.state === 'grab_throw' ||
+      a.state === 'grabbed' ||
+      b.state === 'grab_distill' ||
+      b.state === 'grab_throw' ||
+      b.state === 'grabbed'
+    ) {
+      return;
+    }
     const diff = b.pos.clone().sub(a.pos);
     diff.y = 0;
     const d = diff.length();
@@ -3181,6 +3480,32 @@ export class SparkingEngine {
       const targetPos = mid.clone().add(new THREE.Vector3(Math.sin(ang) * 14, 4.2, Math.cos(ang) * 14));
       this.camPos.lerp(targetPos, Math.min(1, dt * 4));
       this.camLook.lerp(mid, Math.min(1, dt * 6));
+      this.applyCameraShake();
+      return;
+    }
+
+    // 掐脖举起蒸馏 / 狠狠摔投 电影感侧仰特写镜头
+    const grabber =
+      p.state === 'grab_distill' || p.state === 'grab_throw'
+        ? p
+        : e.state === 'grab_distill' || e.state === 'grab_throw'
+          ? e
+          : null;
+    if (grabber) {
+      const victim = grabber === p ? e : p;
+      const mid = grabber.chestPos.clone().lerp(victim.chestPos, 0.45);
+      const axis = victim.pos.clone().sub(grabber.pos).setY(0);
+      if (axis.lengthSq() < 0.01) axis.copy(grabber.forward);
+      else axis.normalize();
+      const side = new THREE.Vector3(-axis.z, 0, axis.x);
+      const desired = mid
+        .clone()
+        .addScaledVector(side, 5.4)
+        .addScaledVector(axis, 1.3)
+        .add(new THREE.Vector3(0, 0.35, 0));
+      const safe = this.arena.clampCameraFromObstacles(mid, desired);
+      this.camPos.lerp(safe, Math.min(1, dt * 10));
+      this.camLook.lerp(mid.clone().add(new THREE.Vector3(0, 0.35, 0)), Math.min(1, dt * 12));
       this.applyCameraShake();
       return;
     }

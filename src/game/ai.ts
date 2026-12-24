@@ -13,6 +13,7 @@ function emptyInput(): FighterInput {
     moveUp: 0,
     dash: false,
     dashPressed: false,
+    grabPressed: false,
     hyperDash: false,
     charge: false,
     guard: false,
@@ -321,6 +322,13 @@ export class FighterAI {
     return eDir.dot(toSelf.divideScalar(dist)) > 0.38;
   }
 
+  private isEnemyGrabThreat(self: Fighter, target: Fighter): boolean {
+    if (target.state !== 'grab_lunge') return false;
+    const toSelf = self.chestPos.clone().sub(target.chestPos);
+    const dist = toSelf.length();
+    return dist <= 16 && dist > 0.3 && target.forward.dot(toSelf.divideScalar(dist)) > 0.35;
+  }
+
   private resetBlastCharge(): void {
     this.blastChargeHold = 0;
   }
@@ -455,6 +463,33 @@ export class FighterAI {
       inp.moveRight = this.strafeDir;
       inp.dash = true;
       return inp;
+    }
+
+    // 5.5) 对手扑抓蒸馏（grab_lunge）：hard/pve 会横闪躲开或开火打断
+    if (!easy && this.isEnemyGrabThreat(self, target) && Math.random() < (hard ? 0.65 : 0.22)) {
+      if (dist > 5 && self.blastCooldown <= 0 && (self.ki >= 20 || self.sparking) && Math.random() < 0.4) {
+        inp.blastPressed = true;
+        inp.blastReleased = true;
+        return inp;
+      }
+      inp.moveRight = this.strafeDir;
+      inp.dash = true;
+      inp.hyperDash = hard && (self.ki > 50 || self.sparking);
+      return inp;
+    }
+
+    // 5.6) 主动双击冲刺扑抓蒸馏（破龟防 / 缺 Token / 吸空对方变身！）
+    if (!easy && self.grabCooldown <= 0 && dist >= 3.5 && dist <= 12 && !target.isBusyLocked()) {
+      const targetGuarding = target.state === 'guard';
+      const canRevertSnipe = target.isTransformed() && target.getEffectiveStockValue() <= 1.1;
+      const wantGrab =
+        (targetGuarding && (hard ? 0.045 : 0.015)) ||
+        (canRevertSnipe && (hard ? 0.055 : 0.012)) ||
+        (self.blastStock < 2 && (hard ? 0.018 : 0.005));
+      if (wantGrab && Math.random() < wantGrab) {
+        inp.grabPressed = true;
+        return inp;
+      }
     }
 
     // 6) 探测即将击中的常规/蓄力气功弹，hard/pve 会尝试极限反弹或防御
@@ -761,6 +796,42 @@ export class FighterAI {
       inp.dash = true;
       inp.hyperDash = self.ki > 30 || self.sparking;
       return inp;
+    }
+
+    // 5.5) 对手扑抓蒸馏（grab_lunge）：零作弊帧级应对（侧闪抓后摇 / 快弹打断 / 识破反制！）
+    if (this.isEnemyGrabThreat(self, target)) {
+      this.resetBlastCharge();
+      if (dist <= 4.6 && self.ki >= 25 && self.perceptionTimer <= 0 && Math.random() < 0.35) {
+        inp.perceptionPressed = true;
+        return inp;
+      }
+      if (dist > 5.0 && self.blastCooldown <= 0 && (self.ki >= 20 || self.sparking) && Math.random() < 0.45) {
+        inp.blastPressed = true;
+        inp.blastReleased = true;
+        return inp;
+      }
+      inp.moveRight = this.strafeDir;
+      inp.moveUp = self.pos.y < 16 ? 0.7 : -0.6;
+      inp.dash = true;
+      inp.hyperDash = self.ki > 20 || self.sparking;
+      return inp;
+    }
+
+    // 5.6) 主动扑抓蒸馏：狙击快枯竭的变身对手 / 撕开龟防 / 补充自身 Token！
+    if (self.grabCooldown <= 0 && dist >= 3.2 && dist <= 13.5 && !target.isBusyLocked()) {
+      const canRevertSnipe = target.isTransformed() && target.getEffectiveStockValue() <= 1.2;
+      const punishGuard = target.state === 'guard' || this.superGuardBias > 0.42;
+      const needStock = self.blastStock < 2;
+      if (
+        (canRevertSnipe && Math.random() < 0.14) ||
+        (punishGuard && dist <= 11 && Math.random() < 0.11) ||
+        (needStock && target.getEffectiveStockValue() >= 0.8 && dist <= 10 && Math.random() < 0.03)
+      ) {
+        this.resetBlastCharge();
+        this.superChargeHold = 0;
+        inp.grabPressed = true;
+        return inp;
+      }
     }
 
     // 6) 近身防御与帧级反制（Z-Counter / 识破弹反）

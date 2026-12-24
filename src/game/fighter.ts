@@ -10,7 +10,7 @@ import {
 } from './data/deepseekData';
 import type { FormDef, FormId, FormStats, SkillDef, SkillSlot } from './data/movesetTypes';
 import type { LoadedFighterRig } from './modelLoader';
-import type { AnyFormId, FighterHudState, FighterProfile, FighterState, HudSkillChip } from './types';
+import type { AnyFormId, FighterHudState, FighterId, FighterProfile, FighterState, HudSkillChip } from './types';
 
 export interface FighterInput {
   moveForward: number; // -1..1
@@ -18,6 +18,7 @@ export interface FighterInput {
   moveUp: number; // -1..1 (M 上升 / N 下降)
   dash: boolean; // K (小冲刺) 或 O+K (超高速移动)
   dashPressed: boolean;
+  grabPressed: boolean; // 双击冲刺扑抓蒸馏
   hyperDash: boolean; // O+K 超高速追踪移动（耗气）
   charge: boolean; // O 聚气
   guard: boolean; // U 防御
@@ -178,6 +179,16 @@ export class Fighter {
   public lightCharging = false; // 长按 J 蓄力中（期间拥有霸体！）
   public lightChargeTime = 0;
   public activeRush: ActiveRushChase | null = null;
+
+  // 双击冲刺扑抓蒸馏状态
+  public grabCooldown = 0;
+  public grabPhase = 0;
+  public grabVictimId: FighterId | null = null;
+  public grabDistillAccum = 0;
+  public grabDistillFxTimer = 0;
+  public grabDistillTickTimer = 0;
+  public grabThrowFired = false;
+  public grabRevertedVictim = false;
 
   public currentGroundY = 0; // 当前位置下方真实地形高度（供接触软阴影与脚底环精确接地）
 
@@ -556,6 +567,17 @@ export class Fighter {
     this.activeBeamRef = null;
     this.activeSkillCast = null;
     this.activeDerivation = null;
+    this.lightCharging = false;
+    this.lightChargeTime = 0;
+    this.activeRush = null;
+    this.grabCooldown = 0;
+    this.grabPhase = 0;
+    this.grabVictimId = null;
+    this.grabDistillAccum = 0;
+    this.grabDistillFxTimer = 0;
+    this.grabDistillTickTimer = 0;
+    this.grabThrowFired = false;
+    this.grabRevertedVictim = false;
     this.vanishChaseWindow = 0;
     this.vanishChaseDelay = 0;
     this.vanishChaseCueShown = false;
@@ -614,6 +636,10 @@ export class Fighter {
       this.state === 'ult_charge' ||
       this.state === 'ult_fire' ||
       this.state === 'clash' ||
+      this.state === 'grab_lunge' ||
+      this.state === 'grab_distill' ||
+      this.state === 'grab_throw' ||
+      this.state === 'grabbed' ||
       this.state === 'ko' ||
       this.state === 'win'
     );
@@ -641,6 +667,35 @@ export class Fighter {
   public addBlastStock(amount: number): void {
     this.blastStock = Math.max(0, Math.min(5, this.blastStock + amount));
     if (this.blastStock >= 5) this.blastStockGauge = 1;
+  }
+
+  /** 读取真实连续 Token/饭团总量（0.00 ~ 5.00，避免满 5 颗时进度条满格被误算成 6） */
+  public getEffectiveStockValue(): number {
+    if (this.blastStock >= 5) return 5;
+    return Math.max(0, Math.min(5, this.blastStock + Math.max(0, Math.min(0.999, this.blastStockGauge))));
+  }
+
+  /** 精确写入连续 Token/饭团总量（0.00 ~ 5.00），供蒸馏等量转移使用 */
+  public setEffectiveStockValue(val: number): void {
+    const v = Math.max(0, Math.min(5, val));
+    if (v >= 5 - 1e-4) {
+      this.blastStock = 5;
+      this.blastStockGauge = 1;
+    } else {
+      this.blastStock = Math.floor(v);
+      this.blastStockGauge = v - this.blastStock;
+    }
+  }
+
+  /** 获取抓取举起右手掌心世界坐标（供被抓者脖颈精准吸附与蒸馏流光落点使用） */
+  public getGrabHandWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
+    this.rig.root.updateMatrixWorld(true);
+    const hand = this.rig.bones.HandR;
+    if (hand) {
+      hand.getWorldPosition(out);
+      return out;
+    }
+    return out.copy(this.pos).addScaledVector(this.forward, 1.15).add(new THREE.Vector3(0, 2.05, 0));
   }
 
   /** 主动增加 Token / 饭团进度（命中对手与聚气时调用） */
@@ -753,6 +808,7 @@ export class Fighter {
       guardCrush?: boolean;
       isHeavyOrSkill?: boolean;
       isSkill?: boolean;
+      noStockGain?: boolean;
     }
   ): { dealt: number; guarded: boolean; guardBroken: boolean; emptyKiDevolved: boolean } {
     if (this.state === 'ko' || this.invulnTimer > 0) {
@@ -791,7 +847,9 @@ export class Fighter {
     if (!guarded) {
       this.lastHitFlashTrigger += 1;
     }
-    this.accumulateStockFromDamage(finalDmg);
+    if (!opts?.noStockGain) {
+      this.accumulateStockFromDamage(finalDmg);
+    }
 
     // 空蓝受击强制降回最低形态！
     let emptyKiDevolved = false;
@@ -949,6 +1007,7 @@ export class Fighter {
     this.attackCooldown = Math.max(0, this.attackCooldown - dt);
     this.blastCooldown = Math.max(0, this.blastCooldown - dt);
     this.vanishCooldown = Math.max(0, this.vanishCooldown - dt);
+    this.grabCooldown = Math.max(0, this.grabCooldown - dt);
     this.comboResetTimer = Math.max(0, this.comboResetTimer - dt);
     if (this.comboResetTimer <= 0) {
       this.comboStep = 0;
@@ -1175,6 +1234,14 @@ export class Fighter {
         return { name: 'guard', fade: 0.06, speed: 1.0, forceRestart: false };
       case 'vanish':
         return { name: 'dash', fade: 0.04, speed: 1.6, forceRestart: false };
+      case 'grab_lunge':
+        return { name: 'dash', fade: 0.04, speed: 1.7, forceRestart: false };
+      case 'grab_distill':
+        return { name: 'idle', fade: 0.06, speed: 1.0, forceRestart: false };
+      case 'grab_throw':
+        return { name: 'attack_4', fade: 0.04, speed: 1.15, forceRestart: false };
+      case 'grabbed':
+        return { name: 'hitstun', fade: 0.04, speed: 1.0, forceRestart: false };
       case 'hitstun':
       case 'guard_broken':
       case 'blind':
@@ -1240,6 +1307,9 @@ export class Fighter {
       }
       mixer.update(dt);
     }
+
+    // 扑抓 -> 掐脖举起蒸馏 -> 狠狠扔下 的精确四元数骨骼姿态覆盖！
+    this.applyGrabBonePose(elapsed);
 
     // 轻量程序化打击感增强 + 形态姿态偏移
     let rx = 0, ry = 0, rz = 0;
@@ -1310,6 +1380,26 @@ export class Fighter {
           // 空中受身高速翻滚稳姿
           rx = elapsed * 18;
           oy = 0.25;
+          break;
+        case 'grab_lunge':
+          rx = 0.34;
+          oy += 0.08;
+          break;
+        case 'grab_distill':
+          // 蓄臂微仰气势与压制感
+          rx = -0.06 - (this.grabPhase > 0.85 ? (this.grabPhase - 0.85) * 0.6 : 0);
+          ox = (Math.random() - 0.5) * 0.018;
+          break;
+        case 'grab_throw': {
+          const p = Math.max(0, Math.min(1, this.grabPhase));
+          rx = p < 0.26 ? -0.25 : THREE.MathUtils.lerp(-0.25, 0.42, (p - 0.26) / 0.74);
+          oz = p >= 0.26 ? Math.sin(((p - 0.26) / 0.74) * Math.PI) * 0.32 : -0.1;
+          break;
+        }
+        case 'grabbed':
+          ox = Math.sin(elapsed * 42) * 0.045;
+          oz = Math.cos(elapsed * 36) * 0.035;
+          rx = -0.18 + Math.sin(elapsed * 16) * 0.08;
           break;
         default:
           break;
@@ -1664,5 +1754,97 @@ export class Fighter {
       buffBars,
       skillChips: this.buildSkillChips(),
     };
+  }
+
+  /**
+   * 双击冲刺扑抓 -> 掐脖举起蒸馏 -> 狠狠扔下 的精确四元数骨骼覆盖
+   * 使用 Quaternion.setFromUnitVectors 精确对齐手臂方向，兼容全部 GLB 骨骼模型
+   */
+  private applyGrabBonePose(elapsed: number): void {
+    const s = this.state;
+    if (s !== 'grab_lunge' && s !== 'grab_distill' && s !== 'grab_throw' && s !== 'grabbed') return;
+    const b = this.rig.bones;
+    const restR = new THREE.Vector3(-0.68, -0.73, 0).normalize();
+    const restL = new THREE.Vector3(0.68, -0.73, 0).normalize();
+
+    const aimBone = (bone: THREE.Object3D | undefined, restDir: THREE.Vector3, targetX: number, targetY: number, targetZ: number) => {
+      if (!bone) return;
+      const target = new THREE.Vector3(targetX, targetY, targetZ).normalize();
+      bone.quaternion.setFromUnitVectors(restDir, target);
+    };
+
+    if (s === 'grab_lunge') {
+      // 双臂笔直前扑抓取、上身前压、双腿后收飞冲
+      if (b.Spine) b.Spine.rotation.set(0.32, 0, 0);
+      if (b.Chest) b.Chest.rotation.set(0.26, 0, 0);
+      if (b.Head) b.Head.rotation.set(-0.34, 0, 0);
+      aimBone(b.UpperArmR, restR, -0.14, 0.14, 0.98);
+      aimBone(b.UpperArmL, restL, 0.14, 0.14, 0.98);
+      if (b.ForeArmR) b.ForeArmR.rotation.set(-0.1, 0, 0);
+      if (b.ForeArmL) b.ForeArmL.rotation.set(-0.1, 0, 0);
+      if (b.UpLegR) b.UpLegR.rotation.set(0.45, 0, 0);
+      if (b.UpLegL) b.UpLegL.rotation.set(0.25, 0, 0);
+      if (b.LegR) b.LegR.rotation.set(0.35, 0, 0);
+      if (b.LegL) b.LegL.rotation.set(0.55, 0, 0);
+      return;
+    }
+
+    if (s === 'grab_distill') {
+      const p = Math.max(0, Math.min(1, this.grabPhase));
+      const windup = p > 0.84 ? (p - 0.84) / 0.16 : 0;
+      const wobble = Math.sin(elapsed * 26) * 0.035;
+      // 右手高高前举掐脖，末段蓄势抬得更高准备下砸
+      if (b.Spine) b.Spine.rotation.set(-0.08 - windup * 0.16, -0.18, 0);
+      if (b.Chest) b.Chest.rotation.set(-0.06 - windup * 0.14, -0.16, 0);
+      if (b.Head) b.Head.rotation.set(-0.14, 0.12, 0);
+      aimBone(b.UpperArmR, restR, -0.1, 0.6 + windup * 0.34 + wobble, 0.78 - windup * 0.45);
+      if (b.ForeArmR) b.ForeArmR.rotation.set(-0.22, 0.1, 0);
+      // 左手微张蓄力平衡
+      aimBone(b.UpperArmL, restL, 0.56, -0.35, -0.45);
+      if (b.ForeArmL) b.ForeArmL.rotation.set(-0.35, 0, 0);
+      if (b.UpLegR) b.UpLegR.rotation.set(-0.12, 0, -0.08);
+      if (b.UpLegL) b.UpLegL.rotation.set(0.18, 0, 0.08);
+      return;
+    }
+
+    if (s === 'grab_throw') {
+      const p = Math.max(0, Math.min(1, this.grabPhase));
+      if (p < 0.26) {
+        // 高举蓄臂顶点
+        const w = p / 0.26;
+        if (b.Spine) b.Spine.rotation.set(-0.24 * (1 - w) + 0.1 * w, -0.22, 0);
+        if (b.Chest) b.Chest.rotation.set(-0.18 * (1 - w) + 0.12 * w, -0.2, 0);
+        aimBone(b.UpperArmR, restR, -0.08, 0.94, 0.28);
+        aimBone(b.UpperArmL, restL, 0.5, -0.2, -0.5);
+      } else {
+        // 猛烈抡臂向下砸甩！
+        const sl = Math.min(1, (p - 0.26) / 0.42);
+        const ease = 1 - Math.pow(1 - sl, 3);
+        const ty = THREE.MathUtils.lerp(0.92, -0.58, ease);
+        const tz = THREE.MathUtils.lerp(0.32, 0.82, Math.sin(ease * Math.PI * 0.65));
+        if (b.Spine) b.Spine.rotation.set(THREE.MathUtils.lerp(0.1, 0.46, ease), THREE.MathUtils.lerp(-0.2, 0.2, ease), 0);
+        if (b.Chest) b.Chest.rotation.set(THREE.MathUtils.lerp(0.12, 0.34, ease), THREE.MathUtils.lerp(-0.18, 0.18, ease), 0);
+        if (b.Head) b.Head.rotation.set(-0.22, 0, 0);
+        aimBone(b.UpperArmR, restR, -0.1, ty, tz);
+        if (b.ForeArmR) b.ForeArmR.rotation.set(-0.15, 0, 0);
+        aimBone(b.UpperArmL, restL, 0.45, -0.4, -0.55);
+      }
+      return;
+    }
+
+    // s === 'grabbed'：被掐脖悬空挣扎、头后仰、双手掰手腕、双腿乱蹬！（不改未打关键帧的 Neck 骨骼避免永不复位）
+    const kick = Math.sin(elapsed * 24);
+    const flail = Math.sin(elapsed * 19);
+    if (b.Spine) b.Spine.rotation.set(-0.22 + Math.sin(elapsed * 14) * 0.06, Math.sin(elapsed * 11) * 0.12, 0);
+    if (b.Chest) b.Chest.rotation.set(-0.18, Math.cos(elapsed * 13) * 0.1, 0);
+    if (b.Head) b.Head.rotation.set(-0.52 + Math.sin(elapsed * 21) * 0.08, Math.sin(elapsed * 17) * 0.15, 0);
+    aimBone(b.UpperArmR, restR, 0.18, 0.56 + flail * 0.12, 0.72);
+    aimBone(b.UpperArmL, restL, -0.18, 0.56 - flail * 0.12, 0.72);
+    if (b.ForeArmR) b.ForeArmR.rotation.set(-0.95, 0, 0);
+    if (b.ForeArmL) b.ForeArmL.rotation.set(-0.95, 0, 0);
+    if (b.UpLegR) b.UpLegR.rotation.set(-0.28 + kick * 0.42, 0, 0.08);
+    if (b.UpLegL) b.UpLegL.rotation.set(-0.28 - kick * 0.42, 0, -0.08);
+    if (b.LegR) b.LegR.rotation.set(0.45 + Math.max(0, -kick) * 0.45, 0, 0);
+    if (b.LegL) b.LegL.rotation.set(0.45 + Math.max(0, kick) * 0.45, 0, 0);
   }
 }

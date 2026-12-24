@@ -34,12 +34,29 @@ export interface StatusVfxRig {
   overclockRings: THREE.Group;
 }
 
+export type RigBoneName =
+  | 'Hips'
+  | 'Spine'
+  | 'Chest'
+  | 'Neck'
+  | 'Head'
+  | 'UpperArmL'
+  | 'ForeArmL'
+  | 'UpperArmR'
+  | 'ForeArmR'
+  | 'HandR'
+  | 'UpLegL'
+  | 'LegL'
+  | 'UpLegR'
+  | 'LegR';
+
 export interface LoadedFighterRig {
   root: THREE.Group; // 整体位置与朝向
   body: THREE.Group; // 轻量位移/侧倾/震颤增强（主动作由骨骼动画驱动）
   mesh: THREE.SkinnedMesh | THREE.Mesh;
   mixer: THREE.AnimationMixer | null;
   actions: Record<string, THREE.AnimationAction>;
+  bones: Partial<Record<RigBoneName, THREE.Object3D>>;
   celMat: THREE.ShaderMaterial;
   outlineMat: THREE.ShaderMaterial;
   baseOutlineThickness: number;
@@ -631,7 +648,27 @@ export async function loadFighterRig(
   });
   let foundSkinned: THREE.SkinnedMesh | null = null;
   let foundMesh: THREE.Mesh | null = null;
+  const boneNames = new Set<string>([
+    'Hips',
+    'Spine',
+    'Chest',
+    'Neck',
+    'Head',
+    'UpperArmL',
+    'ForeArmL',
+    'UpperArmR',
+    'ForeArmR',
+    'HandR',
+    'UpLegL',
+    'LegL',
+    'UpLegR',
+    'LegR',
+  ]);
+  const bones: Partial<Record<RigBoneName, THREE.Object3D>> = {};
   gltf.scene.traverse((obj) => {
+    if (obj.name && boneNames.has(obj.name)) {
+      bones[obj.name as RigBoneName] = obj;
+    }
     if ((obj as THREE.SkinnedMesh).isSkinnedMesh && !foundSkinned) {
       foundSkinned = obj as THREE.SkinnedMesh;
     } else if ((obj as THREE.Mesh).isMesh && !foundMesh) {
@@ -799,6 +836,7 @@ export async function loadFighterRig(
     mesh,
     mixer,
     actions,
+    bones,
     celMat,
     outlineMat,
     baseOutlineThickness,

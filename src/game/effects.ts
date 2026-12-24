@@ -29,11 +29,14 @@ interface BurstEffect {
   mesh: THREE.Object3D;
   life: number;
   maxLife: number;
-  type: 'ring' | 'spark' | 'afterimage' | 'rock' | 'flash' | 'dome' | 'pillar' | 'glass';
+  type: 'ring' | 'spark' | 'afterimage' | 'rock' | 'flash' | 'dome' | 'pillar' | 'glass' | 'distill';
   vel?: THREE.Vector3;
   growSpeed?: number;
   rotSpeed?: THREE.Vector3;
   material?: THREE.Material;
+  startPos?: THREE.Vector3;
+  endPos?: THREE.Vector3;
+  arcOffset?: THREE.Vector3;
 }
 
 export interface ActiveBeam {
@@ -302,6 +305,47 @@ export class EffectsManager {
     this.spawnHitSpark(pos, perfect ? '#fff7c4' : colorHex, perfect);
     if (perfect) {
       this.setSpeedLines(0.75, '#ffffff');
+    }
+  }
+
+  /** 蒸馏吸取流光粒子：从被抓者胸口沿螺旋弧线抽向抓取者掌心/胸口 */
+  public spawnDistillStream(from: THREE.Vector3, to: THREE.Vector3, colorHex: string, coreHex: string): void {
+    const count = 2;
+    for (let i = 0; i < count; i++) {
+      const geo = new THREE.SphereGeometry(i === 0 ? 0.14 : 0.09, 8, 8);
+      const mat = new THREE.MeshBasicMaterial({
+        color: i === 0 ? colorHex : coreHex,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      const jitter = new THREE.Vector3(
+        (Math.random() - 0.5) * 0.6,
+        (Math.random() - 0.5) * 0.5,
+        (Math.random() - 0.5) * 0.6
+      );
+      const startPos = from.clone().add(jitter);
+      const endPos = to.clone();
+      const arcOffset = new THREE.Vector3(
+        (Math.random() - 0.5) * 1.4,
+        0.35 + Math.random() * 0.85,
+        (Math.random() - 0.5) * 1.4
+      );
+      mesh.position.copy(startPos);
+      this.group.add(mesh);
+      const life = 0.24 + Math.random() * 0.1;
+      this.bursts.push({
+        mesh,
+        life,
+        maxLife: life,
+        type: 'distill',
+        material: mat,
+        startPos,
+        endPos,
+        arcOffset,
+      });
     }
   }
 
@@ -627,6 +671,15 @@ export class EffectsManager {
         }
         if (fx.material && 'opacity' in fx.material) {
           (fx.material as THREE.MeshBasicMaterial).opacity = t * 0.95;
+        }
+      } else if (fx.type === 'distill' && fx.startPos && fx.endPos && fx.arcOffset) {
+        const p = 1 - t;
+        const arc = Math.sin(p * Math.PI);
+        fx.mesh.position.lerpVectors(fx.startPos, fx.endPos, p);
+        fx.mesh.position.addScaledVector(fx.arcOffset, arc);
+        fx.mesh.scale.setScalar(0.6 + arc * 0.9);
+        if (fx.material && 'opacity' in fx.material) {
+          (fx.material as THREE.MeshBasicMaterial).opacity = Math.min(1, t * 1.4);
         }
       }
     }
