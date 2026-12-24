@@ -1839,7 +1839,10 @@ export class SparkingEngine {
             const finalDmg = rawDmg * (self.formId === 'sonnet' ? 1 + self.rhymeStacks * 0.04 : 1) * self.getProration(false);
             const stunSec = ((hitCfg?.hitstunMs ?? (isFinisher ? 460 : 300)) / 1000) * stats.hitstunDealtMul;
             const dir = foe.pos.clone().sub(self.pos).setY(0).normalize();
-            const knock = isFinisher ? dir.multiplyScalar(22 + (self.formId === 'opus' ? 10 : 0)).add(new THREE.Vector3(0, 5, 0)) : null;
+            // 普攻最后一段强力打飞拉开距离（防止连两套无限连到死），且与重击不同：绝不开启瞬移追击窗口！
+            const knock = isFinisher
+              ? dir.multiplyScalar(38 + (self.formId === 'opus' ? 8 : 0)).add(new THREE.Vector3(0, 8, 0))
+              : null;
 
             const res = foe.takeDamage(finalDmg, stunSec, knock, { chipRatio: 0.2 });
             self.registerHitDealt(res.dealt, 'melee');
@@ -1892,10 +1895,25 @@ export class SparkingEngine {
         }
       }
 
-      // 连段中按 K 立即取消进 J1~5 -> K 派生！
-      if (inp.heavyPressed && self.stateTimer < 0.16) {
+      // 每一段普通攻击（J1~J5）均可衔接重击：
+      // - AI/派生通道：inp.heavyPressed 随时触发 J1~5_K
+      // - 玩家通道（PC/手机）：在任意段普通攻击中按住 J ≥185ms 直接取消进对应段位重击！
+      if (inp.heavyPressed && (self.attackHasHit || self.stateTimer < 0.22)) {
         const trig = `J${Math.min(5, Math.max(1, ((self.comboStep - 1) % 5) + 1))}_K` as DerivationTrigger;
         this.startHeavyDerivation(self, foe, trig, 0);
+        return;
+      }
+      if (
+        isPlayer &&
+        inp.attackHeld &&
+        this.lightDownAt > 0 &&
+        performance.now() - this.lightDownAt >= 165 &&
+        (self.attackHasHit || self.stateTimer < 0.2)
+      ) {
+        const trig = `J${Math.min(5, Math.max(1, ((self.comboStep - 1) % 5) + 1))}_K` as DerivationTrigger;
+        this.lightChargeFired = true;
+        this.lightDownAt = 0;
+        this.startHeavyDerivation(self, foe, trig, 0.4);
         return;
       }
 
@@ -1904,11 +1922,17 @@ export class SparkingEngine {
         return;
       }
 
-      // 续接下一段 J（Sparking 状态下循环延长至形态上限！）
-      const cap = self.sparking ? stats.sparkingComboCap : stats.comboMaxHits;
-      if (inp.attackPressed && self.stateTimer < 0.14 && self.comboStep < cap) {
+      // 续接下一段 J（每 5 段必收招打飞并进入明确冷却，杜绝两套普攻无限连死！）
+      const hitInString = self.comboStep > 0 && self.comboStep % 5 === 0;
+      if (inp.attackPressed && !hitInString && self.stateTimer < 0.16) {
         this.startAttack(self, foe);
       } else if (self.stateTimer <= 0) {
+        if (hitInString) {
+          self.comboStep = 0;
+          self.attackCooldown = self.sparking ? 0.52 : 0.72;
+        } else {
+          self.attackCooldown = Math.max(self.attackCooldown, 0.22);
+        }
         self.state = 'idle';
       }
       this.applyPhysics(self, dt);
@@ -1919,8 +1943,8 @@ export class SparkingEngine {
     if (self.state === 'heavy_attack') {
       self.stateTimer -= dt;
       if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 16);
-      if (!self.attackHasHit && self.stateTimer < 0.18 && self.stateTimer > 0.02) {
-        if (self.pos.distanceTo(foe.pos) < 4.6 * stats.reachMul) {
+      if (!self.attackHasHit && self.stateTimer < 0.25 && self.stateTimer > 0.04) {
+        if (self.pos.distanceTo(foe.pos) < 4.8 * stats.reachMul) {
           self.attackHasHit = true;
           this.resolveHeavyHit(self, foe);
         }
@@ -1929,7 +1953,11 @@ export class SparkingEngine {
       if (self.attackHasHit && inp.dashPressed && this.tryDashCancel(self, foe, inp)) {
         return;
       }
-      if (self.stateTimer <= 0) self.state = 'idle';
+      if (self.stateTimer <= 0) {
+        self.comboStep = 0;
+        self.attackCooldown = Math.max(self.attackCooldown, 0.36);
+        self.state = 'idle';
+      }
       this.applyPhysics(self, dt);
       return;
     }
@@ -2219,23 +2247,22 @@ export class SparkingEngine {
     this.applyPhysics(self, dt);
   }
 
-  /** 长按普通攻击 J 蓄力重击（高伤 + 远击退 + 霸体 + 满蓄力破防与玻璃破碎！） */
+  /** 长按普通攻击 J 蓄力重击（高伤 + 远击退 + 霸体 + 命中可追击；可被普通防御挡住） */
   private startChargedLightSmash(self: Fighter, foe: Fighter, holdMs: number): void {
     const ratio = Math.min(1, Math.max(0, (holdMs - 260) / 560));
-    const isGuardCrush = holdMs >= 620;
     const stats = self.getEffectiveStats();
     self.state = 'heavy_attack';
-    self.activeDerivation = isGuardCrush ? 'K_hold' : 'K_tap';
+    self.activeDerivation = holdMs >= 520 ? 'K_hold' : 'K_tap';
     self.activeDerivationHoldRatio = ratio;
-    self.activeDerivationDamage = (42 + ratio * 40) * stats.attackMul;
-    self.stateTimer = 0.34;
+    self.activeDerivationDamage = (40 + ratio * 38) * stats.attackMul;
+    self.stateTimer = 0.38;
     self.attackHasHit = false;
     // 出招期间同样保持霸体！
-    self.superArmorTimer = Math.max(self.superArmorTimer, 0.36);
+    self.superArmorTimer = Math.max(self.superArmorTimer, 0.38);
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
 
     // 取消远距离自动磁吸冲刺！蓄力重击原地释放，仅保留极小前踏步惯性（挥空就挥空，手感真实）
-    self.vel.copy(self.forward.multiplyScalar(4.0));
+    self.vel.copy(self.forward.multiplyScalar(4.5));
     this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, self.getThemeColors().core, 0.24);
     this.sound.playDash();
   }
@@ -2391,12 +2418,11 @@ export class SparkingEngine {
 
   private startAttack(self: Fighter, foe: Fighter): void {
     const stats = self.getEffectiveStats();
-    const cap = self.sparking ? stats.sparkingComboCap : stats.comboMaxHits;
-    self.comboStep = self.comboStep >= cap ? 1 : self.comboStep + 1;
-    self.comboResetTimer = 0.88;
+    self.comboStep = self.comboStep >= 5 ? 1 : self.comboStep + 1;
+    self.comboResetTimer = 0.85;
     self.state = 'attack';
-    self.stateTimer = 0.24 / stats.attackSpeedMul;
-    self.attackCooldown = 0.13 / stats.attackSpeedMul;
+    self.stateTimer = 0.26 / stats.attackSpeedMul;
+    self.attackCooldown = 0.14 / stats.attackSpeedMul;
     self.attackHasHit = false;
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
 
@@ -2420,7 +2446,7 @@ export class SparkingEngine {
     self.activeDerivation = trigger;
     self.activeDerivationHoldRatio = holdRatio;
     const stats = self.getEffectiveStats();
-    self.stateTimer = Math.max(0.24, ((deriv?.frames.startup ?? 12) + (deriv?.frames.recovery ?? 14)) / 60);
+    self.stateTimer = 0.38;
     self.attackHasHit = false;
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
 
@@ -2460,55 +2486,61 @@ export class SparkingEngine {
     const deriv = formDef?.basics.derivations.find((d) => d.trigger === trigger);
     const colors = self.getThemeColors();
     const dmg = self.activeDerivationDamage * self.getProration(false);
-    const guardCrush = deriv?.tags.includes('guard_crush') || trigger === 'K_hold' || trigger === 'J1_K';
+    // 防御可以防住重击（破防仅由双击扑抓蒸馏与特定高耗必杀技承担）
+    const guardCrush = false;
 
     const dir = foe.pos.clone().sub(self.pos).setY(0).normalize();
     if (dir.lengthSq() < 0.01) dir.set(0, 0, 1);
-    let knock: THREE.Vector3 | null = dir.clone().multiplyScalar(18);
+    let knock: THREE.Vector3 | null = dir.clone().multiplyScalar(36).add(new THREE.Vector3(0, 7, 0));
     if (deriv?.knockback.direction === 'up') knock = new THREE.Vector3(dir.x * 5, 16, dir.z * 5);
     else if (deriv?.knockback.direction === 'down') knock = new THREE.Vector3(dir.x * 6, -20, dir.z * 6);
-    else if (deriv?.knockback.triggersVanishChase || trigger === 'K_hold' || trigger === 'J5_K' || trigger === 'Dash_K') {
-      knock = dir.clone().multiplyScalar(36).add(new THREE.Vector3(0, 7, 0));
-    }
 
-    const res = foe.takeDamage(dmg, guardCrush ? 1.15 : (deriv?.hitstunMs ?? 550) / 1000, knock, {
+    const res = foe.takeDamage(dmg, (deriv?.hitstunMs ?? 550) / 1000, knock, {
+      guardable: true,
       guardCrush,
+      chipRatio: 0.3,
       isHeavyOrSkill: true,
     });
     self.registerHitDealt(res.dealt, 'melee');
     self.addKi(16);
     foe.addKi(8);
 
-    if (deriv?.tags.includes('mark')) foe.markedTimer = 10.0;
-    if (deriv?.tags.includes('slow')) foe.slowTimer = 0.4;
-    if (self.formId === 'fable' && trigger === 'J4_K') {
-      this.schedule(0.5, self.profile.id, () => {
-        if (foe.state === 'ko') return;
-        const r = foe.takeDamage(10, 0.25, null, { guardable: false });
-        self.registerHitDealt(r.dealt, 'melee');
-        this.effects.spawnHitSpark(foe.chestPos, '#b9a8ff', true);
-      });
-    }
-
-    if (res.guardBroken) {
-      this.triggerGuardBreakFx(foe.chestPos, colors.core);
-    }
-
-    // 触发完美追击时间窗！（先让对手飞出 0.16s，再开启 0.62s 的完美瞬移窗口）
-    if (!res.guarded && (deriv?.knockback.triggersVanishChase || trigger === 'K_hold' || trigger === 'J5_K' || trigger === 'Dash_K')) {
-      self.vanishChaseDelay = 0.16;
-      self.vanishChaseWindow = 0.62;
-      self.vanishChaseCueShown = false;
-      self.vanishChaseCount = 0;
-      self.vanishChaseFreeFirst = false;
+    if (!res.guarded) {
+      if (deriv?.tags.includes('mark')) foe.markedTimer = 10.0;
+      if (deriv?.tags.includes('slow')) foe.slowTimer = 0.4;
+      if (self.formId === 'fable' && trigger === 'J4_K') {
+        this.schedule(0.5, self.profile.id, () => {
+          if (foe.state === 'ko') return;
+          const r = foe.takeDamage(10, 0.25, null, { guardable: false });
+          self.registerHitDealt(r.dealt, 'melee');
+          this.effects.spawnHitSpark(foe.chestPos, '#b9a8ff', true);
+        });
+      }
     }
 
     const hitPos = self.chestPos.clone().lerp(foe.chestPos, 0.6);
+    if (res.guarded) {
+      // 成功防御重击：金光盾环 + 强力击退拉开距离，不触发追击窗！
+      foe.vel.addScaledVector(dir, 14);
+      this.sound.playGuard();
+      this.effects.spawnShockwaveRing(hitPos, '#fff5cc', 0.55, 22, 0.28, true);
+      this.hitstop = 0.045;
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.3);
+      return;
+    }
+
+    // 触发完美追击时间窗！（仅重击打飞会开启，与普攻第 5 段打飞明确区分！）
+    self.vanishChaseDelay = 0.16;
+    self.vanishChaseWindow = 0.62;
+    self.vanishChaseCueShown = false;
+    self.vanishChaseCount = 0;
+    self.vanishChaseFreeFirst = false;
+
     this.sound.playHit(true);
     this.effects.spawnHitSpark(hitPos, colors.outer, true);
-    this.effects.spawnShockwaveRing(hitPos, colors.core, 0.5, 24, 0.28, true);
-    this.hitstop = 0.065;
-    this.shakeIntensity = Math.max(this.shakeIntensity, 0.52);
+    this.effects.spawnShockwaveRing(hitPos, colors.core, 0.62, 30, 0.32, true);
+    this.hitstop = 0.075;
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.62);
   }
 
   /** 耗气冲刺取消（Dash Cancel）：消耗半格气(50 Ki)或 10 Sparking 槽，立即取消攻击硬直突进续连！ */
@@ -2998,11 +3030,15 @@ export class SparkingEngine {
     const minGrabY = this.arena.getGroundHeight(self.pos.x, self.pos.z) + 0.1;
     if (self.pos.y < minGrabY) self.pos.y = minGrabY;
 
-    // 精确把被抓者脖颈（约 pos.y + 1.18m）锁在抓取者抬高的右手掌心！
-    const handPos = self.getGrabHandWorldPos();
-    const liftBlend = Math.min(1, self.grabPhase / 0.14);
-    const victimY = THREE.MathUtils.lerp(self.pos.y + 0.15, handPos.y - 1.18, liftBlend);
-    foe.pos.set(handPos.x, Math.max(minGrabY + 0.2, victimY), handPos.z);
+    // 保持两人清晰间距（1.18m）避免 chibi 模型穿模变瘪，同时被抓者平滑举离地面 0.88m 双脚悬空！
+    const liftBlend = Math.min(1, self.grabPhase / 0.16);
+    const holdDist = 1.18;
+    const victimX = self.pos.x + self.forward.x * holdDist;
+    const victimZ = self.pos.z + self.forward.z * holdDist;
+    const victimGround = this.arena.getGroundHeight(victimX, victimZ);
+    const victimY = THREE.MathUtils.lerp(self.pos.y + 0.05, self.pos.y + 0.88, liftBlend);
+    foe.pos.set(victimX, Math.max(victimGround + 0.12, victimY), victimZ);
+    const palmTarget = self.chestPos.clone().addScaledVector(self.forward, 0.68).add(new THREE.Vector3(0, 0.28, 0));
 
     // 中间 0.70s 持续蒸馏等量 Token/白米饭团（0.14 -> 0.84），上限 1.00 颗
     if (self.grabPhase >= 0.14 && self.grabPhase <= 0.84 && self.grabDistillAccum < 1.0) {
@@ -3038,13 +3074,13 @@ export class SparkingEngine {
         self.grabDistillFxTimer = 0.042;
         const c = self.getThemeColors();
         const streamColor = foe.isDeepSeek && foe.ricePersonaEnabled ? '#c8f8ff' : c.outer;
-        this.effects.spawnDistillStream(foe.chestPos, handPos, streamColor, c.core);
+        this.effects.spawnDistillStream(foe.chestPos, palmTarget, streamColor, c.core);
       }
       self.grabDistillTickTimer -= dt;
       if (self.grabDistillTickTimer <= 0) {
         self.grabDistillTickTimer = 0.14;
         this.sound.playDistillTick((self.grabPhase - 0.14) / 0.7);
-        this.effects.spawnShockwaveRing(handPos, self.getThemeColors().core, 0.25, 10, 0.18, true);
+        this.effects.spawnShockwaveRing(palmTarget, self.getThemeColors().core, 0.25, 10, 0.18, true);
       }
     }
 
@@ -3072,10 +3108,12 @@ export class SparkingEngine {
     self.vel.set(0, 0, 0);
 
     if (!self.grabThrowFired) {
-      // 挥臂前段仍短暂随掌心举到顶点
-      const handPos = self.getGrabHandWorldPos();
-      const minY = this.arena.getGroundHeight(handPos.x, handPos.z) + 0.35;
-      foe.pos.set(handPos.x, Math.max(minY, handPos.y - 1.08), handPos.z);
+      // 挥臂前段仍保持清晰间距举至最高点
+      const holdDist = 1.18;
+      const vx = self.pos.x + self.forward.x * holdDist;
+      const vz = self.pos.z + self.forward.z * holdDist;
+      const minY = this.arena.getGroundHeight(vx, vz) + 0.35;
+      foe.pos.set(vx, Math.max(minY, self.pos.y + 1.02), vz);
       foe.vel.set(0, 0, 0);
 
       if (self.grabPhase >= 0.26) {

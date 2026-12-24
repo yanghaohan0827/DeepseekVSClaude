@@ -1308,8 +1308,9 @@ export class Fighter {
       mixer.update(dt);
     }
 
-    // 扑抓 -> 掐脖举起蒸馏 -> 狠狠扔下 的精确四元数骨骼姿态覆盖！
+    // 扑抓 -> 掐脖举起蒸馏 -> 狠狠扔下 与 清晰打击挥拳/踢腿 的无扭曲欧拉骨骼覆盖！
     this.applyGrabBonePose(elapsed);
+    this.applyCombatBonePose();
 
     // 轻量程序化打击感增强 + 形态姿态偏移
     let rx = 0, ry = 0, rz = 0;
@@ -1332,13 +1333,41 @@ export class Fighter {
           oz = (Math.random() - 0.5) * 0.036;
           oy += 0.05 + Math.sin(elapsed * 28) * 0.02;
           break;
-        case 'attack':
-        case 'heavy_attack': {
-          const phase = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.24));
+        case 'attack': {
+          const phase = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.26));
           const swing = Math.sin(phase * Math.PI);
-          oz = 0.26 * swing;
-          if (this.comboStep === 5) {
+          const step = ((Math.max(1, this.comboStep) - 1) % 5) + 1;
+          // 每段击打给予鲜明的突进冲量与身法幅度！
+          oz = (step === 5 ? 0.66 : 0.48) * swing;
+          if (step === 1) ry = -0.32 * swing;
+          else if (step === 2) ry = 0.36 * swing;
+          else if (step === 3) {
+            ry = phase * Math.PI * 1.15;
+            rx = -0.2 * swing;
+          } else if (step === 4) {
+            oy += 0.26 * swing;
+            rx = -0.14 * swing;
+          } else {
             ry = phase * Math.PI * 2;
+            oy += 0.22 * swing;
+          }
+          break;
+        }
+        case 'heavy_attack': {
+          const phase = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.38));
+          if (phase < 0.34) {
+            // 蓄力后仰拉满前摇
+            const w = phase / 0.34;
+            oz = -0.28 * w;
+            rx = -0.22 * w;
+            ry = -0.45 * w;
+          } else {
+            // 猛烈向前爆发轰砸！
+            const s = (phase - 0.34) / 0.66;
+            const snap = Math.sin(s * Math.PI);
+            oz = THREE.MathUtils.lerp(-0.28, 0.72, Math.sin(s * Math.PI * 0.6));
+            rx = THREE.MathUtils.lerp(-0.22, 0.34, snap);
+            ry = THREE.MathUtils.lerp(-0.45, 0.48, Math.min(1, s * 1.5));
           }
           break;
         }
@@ -1382,24 +1411,23 @@ export class Fighter {
           oy = 0.25;
           break;
         case 'grab_lunge':
-          rx = 0.34;
-          oy += 0.08;
+          rx = 0.26;
+          oy += 0.06;
           break;
         case 'grab_distill':
-          // 蓄臂微仰气势与压制感
-          rx = -0.06 - (this.grabPhase > 0.85 ? (this.grabPhase - 0.85) * 0.6 : 0);
-          ox = (Math.random() - 0.5) * 0.018;
+          rx = -0.05;
+          ox = (Math.random() - 0.5) * 0.015;
           break;
         case 'grab_throw': {
           const p = Math.max(0, Math.min(1, this.grabPhase));
-          rx = p < 0.26 ? -0.25 : THREE.MathUtils.lerp(-0.25, 0.42, (p - 0.26) / 0.74);
-          oz = p >= 0.26 ? Math.sin(((p - 0.26) / 0.74) * Math.PI) * 0.32 : -0.1;
+          rx = p < 0.26 ? -0.18 : THREE.MathUtils.lerp(-0.18, 0.34, (p - 0.26) / 0.74);
+          oz = p >= 0.26 ? Math.sin(((p - 0.26) / 0.74) * Math.PI) * 0.3 : -0.08;
           break;
         }
         case 'grabbed':
-          ox = Math.sin(elapsed * 42) * 0.045;
-          oz = Math.cos(elapsed * 36) * 0.035;
-          rx = -0.18 + Math.sin(elapsed * 16) * 0.08;
+          ox = Math.sin(elapsed * 32) * 0.032;
+          oz = Math.cos(elapsed * 28) * 0.025;
+          rx = -0.08 + Math.sin(elapsed * 14) * 0.05;
           break;
         default:
           break;
@@ -1757,94 +1785,147 @@ export class Fighter {
   }
 
   /**
-   * 双击冲刺扑抓 -> 掐脖举起蒸馏 -> 狠狠扔下 的精确四元数骨骼覆盖
-   * 使用 Quaternion.setFromUnitVectors 精确对齐手臂方向，兼容全部 GLB 骨骼模型
+   * 普攻 5 段与重击的无扭曲清晰骨骼挥击覆盖（使用 XYZ 内旋欧拉角：先 Rz 落肩再 Rx 前后摆臂，杜绝袖口压扁扭曲！）
+   */
+  private applyCombatBonePose(): void {
+    const s = this.state;
+    if (s !== 'attack' && s !== 'heavy_attack') return;
+    const b = this.rig.bones;
+
+    if (s === 'attack') {
+      const p = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.26));
+      const snap = Math.sin(p * Math.PI);
+      const step = ((Math.max(1, this.comboStep) - 1) % 5) + 1;
+      if (step === 1) {
+        if (b.Spine) b.Spine.rotation.set(0.14 * snap, -0.3 * snap, 0);
+        if (b.Chest) b.Chest.rotation.set(0.12 * snap, -0.26 * snap, 0);
+        if (b.UpperArmR) b.UpperArmR.rotation.set(-1.62 * snap, 0, 0.68 * snap);
+        if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, 0.42 * snap);
+        if (b.UpperArmL) b.UpperArmL.rotation.set(0.55 * snap, 0, -0.35 * snap);
+      } else if (step === 2) {
+        if (b.Spine) b.Spine.rotation.set(0.14 * snap, 0.32 * snap, 0);
+        if (b.Chest) b.Chest.rotation.set(0.12 * snap, 0.28 * snap, 0);
+        if (b.UpperArmL) b.UpperArmL.rotation.set(-1.62 * snap, 0, -0.68 * snap);
+        if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, -0.42 * snap);
+        if (b.UpperArmR) b.UpperArmR.rotation.set(0.55 * snap, 0, 0.35 * snap);
+      } else if (step === 3) {
+        if (b.Spine) b.Spine.rotation.set(-0.16 * snap, 0.2 * snap, 0);
+        if (b.UpLegR) b.UpLegR.rotation.set(-1.28 * snap, 0, -0.18 * snap);
+        if (b.LegR) b.LegR.rotation.set(0.12 * snap, 0, 0);
+        if (b.UpLegL) b.UpLegL.rotation.set(0.32 * snap, 0, 0);
+        if (b.UpperArmR) b.UpperArmR.rotation.set(0.45 * snap, 0, 0.25 * snap);
+        if (b.UpperArmL) b.UpperArmL.rotation.set(-0.8 * snap, 0, -0.35 * snap);
+      } else if (step === 4) {
+        if (b.Spine) b.Spine.rotation.set(-0.1 * snap, 0.3 * snap, 0);
+        if (b.UpperArmL) b.UpperArmL.rotation.set(-2.15 * snap, 0, -0.62 * snap);
+        if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, -0.22 * snap);
+        if (b.UpperArmR) b.UpperArmR.rotation.set(0.65 * snap, 0, 0.35 * snap);
+        if (b.UpLegL) b.UpLegL.rotation.set(-0.65 * snap, 0, 0);
+        if (b.LegL) b.LegL.rotation.set(0.8 * snap, 0, 0);
+      } else {
+        if (b.Spine) b.Spine.rotation.set(0.24 * snap, 0, 0);
+        if (b.Chest) b.Chest.rotation.set(0.18 * snap, 0, 0);
+        if (b.UpperArmR) b.UpperArmR.rotation.set(-1.55 * snap, 0, 0.58 * snap);
+        if (b.UpperArmL) b.UpperArmL.rotation.set(-1.55 * snap, 0, -0.58 * snap);
+        if (b.UpLegR) b.UpLegR.rotation.set(-1.05 * snap, 0, 0);
+        if (b.UpLegL) b.UpLegL.rotation.set(0.55 * snap, 0, 0);
+      }
+      return;
+    }
+
+    const p = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.38));
+    if (p < 0.34) {
+      const w = p / 0.34;
+      if (b.Spine) b.Spine.rotation.set(-0.18 * w, -0.35 * w, 0);
+      if (b.Chest) b.Chest.rotation.set(-0.14 * w, -0.3 * w, 0);
+      if (b.UpperArmR) b.UpperArmR.rotation.set(-2.35 * w, 0, 0.58 * w);
+      if (b.UpperArmL) b.UpperArmL.rotation.set(0.5 * w, 0, -0.35 * w);
+    } else {
+      const sl = Math.min(1, (p - 0.34) / 0.45);
+      const ease = 1 - Math.pow(1 - sl, 3);
+      if (b.Spine) b.Spine.rotation.set(THREE.MathUtils.lerp(-0.18, 0.32, ease), THREE.MathUtils.lerp(-0.35, 0.36, ease), 0);
+      if (b.Chest) b.Chest.rotation.set(THREE.MathUtils.lerp(-0.14, 0.24, ease), THREE.MathUtils.lerp(-0.3, 0.28, ease), 0);
+      if (b.UpperArmR) b.UpperArmR.rotation.set(THREE.MathUtils.lerp(-2.35, -1.25, ease), 0, 0.62);
+      if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, 0.35 * ease);
+      if (b.UpperArmL) b.UpperArmL.rotation.set(THREE.MathUtils.lerp(0.5, -1.25, ease), 0, -0.58);
+      if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, -0.35 * ease);
+    }
+  }
+
+  /**
+   * 双击冲刺扑抓 -> 掐脖举起蒸馏 -> 狠狠扔下 的零扭曲 XYZ 欧拉骨骼覆盖
+   * 先 Rz 落肩再 Rx 前后摆臂，杜绝轴向翻滚导致袖口与胸腔模型变瘪！
    */
   private applyGrabBonePose(elapsed: number): void {
     const s = this.state;
     if (s !== 'grab_lunge' && s !== 'grab_distill' && s !== 'grab_throw' && s !== 'grabbed') return;
     const b = this.rig.bones;
-    const restR = new THREE.Vector3(-0.68, -0.73, 0).normalize();
-    const restL = new THREE.Vector3(0.68, -0.73, 0).normalize();
-
-    const aimBone = (bone: THREE.Object3D | undefined, restDir: THREE.Vector3, targetX: number, targetY: number, targetZ: number) => {
-      if (!bone) return;
-      const target = new THREE.Vector3(targetX, targetY, targetZ).normalize();
-      bone.quaternion.setFromUnitVectors(restDir, target);
-    };
 
     if (s === 'grab_lunge') {
-      // 双臂笔直前扑抓取、上身前压、双腿后收飞冲
-      if (b.Spine) b.Spine.rotation.set(0.32, 0, 0);
-      if (b.Chest) b.Chest.rotation.set(0.26, 0, 0);
-      if (b.Head) b.Head.rotation.set(-0.34, 0, 0);
-      aimBone(b.UpperArmR, restR, -0.14, 0.14, 0.98);
-      aimBone(b.UpperArmL, restL, 0.14, 0.14, 0.98);
-      if (b.ForeArmR) b.ForeArmR.rotation.set(-0.1, 0, 0);
-      if (b.ForeArmL) b.ForeArmL.rotation.set(-0.1, 0, 0);
-      if (b.UpLegR) b.UpLegR.rotation.set(0.45, 0, 0);
-      if (b.UpLegL) b.UpLegL.rotation.set(0.25, 0, 0);
-      if (b.LegR) b.LegR.rotation.set(0.35, 0, 0);
-      if (b.LegL) b.LegL.rotation.set(0.55, 0, 0);
+      if (b.Spine) b.Spine.rotation.set(0.24, 0, 0);
+      if (b.Chest) b.Chest.rotation.set(0.18, 0, 0);
+      if (b.Head) b.Head.rotation.set(-0.26, 0, 0);
+      if (b.UpperArmR) b.UpperArmR.rotation.set(-1.55, 0, 0.62);
+      if (b.UpperArmL) b.UpperArmL.rotation.set(-1.55, 0, -0.62);
+      if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, 0.32);
+      if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, -0.32);
+      if (b.UpLegR) b.UpLegR.rotation.set(0.38, 0, 0);
+      if (b.UpLegL) b.UpLegL.rotation.set(0.22, 0, 0);
+      if (b.LegR) b.LegR.rotation.set(0.3, 0, 0);
+      if (b.LegL) b.LegL.rotation.set(0.45, 0, 0);
       return;
     }
 
     if (s === 'grab_distill') {
       const p = Math.max(0, Math.min(1, this.grabPhase));
       const windup = p > 0.84 ? (p - 0.84) / 0.16 : 0;
-      const wobble = Math.sin(elapsed * 26) * 0.035;
-      // 右手高高前举掐脖，末段蓄势抬得更高准备下砸
-      if (b.Spine) b.Spine.rotation.set(-0.08 - windup * 0.16, -0.18, 0);
-      if (b.Chest) b.Chest.rotation.set(-0.06 - windup * 0.14, -0.16, 0);
-      if (b.Head) b.Head.rotation.set(-0.14, 0.12, 0);
-      aimBone(b.UpperArmR, restR, -0.1, 0.6 + windup * 0.34 + wobble, 0.78 - windup * 0.45);
-      if (b.ForeArmR) b.ForeArmR.rotation.set(-0.22, 0.1, 0);
-      // 左手微张蓄力平衡
-      aimBone(b.UpperArmL, restL, 0.56, -0.35, -0.45);
-      if (b.ForeArmL) b.ForeArmL.rotation.set(-0.35, 0, 0);
-      if (b.UpLegR) b.UpLegR.rotation.set(-0.12, 0, -0.08);
-      if (b.UpLegL) b.UpLegL.rotation.set(0.18, 0, 0.08);
+      const wobble = Math.sin(elapsed * 22) * 0.04;
+      if (b.Spine) b.Spine.rotation.set(-0.04 - windup * 0.08, -0.14, 0);
+      if (b.Chest) b.Chest.rotation.set(-0.04 - windup * 0.08, -0.12, 0);
+      if (b.Head) b.Head.rotation.set(-0.08, 0.08, 0);
+      if (b.UpperArmR) b.UpperArmR.rotation.set(-1.95 - windup * 0.55 + wobble, 0, 0.62);
+      if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, 0.42);
+      if (b.UpperArmL) b.UpperArmL.rotation.set(0.35, 0, -0.32);
+      if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, -0.15);
+      if (b.UpLegR) b.UpLegR.rotation.set(-0.08, 0, -0.05);
+      if (b.UpLegL) b.UpLegL.rotation.set(0.12, 0, 0.05);
       return;
     }
 
     if (s === 'grab_throw') {
       const p = Math.max(0, Math.min(1, this.grabPhase));
       if (p < 0.26) {
-        // 高举蓄臂顶点
         const w = p / 0.26;
-        if (b.Spine) b.Spine.rotation.set(-0.24 * (1 - w) + 0.1 * w, -0.22, 0);
-        if (b.Chest) b.Chest.rotation.set(-0.18 * (1 - w) + 0.12 * w, -0.2, 0);
-        aimBone(b.UpperArmR, restR, -0.08, 0.94, 0.28);
-        aimBone(b.UpperArmL, restL, 0.5, -0.2, -0.5);
+        if (b.Spine) b.Spine.rotation.set(-0.14 * (1 - w), -0.16, 0);
+        if (b.Chest) b.Chest.rotation.set(-0.1 * (1 - w), -0.14, 0);
+        if (b.UpperArmR) b.UpperArmR.rotation.set(-2.5, 0, 0.62);
+        if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, 0.35);
+        if (b.UpperArmL) b.UpperArmL.rotation.set(0.45, 0, -0.35);
       } else {
-        // 猛烈抡臂向下砸甩！
         const sl = Math.min(1, (p - 0.26) / 0.42);
         const ease = 1 - Math.pow(1 - sl, 3);
-        const ty = THREE.MathUtils.lerp(0.92, -0.58, ease);
-        const tz = THREE.MathUtils.lerp(0.32, 0.82, Math.sin(ease * Math.PI * 0.65));
-        if (b.Spine) b.Spine.rotation.set(THREE.MathUtils.lerp(0.1, 0.46, ease), THREE.MathUtils.lerp(-0.2, 0.2, ease), 0);
-        if (b.Chest) b.Chest.rotation.set(THREE.MathUtils.lerp(0.12, 0.34, ease), THREE.MathUtils.lerp(-0.18, 0.18, ease), 0);
-        if (b.Head) b.Head.rotation.set(-0.22, 0, 0);
-        aimBone(b.UpperArmR, restR, -0.1, ty, tz);
-        if (b.ForeArmR) b.ForeArmR.rotation.set(-0.15, 0, 0);
-        aimBone(b.UpperArmL, restL, 0.45, -0.4, -0.55);
+        if (b.Spine) b.Spine.rotation.set(THREE.MathUtils.lerp(0, 0.32, ease), THREE.MathUtils.lerp(-0.16, 0.18, ease), 0);
+        if (b.Chest) b.Chest.rotation.set(THREE.MathUtils.lerp(0, 0.24, ease), THREE.MathUtils.lerp(-0.14, 0.14, ease), 0);
+        if (b.Head) b.Head.rotation.set(-0.14, 0, 0);
+        if (b.UpperArmR) b.UpperArmR.rotation.set(THREE.MathUtils.lerp(-2.5, -0.72, ease), 0, 0.62);
+        if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, 0.42);
+        if (b.UpperArmL) b.UpperArmL.rotation.set(0.55, 0, -0.4);
       }
       return;
     }
 
-    // s === 'grabbed'：被掐脖悬空挣扎、头后仰、双手掰手腕、双腿乱蹬！（不改未打关键帧的 Neck 骨骼避免永不复位）
-    const kick = Math.sin(elapsed * 24);
-    const flail = Math.sin(elapsed * 19);
-    if (b.Spine) b.Spine.rotation.set(-0.22 + Math.sin(elapsed * 14) * 0.06, Math.sin(elapsed * 11) * 0.12, 0);
-    if (b.Chest) b.Chest.rotation.set(-0.18, Math.cos(elapsed * 13) * 0.1, 0);
-    if (b.Head) b.Head.rotation.set(-0.52 + Math.sin(elapsed * 21) * 0.08, Math.sin(elapsed * 17) * 0.15, 0);
-    aimBone(b.UpperArmR, restR, 0.18, 0.56 + flail * 0.12, 0.72);
-    aimBone(b.UpperArmL, restL, -0.18, 0.56 - flail * 0.12, 0.72);
-    if (b.ForeArmR) b.ForeArmR.rotation.set(-0.95, 0, 0);
-    if (b.ForeArmL) b.ForeArmL.rotation.set(-0.95, 0, 0);
-    if (b.UpLegR) b.UpLegR.rotation.set(-0.28 + kick * 0.42, 0, 0.08);
-    if (b.UpLegL) b.UpLegL.rotation.set(-0.28 - kick * 0.42, 0, -0.08);
-    if (b.LegR) b.LegR.rotation.set(0.45 + Math.max(0, -kick) * 0.45, 0, 0);
-    if (b.LegL) b.LegL.rotation.set(0.45 + Math.max(0, kick) * 0.45, 0, 0);
+    const kick = Math.sin(elapsed * 20);
+    const flail = Math.sin(elapsed * 16) * 0.14;
+    if (b.Spine) b.Spine.rotation.set(-0.08 + Math.sin(elapsed * 12) * 0.04, Math.sin(elapsed * 10) * 0.08, 0);
+    if (b.Chest) b.Chest.rotation.set(-0.06, Math.cos(elapsed * 11) * 0.06, 0);
+    if (b.Head) b.Head.rotation.set(-0.2 + Math.sin(elapsed * 16) * 0.06, Math.sin(elapsed * 13) * 0.1, 0);
+    if (b.UpperArmR) b.UpperArmR.rotation.set(-1.68 + flail, 0, 0.46);
+    if (b.UpperArmL) b.UpperArmL.rotation.set(-1.68 - flail, 0, -0.46);
+    if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, 0.18);
+    if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, -0.18);
+    if (b.UpLegR) b.UpLegR.rotation.set(-0.18 + kick * 0.34, 0, 0.06);
+    if (b.UpLegL) b.UpLegL.rotation.set(-0.18 - kick * 0.34, 0, -0.06);
+    if (b.LegR) b.LegR.rotation.set(0.32 + Math.max(0, -kick) * 0.32, 0, 0);
+    if (b.LegL) b.LegL.rotation.set(0.32 + Math.max(0, kick) * 0.32, 0, 0);
   }
 }

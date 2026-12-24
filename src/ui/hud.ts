@@ -728,7 +728,7 @@ export class HudView {
           <div class="ml-forms">${formHtml}</div>
 
           <div class="ml-basics">
-            <span><kbd>${kJ}</kbd> 普攻连击 / 长按蓄力(霸体+破防碎屏)</span>
+            <span><kbd>${kJ}</kbd> 普攻5段(末段打飞不可追击) / 长按<kbd>${kJ}</kbd> 重击(可防/击飞可追击；每段普攻长按可接重击)</span>
             <span><kbd>${kK}</kbd> 小冲刺 / 双击<kbd>${kK}</kbd> 扑抓蒸馏 / 连段中<kbd>${kK}</kbd> 耗半格气冲刺取消</span>
             <span><kbd>${kO}+${kK}</kbd> 超高速3D移动</span>
             <span><kbd>${kI}</kbd> 气弹 / 长按大气功弹</span>

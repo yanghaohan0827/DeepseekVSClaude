@@ -615,9 +615,9 @@ export class FighterAI {
         break;
     }
 
-    // 近战连击
+    // 近战连击（每一段普攻都可衔接重击打飞并追击！）
     if (dist < 4.6 && this.attackTick <= 0 && !inp.guard && !inp.charge) {
-      if (self.comboStep >= 3 && Math.random() < (hard ? 0.52 : easy ? 0.18 : 0.38)) {
+      if (self.comboStep >= 1 && Math.random() < (hard ? (self.comboStep >= 3 ? 0.56 : 0.24) : easy ? 0.14 : 0.26)) {
         inp.heavyPressed = true;
         inp.heavyReleased = true;
       } else {
@@ -757,18 +757,18 @@ export class FighterAI {
       }
     }
 
-    // 3) 玩家蓄力破防（lightCharging）：绝不站着吃破防，立刻冲刺绕背或打断！
+    // 3) 玩家蓄力重击（lightCharging）：现已可被常规防御 U 挡住，super_ai 灵活选择稳防反制或侧闪抓后摇！
     if (target.lightCharging && dist < 8.5) {
       this.resetBlastCharge();
-      if (dist < 4.4 && self.blastCooldown <= 0 && self.ki >= 25) {
-        inp.moveRight = this.strafeDir;
-        inp.dash = true;
-        inp.hyperDash = self.ki > 60 || self.sparking;
+      if (dist < 4.8 && Math.random() < (isSteady ? 0.68 : 0.45)) {
+        inp.guard = true;
+        inp.guardPressed = true;
         return inp;
       }
       inp.moveRight = this.strafeDir;
-      inp.moveForward = -0.35;
+      inp.moveForward = -0.3;
       inp.dash = true;
+      inp.hyperDash = self.ki > 60 || self.sparking;
       return inp;
     }
 
@@ -1065,15 +1065,15 @@ export class FighterAI {
         this.blastTick = 0.52;
       }
     } else {
-      // 近战黄金距离：极限快攻 + 完美派生 + 终结踢飞
+      // 近战黄金距离：极限快攻 + 任意段位衔接重击打飞并追击！
       if (this.attackTick <= 0) {
-        if (self.comboStep >= 4 && self.ki >= 160) {
+        if (self.comboStep >= 1 && (self.comboStep >= 4 || Math.random() < (isRushdown ? 0.32 : 0.2))) {
           inp.heavyPressed = true;
           inp.heavyReleased = true;
         } else {
           inp.attackPressed = true;
         }
-        this.attackTick = 0.13;
+        this.attackTick = 0.14;
       }
       inp.moveForward = dist > 3.0 ? 0.8 : 0.1;
       if (target.state !== 'hitstun') {
