@@ -163,6 +163,8 @@ export class Fighter {
 
   // Z 瞬移追击 & Z-Counter 反击对抗 & 气功弹拍飞/反弹 & 长按 J 蓄力重击 & 持续突进追击
   public vanishChaseWindow = 0;
+  public vanishChaseDelay = 0; // 击飞后短暂飞出再亮起完美追击窗口
+  public vanishChaseCueShown = false;
   public vanishChaseCount = 0;
   public vanishChaseFreeFirst = false;
   public zCounterWindow = 0;
@@ -544,6 +546,8 @@ export class Fighter {
     this.activeSkillCast = null;
     this.activeDerivation = null;
     this.vanishChaseWindow = 0;
+    this.vanishChaseDelay = 0;
+    this.vanishChaseCueShown = false;
     this.vanishChaseCount = 0;
     this.vanishChaseFreeFirst = false;
     this.zCounterWindow = 0;
@@ -880,10 +884,15 @@ export class Fighter {
     this.slowTimer = Math.max(0, this.slowTimer - dt);
     this.markedTimer = Math.max(0, this.markedTimer - dt);
     this.perceptionTimer = Math.max(0, this.perceptionTimer - dt);
-    this.vanishChaseWindow = Math.max(0, this.vanishChaseWindow - dt);
-    if (this.vanishChaseWindow <= 0) {
-      this.vanishChaseCount = 0;
-      this.vanishChaseFreeFirst = false;
+    if (this.vanishChaseDelay > 0) {
+      this.vanishChaseDelay = Math.max(0, this.vanishChaseDelay - dt);
+    } else {
+      this.vanishChaseWindow = Math.max(0, this.vanishChaseWindow - dt);
+      if (this.vanishChaseWindow <= 0) {
+        this.vanishChaseCount = 0;
+        this.vanishChaseFreeFirst = false;
+        this.vanishChaseCueShown = false;
+      }
     }
     this.zCounterWindow = Math.max(0, this.zCounterWindow - dt);
     this.guardPerfectTimer = Math.max(0, this.guardPerfectTimer - dt);
@@ -1384,7 +1393,9 @@ export class Fighter {
     if (this.lightCharging) badges.push(`蓄力 ${Math.min(100, Math.round((this.lightChargeTime / 0.72) * 100))}%`);
     if (this.guardDeflectTimer > 0) badges.push('偏转!');
     if (this.guardPerfectTimer > 0) badges.push('反弹窗!');
-    if (this.vanishChaseWindow > 0) badges.push('追击 [J/K]!');
+    if (this.vanishChaseDelay <= 0 && this.vanishChaseWindow > 0) {
+      badges.push('完美追击 [J] · 1格气!');
+    }
     if (this.riceEatingTimer > 0) badges.push('干饭中🍚');
 
     let formName = '';

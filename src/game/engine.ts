@@ -1413,32 +1413,48 @@ export class SparkingEngine {
       return;
     }
 
-    // 击飞后的 Z 瞬移追击窗口（Vanish Chase / Dragon Homing）
+    // 击飞后的 Z 瞬移追击完美时间窗（固定消耗 1 格气 = 100 Ki，按 J 瞬移到对方身后直接踢飞！）
     if (self.vanishChaseWindow > 0 && foe.state === 'knockback') {
-      const vc = self.getFormDef()?.basics.vanishChase;
-      const maxChases = (vc?.maxChases ?? 3) + (self.sparking ? 2 : 0);
-      if (inp.attackPressed && self.vanishChaseCount < maxChases) {
-        const rawCost = vc?.kiCostPerChase[Math.min(self.vanishChaseCount, (vc.kiCostPerChase.length || 1) - 1)] ?? 50;
-        const cost = self.vanishChaseFreeFirst && self.vanishChaseCount === 0
-          ? 0
-          : self.formId === 'haiku' ? Math.round(rawCost * 0.8) : rawCost;
-        if (self.sparking || self.ki >= cost) {
-          if (self.sparking) self.sparkingGauge = Math.max(0, self.sparkingGauge - (vc?.sparking.sparkingGaugeCost ?? 6));
-          else self.addKi(-cost);
-          this.performVanishChase(self, foe, inp.moveForward);
-          return;
+      if (self.vanishChaseDelay <= 0 && !self.vanishChaseCueShown) {
+        self.vanishChaseCueShown = true;
+        // 完美时间窗开启：在对手身上刷一圈醒目的金色提示光环 + 轻响
+        this.effects.spawnShockwaveRing(foe.chestPos, '#ffe46b', 2.4, -4.5, 0.36, true);
+        if (isPlayer) {
+          this.sound.playUI();
+          this.showBanner('追击时机!', '按 [J] 消耗 1 格气瞬移踢飞！', '#ffe46b', 0.52);
         }
       }
-      if (inp.dashPressed) {
-        const homingCost = vc?.dragonHomingKiCost ?? 30;
-        if (self.sparking || self.ki >= homingCost) {
-          if (!self.sparking) self.addKi(-homingCost);
-          const dir = foe.pos.clone().sub(self.pos).normalize();
-          self.vel.copy(dir.multiplyScalar(stats.dashSpeed * 1.25));
-          self.vanishChaseWindow = 0;
-          self.state = 'dash';
-          this.sound.playVanish();
-          this.effects.setSpeedLines(0.9, colors.core);
+
+      if (self.vanishChaseDelay <= 0) {
+        const maxChases = 5;
+        if (inp.attackPressed && self.vanishChaseCount < maxChases) {
+          const kiCost = 100; // 统一每次追击消耗 1 格气力
+          if (self.sparking) {
+            self.sparkingGauge = Math.max(0, self.sparkingGauge - 20);
+            if (self.sparkingGauge <= 0) self.sparking = false;
+            this.performVanishChase(self, foe, inp.moveForward);
+            return;
+          } else if (self.ki >= kiCost) {
+            self.addKi(-kiCost);
+            this.performVanishChase(self, foe, inp.moveForward);
+            return;
+          } else if (isPlayer) {
+            this.showBanner('气力不足', '瞬移追击需要 1 格气力', '#ffaa55', 0.65);
+          }
+        }
+        if (inp.dashPressed) {
+          const homingCost = 50;
+          if (self.sparking || self.ki >= homingCost) {
+            if (!self.sparking) self.addKi(-homingCost);
+            const dir = foe.chestPos.clone().sub(self.chestPos).normalize();
+            self.vel.copy(dir.multiplyScalar(stats.dashSpeed * 1.25));
+            self.vanishChaseWindow = 0;
+            self.vanishChaseDelay = 0;
+            self.vanishChaseCueShown = false;
+            self.state = 'dash';
+            this.sound.playVanish();
+            this.effects.setSpeedLines(0.9, colors.core);
+          }
         }
       }
     }
@@ -1809,14 +1825,9 @@ export class SparkingEngine {
     self.superArmorTimer = Math.max(self.superArmorTimer, 0.36);
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
 
-    const toFoe = foe.chestPos.clone().sub(self.chestPos);
-    const dist = toFoe.length();
-    if (dist > 1.8 && dist < 13) {
-      self.vel.copy(toFoe.normalize().multiplyScalar(Math.min(42, dist * 7.8)));
-    } else {
-      self.vel.copy(self.forward.multiplyScalar(14));
-    }
-    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, self.getThemeColors().core, 0.28);
+    // 取消远距离自动磁吸冲刺！蓄力重击原地释放，仅保留极小前踏步惯性（挥空就挥空，手感真实）
+    self.vel.copy(self.forward.multiplyScalar(4.0));
+    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, self.getThemeColors().core, 0.24);
     this.sound.playDash();
   }
 
@@ -1916,7 +1927,9 @@ export class SparkingEngine {
         this.hitstop = Math.max(this.hitstop, 0.085);
 
         if (rush.vanishChaseAfter) {
-          self.vanishChaseWindow = (self.getFormDef()?.basics.vanishChase.inputWindowMs ?? 500) / 1000;
+          self.vanishChaseDelay = 0.16;
+          self.vanishChaseWindow = 0.62;
+          self.vanishChaseCueShown = false;
           self.vanishChaseCount = 0;
         }
       });
@@ -2013,12 +2026,12 @@ export class SparkingEngine {
       self.faceTowards(foe.pos, 1);
       this.sound.playVanish();
       this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, self.getThemeColors().core, 0.3);
+    } else if (trigger === 'Dash_J' || trigger === 'Dash_K') {
+      // 只有本来就在冲刺中的冲刺打击才保留冲刺惯性
+      self.vel.copy(self.forward.multiplyScalar(18));
     } else {
-      const toFoe = foe.pos.clone().sub(self.pos);
-      const dist = toFoe.length();
-      if (dist > 2.0 && dist < 10) {
-        self.vel.copy(toFoe.normalize().multiplyScalar(Math.min(32, dist * 6.5)));
-      }
+      // 普通/派生重击取消自动向敌人冲刺，原地稳稳挥砸（仅保留极小前踏步）
+      self.vel.copy(self.forward.multiplyScalar(3.5));
     }
 
     if (deriv) {
@@ -2072,11 +2085,13 @@ export class SparkingEngine {
       this.triggerGuardBreakFx(foe.chestPos, colors.core);
     }
 
-    // 触发 Z 瞬移追击窗口！
+    // 触发完美追击时间窗！（先让对手飞出 0.16s，再开启 0.62s 的完美瞬移窗口）
     if (!res.guarded && (deriv?.knockback.triggersVanishChase || trigger === 'K_hold' || trigger === 'J5_K' || trigger === 'Dash_K')) {
-      self.vanishChaseWindow = (formDef?.basics.vanishChase.inputWindowMs ?? 500) / 1000;
+      self.vanishChaseDelay = 0.16;
+      self.vanishChaseWindow = 0.62;
+      self.vanishChaseCueShown = false;
       self.vanishChaseCount = 0;
-      self.vanishChaseFreeFirst = self.formId === 'fable' && trigger === 'J5_K';
+      self.vanishChaseFreeFirst = false;
     }
 
     const hitPos = self.chestPos.clone().lerp(foe.chestPos, 0.6);
@@ -2088,41 +2103,59 @@ export class SparkingEngine {
   }
 
   private performVanishChase(self: Fighter, foe: Fighter, dirInput: number): void {
-    const vc = self.getFormDef()?.basics.vanishChase;
     const colors = self.getThemeColors();
     self.vanishChaseCount += 1;
-    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, colors.core, 0.36);
+    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, colors.core, 0.38);
 
-    // 瞬移到对手飞行前方拦截！
-    const intercept = foe.pos.clone().add(foe.vel.clone().normalize().multiplyScalar(2.4));
+    // 确定对手飞行方向（若对手刚撞墙速度归零，回退使用相对向量避免重合穿模）
+    const flyDir = foe.vel.clone();
+    if (flyDir.lengthSq() < 1.0) {
+      flyDir.copy(foe.pos).sub(self.pos);
+    }
+    if (flyDir.lengthSq() < 0.01) {
+      flyDir.copy(self.forward);
+    } else {
+      flyDir.normalize();
+    }
+
+    // 瞬移到对方飞行方向后方拦截位置（面对对手后背/脊背，一脚踹飞！）
+    const intercept = foe.pos.clone().addScaledVector(flyDir, 2.55);
+    intercept.y = Math.max(0.35, Math.min(25, intercept.y));
     self.pos.copy(intercept);
-    self.pos.y = Math.max(0.5, self.pos.y);
     self.faceTowards(foe.pos, 1);
     self.vel.set(0, 0, 0);
     self.state = 'attack';
-    self.stateTimer = 0.22;
+    self.stateTimer = 0.24;
     self.attackHasHit = true;
 
-    const backDir = self.pos.clone().sub(foe.pos).setY(0).normalize().multiplyScalar(-1);
+    // 踢飞方向：默认朝对面方向回踢（经典 BT3 乒乓瞬移踢，不会轻易踢出边界），↑上挑 / ↓砸地
+    const kickDir = self.pos.clone().sub(foe.pos).setY(0);
+    if (kickDir.lengthSq() < 0.01) kickDir.copy(flyDir);
+    else kickDir.normalize().multiplyScalar(-1);
+
     const knock =
       dirInput > 0.3
-        ? new THREE.Vector3(backDir.x * 14, 18, backDir.z * 14)
+        ? new THREE.Vector3(kickDir.x * 16, 20, kickDir.z * 16)
         : dirInput < -0.3
-          ? new THREE.Vector3(backDir.x * 14, -22, backDir.z * 14)
-          : backDir.multiplyScalar(32).add(new THREE.Vector3(0, 5, 0));
+          ? new THREE.Vector3(kickDir.x * 16, -24, kickDir.z * 16)
+          : kickDir.multiplyScalar(34).add(new THREE.Vector3(0, 6, 0));
 
-    const dmg = (vc?.damagePerChase ?? 22) * self.getProration(false);
-    const res = foe.takeDamage(dmg, 0.8, knock, { guardable: false, isHeavyOrSkill: true });
+    const dmg = 32 * self.getEffectiveStats().attackMul * self.getProration(false);
+    const res = foe.takeDamage(dmg, 0.9, knock, { guardable: false, isHeavyOrSkill: true });
     self.registerHitDealt(res.dealt, 'melee');
-    self.vanishChaseWindow = (vc?.inputWindowMs ?? 500) / 1000;
+
+    // 重新开启下一次完美追击时间窗（飞出 0.16s 后再亮起 0.62s）
+    self.vanishChaseDelay = 0.16;
+    self.vanishChaseWindow = 0.62;
+    self.vanishChaseCueShown = false;
 
     this.sound.playVanish();
     this.sound.playHit(true);
     this.effects.spawnHitSpark(foe.chestPos, colors.core, true);
-    this.effects.spawnShockwaveRing(foe.chestPos, colors.outer, 0.6, 28, 0.3, true);
-    this.hitstop = 0.07;
-    this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
-    this.showBanner(`Z 追击 ×${self.vanishChaseCount}!`, 'Vanish Chase!', colors.core, 0.65);
+    this.effects.spawnShockwaveRing(foe.chestPos, colors.outer, 0.6, 30, 0.32, true);
+    this.hitstop = 0.075;
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.62);
+    this.showBanner(`Z 追击 ×${self.vanishChaseCount}!`, '瞬移踢飞 (-1格气)', colors.core, 0.72);
   }
 
   private fireKiBlast(self: Fighter, foe: Fighter, inp: FighterInput): void {
