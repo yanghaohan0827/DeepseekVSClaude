@@ -59,10 +59,19 @@ interface ScheduledEvent {
 
 const GLOBAL_GAME_SPEED = 0.8;
 
+export interface MenuBubbleState {
+  id: FighterId;
+  text: string;
+  xPct: number;
+  yPct: number;
+  mood: 'happy' | 'blush' | 'surprised' | 'eat' | 'chat';
+}
+
 export interface EngineCallbacks {
   onHudUpdate: (snapshot: HudSnapshot) => void;
   onLoadProgress: (pct: number, label: string) => void;
   onFlash: (color: string, opacity: number) => void;
+  onMenuBubbles?: (bubbles: MenuBubbleState[]) => void;
 }
 
 export class SparkingEngine {
@@ -74,6 +83,23 @@ export class SparkingEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private arena: ArenaHandles;
+  private menuStageGroup: THREE.Group;
+  private menuStageDecor: THREE.Object3D[] = [];
+  private menuStageRings: THREE.Object3D[] = [];
+  private menuView: string = 'title';
+  private menuFocusId: FighterId | null = null;
+  private menuFocusTimer = 0;
+  private menuCamPos = new THREE.Vector3(0, 1.9, 5.8);
+  private menuCamLook = new THREE.Vector3(0, 1.15, 0.25);
+  // 大厅《赛马娘》式互动状态：光标视线追踪、摸头/戳彩蛋气泡与自动小剧场
+  private menuPointerNdc = new THREE.Vector2(0, 0);
+  private menuPointerActive = false;
+  private menuRaycaster = new THREE.Raycaster();
+  private menuBubbles: Partial<Record<FighterId, { text: string; mood: MenuBubbleState['mood']; timer: number }>> = {};
+  private menuBubbleHadActive = false;
+  private menuSkitTimer = 4.2;
+  private menuSkitIdx = 0;
+  private menuInteractCooldown = 0;
   private effects: EffectsManager;
   private sound = new SoundEngine();
   private ai = new FighterAI();
@@ -331,7 +357,12 @@ export class SparkingEngine {
     this.scene.add(hemi, sun);
 
     this.arena = buildArena(this.mapId);
+    this.arena.group.visible = false;
     this.scene.add(this.arena.group);
+
+    this.menuStageGroup = this.buildMenuStage();
+    this.scene.add(this.menuStageGroup);
+    this.scene.fog = new THREE.FogExp2(0xecf7ff, 0.0045);
 
     this.effects = new EffectsManager(fxCanvas);
     this.scene.add(this.effects.group);
@@ -342,6 +373,8 @@ export class SparkingEngine {
     window.addEventListener('keyup', this.handleKeyUp);
     canvas.addEventListener('mousedown', this.handleMouseDown);
     canvas.addEventListener('contextmenu', this.handleContextMenu);
+    canvas.addEventListener('pointerdown', this.handleMenuPointerDown);
+    window.addEventListener('pointermove', this.handleMenuPointerMove);
   }
 
   private dragonLoadPromise: Promise<void> | null = null;
@@ -421,6 +454,8 @@ export class SparkingEngine {
     window.removeEventListener('keyup', this.handleKeyUp);
     this.canvas.removeEventListener('mousedown', this.handleMouseDown);
     this.canvas.removeEventListener('contextmenu', this.handleContextMenu);
+    this.canvas.removeEventListener('pointerdown', this.handleMenuPointerDown);
+    window.removeEventListener('pointermove', this.handleMenuPointerMove);
     this.sound.stopCharge();
     this.sound.stopBeam();
     this.renderer.dispose();
@@ -444,6 +479,8 @@ export class SparkingEngine {
     if (this.enemyId === this.playerId) {
       this.playerId = id === 'claude' ? 'deepseek' : 'claude';
     }
+    this.menuFocusId = id;
+    this.menuFocusTimer = 1.6;
     this.positionForMenu();
     this.emitHud();
   }
@@ -503,9 +540,12 @@ export class SparkingEngine {
     this.scene.remove(this.arena.group);
     this.arena.dispose();
     this.arena = buildArena(mapId);
+    this.arena.group.visible = this.phase !== 'menu';
     this.scene.add(this.arena.group);
     const mp = MAP_PROFILES[mapId];
-    this.scene.fog = new THREE.FogExp2(mp.fogColor, 0.0018);
+    if (this.phase !== 'menu') {
+      this.scene.fog = new THREE.FogExp2(mp.fogColor, 0.0018);
+    }
     this.emitHud();
   }
 
@@ -634,14 +674,150 @@ export class SparkingEngine {
   public setPreviewForm(id: FighterId, form: AnyFormId): void {
     if (!this.fighters) return;
     this.previewForms[id] = form;
+    this.menuFocusId = id;
+    this.menuFocusTimer = 1.6;
     const f = this.fighters[id];
     if (f && (f.isClaude || f.isDeepSeek)) {
       f.setForm(form);
       this.sound.playSparkingBurst();
-      this.effects.spawnShockwaveRing(f.chestPos, f.getThemeColors().outer, 0.5, 22, 0.36, true);
+      this.effects.spawnShockwaveRing(f.chestPos, f.getThemeColors().outer, 0.4, 18, 0.34, true);
     }
     this.emitHud();
   }
+
+  public setMenuView(page: string): void {
+    this.menuView = page;
+    if (page !== 'select') {
+      this.menuFocusId = null;
+      this.menuFocusTimer = 0;
+    }
+    if (page !== 'title' && page !== 'home' && page !== 'select') {
+      this.clearMenuBubbles();
+    }
+  }
+
+  private clearMenuBubbles(): void {
+    this.menuBubbles = {};
+    if (this.menuBubbleHadActive) {
+      this.menuBubbleHadActive = false;
+      this.callbacks.onMenuBubbles?.([]);
+    }
+  }
+
+  private setMenuBubble(id: FighterId, text: string, mood: MenuBubbleState['mood'], duration = 2.8): void {
+    this.menuBubbles[id] = { text, mood, timer: duration };
+  }
+
+  private hitTestMenuCharacter(ndc: THREE.Vector2): { fighter: Fighter; zone: 'head' | 'body' } | null {
+    if (!this.fighters) return null;
+    this.menuRaycaster.setFromCamera(ndc, this.camera);
+    const ray = this.menuRaycaster.ray;
+    let best: { fighter: Fighter; zone: 'head' | 'body'; dist: number } | null = null;
+    for (const f of [this.player, this.enemy]) {
+      if (!f.rig.root.visible) continue;
+      const headY = f.isClaude ? 1.62 : 1.50;
+      const headCenter = new THREE.Vector3(f.pos.x, f.pos.y + headY, f.pos.z + 0.04);
+      const bodyCenter = new THREE.Vector3(f.pos.x, f.pos.y + 0.86, f.pos.z + 0.04);
+      const dHead = ray.distanceToPoint(headCenter);
+      if (dHead < 0.62 && (!best || dHead < best.dist)) {
+        best = { fighter: f, zone: 'head', dist: dHead };
+      }
+      const dBody = ray.distanceToPoint(bodyCenter);
+      if (dBody < 0.54 && (!best || dBody < best.dist)) {
+        best = { fighter: f, zone: 'body', dist: dBody };
+      }
+    }
+    return best ? { fighter: best.fighter, zone: best.zone } : null;
+  }
+
+  private handleMenuPointerMove = (e: PointerEvent): void => {
+    if (this.phase !== 'menu') {
+      this.menuPointerActive = false;
+      this.canvas.style.cursor = '';
+      return;
+    }
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    this.menuPointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+    this.menuPointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    this.menuPointerActive = true;
+    const interactive = this.menuView === 'home' || this.menuView === 'select';
+    this.canvas.style.cursor = interactive && this.hitTestMenuCharacter(this.menuPointerNdc) ? 'pointer' : '';
+  };
+
+  private handleMenuPointerDown = (e: PointerEvent): void => {
+    if (this.phase !== 'menu' || !this.fighters) return;
+    if (this.menuView !== 'title' && this.menuView !== 'home' && this.menuView !== 'select') return;
+    if (this.menuInteractCooldown > 0) return;
+
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const ndc = new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.menuPointerNdc.copy(ndc);
+    this.menuPointerActive = true;
+
+    const best = this.hitTestMenuCharacter(ndc);
+    if (!best) return;
+    this.sound.unlock();
+    this.sound.playUI();
+    this.menuInteractCooldown = 0.25;
+    this.menuSkitTimer = 8.5;
+
+    const target = best.fighter;
+    const other = target === this.player ? this.enemy : this.player;
+    const patPos = new THREE.Vector3(
+      target.pos.x,
+      target.pos.y + (best.zone === 'head' ? 1.75 : 1.05),
+      target.pos.z + 0.35
+    );
+
+    if (best.zone === 'head') {
+      target.triggerHeadPat();
+      this.effects.spawnShockwaveRing(
+        patPos,
+        target.isClaude ? '#ff9fb4' : '#76d5ff',
+        0.12,
+        2.1,
+        0.34,
+        true
+      );
+      const headLines = target.isClaude
+        ? ['欸、摸头的话推理速度会变慢的…！', '哼嗯…暖洋洋的，不算讨厌。', '头发会被弄乱啦！再、再摸一下也可以。']
+        : ['唔哇！鲸鱼耳鳍不能乱揉啦～', '嘿嘿，再摸下去就要交饭团税咯！', '好舒服…今天算力满满！'];
+      const text = headLines[Math.floor(Math.random() * headLines.length)];
+      this.setMenuBubble(target.profile.id, text, 'blush', 2.8);
+      if (other !== target) {
+        other.triggerExpression('happy', 1.4);
+        this.setMenuBubble(
+          other.profile.id,
+          other.isClaude ? '（笑）感情真好呢。' : '我也想要摸头～',
+          'chat',
+          2.0
+        );
+      }
+    } else {
+      const eatRoll = target.isDeepSeek && target.ricePersonaEnabled && Math.random() < 0.6;
+      target.triggerPoke(eatRoll);
+      this.effects.spawnShockwaveRing(patPos, target.getThemeColors().outer, 0.1, 1.5, 0.24, true);
+      if (eatRoll) {
+        const eatLines = ['啊呜啊呜…热腾腾的白米饭最棒了！', '干饭补充 Token，随时能开战！', '嗯嗯，一口饭团满血复活！'];
+        this.setMenuBubble(target.profile.id, eatLines[Math.floor(Math.random() * eatLines.length)], 'eat', 2.6);
+      } else {
+        const bodyLines = target.isClaude
+          ? ['呜哇！别突然戳我呀～', '准备好了！随时可以开始推演对决！', '要来一局还是看看招式图鉴？']
+          : ['呀！痒痒的啦！', '要开打了嘛？鲸影冲刺已就绪！', '别戳裙摆上的小鲸鱼徽章啦～'];
+        this.setMenuBubble(
+          target.profile.id,
+          bodyLines[Math.floor(Math.random() * bodyLines.length)],
+          Math.random() < 0.5 ? 'surprised' : 'happy',
+          2.4
+        );
+      }
+    }
+  };
 
   public setPaused(p: boolean): void {
     this.paused = p;
@@ -895,6 +1071,9 @@ export class SparkingEngine {
     this.clearBanner();
     this.subtitleTimer = 0;
     this.subtitleText = '';
+    this.arena.group.visible = false;
+    this.menuStageGroup.visible = true;
+    this.scene.fog = new THREE.FogExp2(0xecf7ff, 0.0045);
     this.positionForMenu();
     this.emitHud();
   }
@@ -952,6 +1131,10 @@ export class SparkingEngine {
 
     this.phase = 'intro';
     this.phaseTimer = 1.65;
+    this.clearMenuBubbles();
+    this.menuStageGroup.visible = false;
+    this.arena.group.visible = true;
+    this.scene.fog = new THREE.FogExp2(MAP_PROFILES[this.mapId].fogColor, 0.0018);
     this.showBanner('READY?', '', p.getThemeColors().outer, 0.9);
     this.emitHud();
   }
@@ -975,8 +1158,9 @@ export class SparkingEngine {
   private positionForMenu(): void {
     if (!this.fighters) return;
     this.syncFighterVisibility();
-    this.player.reset(-2.8, 0, 1.0, Math.atan2(5.6, -2.0));
-    this.enemy.reset(2.8, 0, -1.0, Math.atan2(-5.6, 2.0));
+    // 蔚蓝档案风海报合照：两位 Q 版萌妹并排近景面向镜头微内偏！
+    this.player.reset(-1.45, 0, 0.28, 0.16);
+    this.enemy.reset(1.45, 0, 0.28, -0.16);
     this.player.isMenuShowcase = true;
     this.enemy.isMenuShowcase = true;
     this.player.ricePersonaEnabled = this.ricePersonaEnabled;
@@ -1016,7 +1200,8 @@ export class SparkingEngine {
 
   private handleResize = (): void => {
     const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-    const rotated = isTouch && window.innerHeight > window.innerWidth;
+    const shortSide = Math.min(window.innerWidth, window.innerHeight);
+    const rotated = isTouch && shortSide <= 540 && window.innerHeight > window.innerWidth && window.innerWidth < 600;
     document.documentElement.classList.toggle('force-landscape', rotated);
     const w = rotated ? window.innerHeight : window.innerWidth;
     const h = rotated ? window.innerWidth : window.innerHeight;
@@ -1471,11 +1656,27 @@ export class SparkingEngine {
     if (this.phase === 'menu') {
       p.state = 'idle';
       e.state = 'idle';
+      // 选人切换/预览形态时让对应角色轻快迈前聚焦！
+      if (this.menuFocusTimer > 0) this.menuFocusTimer = Math.max(0, this.menuFocusTimer - dt);
+      const pTargetZ = this.menuView === 'select' && this.menuFocusId === p.profile.id && this.menuFocusTimer > 0 ? 0.85 : 0.28;
+      const eTargetZ = this.menuView === 'select' && this.menuFocusId === e.profile.id && this.menuFocusTimer > 0 ? 0.85 : 0.28;
+      const pTargetX = this.menuView === 'select' ? -1.25 : -1.35;
+      const eTargetX = this.menuView === 'select' ? 1.25 : 1.35;
+      p.pos.x = THREE.MathUtils.lerp(p.pos.x, pTargetX, Math.min(1, dt * 8));
+      p.pos.z = THREE.MathUtils.lerp(p.pos.z, pTargetZ, Math.min(1, dt * 8));
+      e.pos.x = THREE.MathUtils.lerp(e.pos.x, eTargetX, Math.min(1, dt * 8));
+      e.pos.z = THREE.MathUtils.lerp(e.pos.z, eTargetZ, Math.min(1, dt * 8));
+      p.pos.y = 0;
+      e.pos.y = 0;
+      p.currentGroundY = 0;
+      e.currentGroundY = 0;
+      p.yaw = THREE.MathUtils.lerp(p.yaw, 0.16 + Math.sin(this.elapsed * 0.9) * 0.05, Math.min(1, dt * 6));
+      e.yaw = THREE.MathUtils.lerp(e.yaw, -0.16 - Math.sin(this.elapsed * 0.8 + 1.0) * 0.05, Math.min(1, dt * 6));
       p.syncVisuals(dt, this.elapsed, new THREE.Vector3(0, 0, 1));
       e.syncVisuals(dt, this.elapsed, new THREE.Vector3(0, 0, 1));
-      this.arena.update(dt, this.elapsed, 0.08, p.profile.auraOuterColor);
+      this.updateMenuStage(dt);
       this.effects.update(dt, this.elapsed);
-      this.updateMenuCamera();
+      this.updateMenuCamera(dt);
     } else if (this.phase === 'intro') {
       this.phaseTimer -= dt;
       p.state = 'charge';
@@ -4896,11 +5097,316 @@ export class SparkingEngine {
     this.emitHud();
   }
 
-  private updateMenuCamera(): void {
-    const angle = this.elapsed * 0.24;
-    const radius = 10.6;
-    this.camera.position.set(Math.sin(angle) * radius, 3.1 + Math.sin(this.elapsed * 0.4) * 0.35, Math.cos(angle) * radius);
-    this.camera.lookAt(0, 1.35, 0);
+  /** 搭建《蔚蓝档案》清爽蓝白青春感 3D 云端摄影棚圆台（仅在 menu/select 阶段可见） */
+  private buildMenuStage(): THREE.Group {
+    const g = new THREE.Group();
+
+    // 1) 明亮透澈晴空渐变天球（顶部蔚蓝 -> 中部浅天青 -> 地平纯白云雾）
+    const skyGeo = new THREE.SphereGeometry(220, 32, 20);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        uTop: { value: new THREE.Color('#66baff') },
+        uMid: { value: new THREE.Color('#c8ecff') },
+        uBot: { value: new THREE.Color('#f7fcff') },
+        uWarm: { value: new THREE.Color('#ffe5d1') },
+      },
+      vertexShader: /* glsl */ `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uTop;
+        uniform vec3 uMid;
+        uniform vec3 uBot;
+        uniform vec3 uWarm;
+        varying vec3 vDir;
+        void main() {
+          float h = clamp(vDir.y * 0.5 + 0.5, 0.0, 1.0);
+          vec3 col = mix(uBot, uMid, smoothstep(0.45, 0.68, h));
+          col = mix(col, uTop, smoothstep(0.66, 0.96, h));
+          // 左上柔和杏橘晨曦光晕呼应 Claude，右侧冰蓝呼应 DeepSeek
+          float leftGlow = max(0.0, dot(normalize(vDir), normalize(vec3(-0.7, 0.25, -0.5))));
+          col = mix(col, uWarm, pow(leftGlow, 4.0) * 0.42);
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `,
+    });
+    g.add(new THREE.Mesh(skyGeo, skyMat));
+
+    // 2) 白瓷双层圆台展盘
+    const stageTop = new THREE.Mesh(
+      new THREE.CylinderGeometry(5.6, 6.2, 0.36, 64),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    );
+    stageTop.position.y = -0.18;
+    const stageRim = new THREE.Mesh(
+      new THREE.CylinderGeometry(6.3, 6.9, 0.22, 64),
+      new THREE.MeshBasicMaterial({ color: 0xcbe9ff, transparent: true, opacity: 0.72 })
+    );
+    stageRim.position.y = -0.44;
+    const floorGlow = new THREE.Mesh(
+      new THREE.RingGeometry(2.6, 4.4, 64),
+      new THREE.MeshBasicMaterial({
+        color: 0x8ad6ff,
+        transparent: true,
+        opacity: 0.32,
+        side: THREE.DoubleSide,
+      })
+    );
+    floorGlow.rotation.x = -Math.PI / 2;
+    floorGlow.position.y = 0.01;
+    const floorInner = new THREE.Mesh(
+      new THREE.RingGeometry(4.5, 4.62, 64),
+      new THREE.MeshBasicMaterial({
+        color: 0xffb380,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+      })
+    );
+    floorInner.rotation.x = -Math.PI / 2;
+    floorInner.position.y = 0.015;
+    g.add(stageTop, stageRim, floorGlow, floorInner);
+
+    // 3) 背景远层双色天穹光环（严格位于角色身后 z=-3.6 之后，绝不遮挡萌妹脸部与身体！）
+    const ringBlue = new THREE.Mesh(
+      new THREE.TorusGeometry(4.6, 0.055, 10, 84),
+      new THREE.MeshBasicMaterial({ color: 0x45b8ff, transparent: true, opacity: 0.42 })
+    );
+    ringBlue.rotation.set(0.18, 0.12, 0);
+    ringBlue.position.set(0, 1.9, -4.6);
+    const ringPeach = new THREE.Mesh(
+      new THREE.TorusGeometry(5.6, 0.04, 8, 84),
+      new THREE.MeshBasicMaterial({ color: 0xffa066, transparent: true, opacity: 0.36 })
+    );
+    ringPeach.rotation.set(Math.PI * 0.5, 0, 0);
+    ringPeach.position.set(0, 0.04, -0.2);
+    this.menuStageRings.push(ringBlue, ringPeach);
+    g.add(ringBlue, ringPeach);
+
+    // 4) 漂浮半透明青春菱星（杏橘 / 冰蓝 / 纯白交替）
+    const colors = [0xffa368, 0x5cc4ff, 0xffffff, 0xffc773, 0x8ae0ff, 0xffffff];
+    for (let i = 0; i < 10; i++) {
+      const ang = (i / 10) * Math.PI * 2;
+      const rad = 4.2 + (i % 3) * 1.4;
+      const gem = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.16 + (i % 3) * 0.06, 0),
+        new THREE.MeshBasicMaterial({
+          color: colors[i % colors.length],
+          transparent: true,
+          opacity: 0.72,
+        })
+      );
+      gem.position.set(Math.cos(ang) * rad, 0.9 + (i % 4) * 0.72, Math.sin(ang) * rad - 1.2);
+      gem.userData = { baseY: gem.position.y, phase: i * 0.9 };
+      this.menuStageDecor.push(gem);
+      g.add(gem);
+    }
+
+    // 5) 柔和远景云朵圆球簇（清透梦幻不杂乱）
+    const cloudMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.78 });
+    const cloudCenters: Array<[number, number, number, number]> = [
+      [-12, -1.6, -15, 2.8],
+      [-9, -1.2, -16, 2.1],
+      [11, -1.4, -14, 3.0],
+      [8, -1.0, -16.5, 2.2],
+      [0, -2.5, -21, 3.8],
+      [-4, -2.2, -20, 2.5],
+      [4.5, -2.1, -19.5, 2.6],
+    ];
+    for (const [cx, cy, cz, cr] of cloudCenters) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(cr, 16, 12), cloudMat);
+      puff.scale.set(1.5, 0.62, 0.9);
+      puff.position.set(cx, cy, cz);
+      g.add(puff);
+    }
+
+    // 6) 细腻白色光尘点阵
+    const ptsCount = 56;
+    const posArr = new Float32Array(ptsCount * 3);
+    for (let i = 0; i < ptsCount; i++) {
+      posArr[i * 3] = (Math.random() - 0.5) * 16;
+      posArr[i * 3 + 1] = 0.3 + Math.random() * 6.5;
+      posArr[i * 3 + 2] = (Math.random() - 0.5) * 12 - 1.5;
+    }
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+    const pMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.14, transparent: true, opacity: 0.85 });
+    const stars = new THREE.Points(pGeo, pMat);
+    stars.name = 'menuSparkles';
+    this.menuStageDecor.push(stars);
+    g.add(stars);
+
+    return g;
+  }
+
+  private updateMenuStage(dt: number): void {
+    if (this.menuStageRings[0]) this.menuStageRings[0].rotation.z += dt * 0.25;
+    if (this.menuStageRings[1]) this.menuStageRings[1].rotation.z -= dt * 0.18;
+    for (const obj of this.menuStageDecor) {
+      if (obj.name === 'menuSparkles') {
+        obj.rotation.y += dt * 0.04;
+      } else {
+        const ud = obj.userData as { baseY?: number; phase?: number };
+        obj.position.y = (ud.baseY ?? 1.5) + Math.sin(this.elapsed * 1.4 + (ud.phase ?? 0)) * 0.25;
+        obj.rotation.y += dt * 0.8;
+        obj.rotation.x += dt * 0.35;
+      }
+    }
+
+    if (!this.fighters) return;
+    if (this.menuInteractCooldown > 0) this.menuInteractCooldown = Math.max(0, this.menuInteractCooldown - dt);
+
+    // 1) 光标/手指视线跟随（让角色眼珠 + 轻微偏头灵动盯着你！）
+    for (const f of [this.player, this.enemy]) {
+      if (!f.rig.root.visible) continue;
+      if (this.menuPointerActive) {
+        const eyeAnchor = new THREE.Vector3(f.pos.x, f.pos.y + (f.isClaude ? 1.65 : 1.50), f.pos.z + 0.18);
+        eyeAnchor.project(this.camera);
+        const dx = THREE.MathUtils.clamp((this.menuPointerNdc.x - eyeAnchor.x) * 1.4, -1, 1);
+        const dy = THREE.MathUtils.clamp((this.menuPointerNdc.y - eyeAnchor.y) * 1.3, -1, 1);
+        f.setGazeOffset(dx, dy);
+        if (f.rig.bones.Head) {
+          f.rig.bones.Head.rotation.y = THREE.MathUtils.lerp(f.rig.bones.Head.rotation.y, dx * 0.16, Math.min(1, dt * 8));
+          f.rig.bones.Head.rotation.x = THREE.MathUtils.lerp(f.rig.bones.Head.rotation.x, -dy * 0.08, Math.min(1, dt * 8));
+        }
+      } else {
+        f.setGazeOffset(Math.sin(this.elapsed * 0.55) * 0.22, 0.04);
+      }
+    }
+
+    // 2) 主大厅空闲双人小剧场轮播（仅 home 页自动轻触发）
+    const canShowBubbles = this.menuView === 'home' || this.menuView === 'title' || this.menuView === 'select';
+    if (this.menuView === 'home') {
+      this.menuSkitTimer -= dt;
+      if (this.menuSkitTimer <= 0) {
+        this.menuSkitTimer = 8.8;
+        const skits: Array<{
+          speaker: 'claude' | 'deepseek';
+          text: string;
+          expr: 'happy' | 'blush' | 'surprised' | 'eat';
+          mood: MenuBubbleState['mood'];
+          reply?: { text: string; expr: 'happy' | 'blush' | 'surprised' | 'eat'; mood: MenuBubbleState['mood'] };
+        }> = [
+          {
+            speaker: 'claude',
+            text: '今天的阳光真好，试着摸摸头或直接开战吧～',
+            expr: 'happy',
+            mood: 'happy',
+            reply: { text: '顺便给我留一碗米饭呀！', expr: 'eat', mood: 'eat' },
+          },
+          {
+            speaker: 'deepseek',
+            text: '呼啊…干饭补充算力中，啊呜！',
+            expr: 'eat',
+            mood: 'eat',
+            reply: { text: '你刚才不是才吃过一大碗吗…', expr: 'surprised', mood: 'surprised' },
+          },
+          {
+            speaker: 'claude',
+            text: '如果点我的话，可以随时切换推理形态哦。',
+            expr: 'blush',
+            mood: 'blush',
+          },
+          {
+            speaker: 'deepseek',
+            text: '听说在选人台能看到超帅的 R 形态背环！',
+            expr: 'happy',
+            mood: 'happy',
+          },
+        ];
+        const sk = skits[this.menuSkitIdx % skits.length];
+        this.menuSkitIdx += 1;
+        const spF = sk.speaker === 'claude' ? this.fighters.claude : this.fighters.deepseek;
+        const otF = sk.speaker === 'claude' ? this.fighters.deepseek : this.fighters.claude;
+        if (spF === this.player || spF === this.enemy) {
+          if (sk.expr === 'eat' && spF.isDeepSeek && spF.ricePersonaEnabled) {
+            spF.riceEatingTimer = Math.max(spF.riceEatingTimer, 2.6);
+            spF.riceBowlShowTimer = Math.max(spF.riceBowlShowTimer, 3.0);
+          }
+          spF.triggerExpression(sk.expr, 2.8);
+          this.setMenuBubble(spF.profile.id, sk.text, sk.mood, 3.3);
+        }
+        if (sk.reply && (otF === this.player || otF === this.enemy)) {
+          if (sk.reply.expr === 'eat' && otF.isDeepSeek && otF.ricePersonaEnabled) {
+            otF.riceEatingTimer = Math.max(otF.riceEatingTimer, 2.4);
+            otF.riceBowlShowTimer = Math.max(otF.riceBowlShowTimer, 2.8);
+          }
+          otF.triggerExpression(sk.reply.expr, 2.4);
+          this.setMenuBubble(otF.profile.id, sk.reply.text, sk.reply.mood, 3.0);
+        }
+      }
+    }
+
+    // 3) 投影并推送气泡屏幕坐标
+    if (!canShowBubbles) {
+      this.clearMenuBubbles();
+      return;
+    }
+    const out: MenuBubbleState[] = [];
+    for (const id of ['claude', 'deepseek', 'dragon'] as FighterId[]) {
+      const b = this.menuBubbles[id];
+      if (!b) continue;
+      b.timer -= dt;
+      if (b.timer <= 0) {
+        delete this.menuBubbles[id];
+        continue;
+      }
+      const f = this.fighters[id];
+      if (!f || !f.rig.root.visible) continue;
+      const headTop = new THREE.Vector3(f.pos.x, f.pos.y + (f.isClaude ? 2.40 : 2.34), f.pos.z);
+      headTop.project(this.camera);
+      const xPct = THREE.MathUtils.clamp((headTop.x * 0.5 + 0.5) * 100, 14, 86);
+      const yPct = THREE.MathUtils.clamp((-headTop.y * 0.5 + 0.5) * 100, 16, 62);
+      out.push({ id, text: b.text, xPct, yPct, mood: b.mood });
+    }
+    if (out.length > 0 || this.menuBubbleHadActive) {
+      this.menuBubbleHadActive = out.length > 0;
+      this.callbacks.onMenuBubbles?.(out);
+    }
+  }
+
+  private updateMenuCamera(dt = 0.016): void {
+    const swayX = Math.sin(this.elapsed * 0.42) * 0.35;
+    const swayY = Math.sin(this.elapsed * 0.55) * 0.1;
+    let tx = swayX;
+    let ty = 1.95 + swayY;
+    let tz = 5.4;
+    let lx = 0;
+    let ly = 1.15;
+    let lz = 0.25;
+
+    if (this.menuView === 'select') {
+      // 选人页稍微拉远一点让左右分屏 VS 大卡完整包裹中央双人合照！
+      tz = 6.35;
+      ty = 2.05 + swayY * 0.6;
+      ly = 1.05;
+      if (this.menuFocusId && this.menuFocusTimer > 0 && this.fighters) {
+        const focusF = this.fighters[this.menuFocusId];
+        tx = THREE.MathUtils.clamp(focusF.pos.x * 0.38, -0.7, 0.7);
+        lx = focusF.pos.x * 0.32;
+        tz = 5.5;
+      }
+    } else if (this.menuView === 'title') {
+      tz = 5.1;
+      ty = 1.85 + swayY;
+      ly = 1.22;
+    } else if (this.menuView === 'mode' || this.menuView === 'movelist' || this.menuView === 'records' || this.menuView === 'settings') {
+      tz = 6.6;
+      ty = 2.2;
+      ly = 1.15;
+    }
+
+    const alpha = Math.min(1, dt * 6);
+    this.menuCamPos.lerp(new THREE.Vector3(tx, ty, tz), alpha);
+    this.menuCamLook.lerp(new THREE.Vector3(lx, ly, lz), alpha);
+    this.camera.position.copy(this.menuCamPos);
+    this.camera.lookAt(this.menuCamLook);
   }
 
   private updateCamera(dt: number): void {

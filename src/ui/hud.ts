@@ -66,6 +66,7 @@ export interface HudActions {
   onSetAiPersonality: (p: AiPersonality) => void;
   onSetAudioSettings: (patch: Partial<AudioSettings>) => void;
   onReplayKo: () => void;
+  onMenuPageChange?: (page: MenuPage) => void;
   onOpenTouchEditor: () => void;
 }
 
@@ -97,10 +98,46 @@ export class HudView {
   private rebindAction: BindableAction | null = null;
   private rebindKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private latestSnap: HudSnapshot | null = null;
+  private menuBubbleLayer: HTMLDivElement;
+  private menuBubbleNodes = new Map<FighterId, { el: HTMLDivElement; key: string }>();
 
   constructor(root: HTMLElement, actions: HudActions) {
     this.root = root;
     this.actions = actions;
+    this.menuBubbleLayer = document.createElement('div');
+    this.menuBubbleLayer.className = 'ba-bubble-layer';
+    document.body.appendChild(this.menuBubbleLayer);
+  }
+
+  public updateMenuBubbles(
+    bubbles: Array<{ id: FighterId; text: string; xPct: number; yPct: number; mood: string }>
+  ): void {
+    const alive = new Set<FighterId>();
+    for (const b of bubbles) {
+      alive.add(b.id);
+      const key = `${b.text}|${b.mood}`;
+      const existing = this.menuBubbleNodes.get(b.id);
+      if (existing && existing.key === key) {
+        // 复用同一 DOM 节点，仅平滑更新坐标，杜绝重建重播入场动画导致闪烁！
+        existing.el.style.left = `${b.xPct.toFixed(2)}%`;
+        existing.el.style.top = `${b.yPct.toFixed(2)}%`;
+      } else {
+        if (existing) existing.el.remove();
+        const el = document.createElement('div');
+        el.className = `ba-bubble mood-${b.mood} char-${b.id}`;
+        el.style.left = `${b.xPct.toFixed(2)}%`;
+        el.style.top = `${b.yPct.toFixed(2)}%`;
+        el.innerHTML = `<span class="ba-bubble-dot"></span>${b.text}`;
+        this.menuBubbleLayer.appendChild(el);
+        this.menuBubbleNodes.set(b.id, { el, key });
+      }
+    }
+    for (const [id, node] of this.menuBubbleNodes) {
+      if (!alive.has(id)) {
+        node.el.remove();
+        this.menuBubbleNodes.delete(id);
+      }
+    }
   }
 
   public closeTouchEditor(): void {
@@ -154,6 +191,7 @@ export class HudView {
     this.detachRebindKey();
     this.menuPage = page;
     this.lastRenderedPage = '';
+    this.actions.onMenuPageChange?.(page);
     if (this.latestSnap) this.render(this.latestSnap);
   }
 
@@ -173,6 +211,7 @@ export class HudView {
       this.lastPhase = 'menu';
 
       if (this.lastRenderedPage !== this.menuPage) {
+        this.actions.onMenuPageChange?.(this.menuPage);
         this.renderMenuPage(snap);
         this.lastRenderedPage = this.menuPage;
       } else if (this.menuPage === 'select') {
@@ -394,17 +433,21 @@ export class HudView {
     }
   }
 
-  /** 1) 主标题页（极简大气，绝不堆砌功能！） */
+  /** 1) 主标题页（蔚蓝档案清爽蓝白青春感，完整留白展示云端圆台双人合照） */
   private renderTitlePage(): void {
     this.root.innerHTML = `
-      <div class="page-overlay page-title" id="title-tap">
-        <div class="title-hero">
-          <div class="title-kicker">3D ARENA FIGHTER · AI BRAWL</div>
-          <h1 class="game-title">AI 大乱斗</h1>
-          <div class="title-sub-line">3D 模型自由格斗竞技场</div>
+      <div class="page-overlay page-title ba-page" id="title-tap">
+        <div class="ba-title-top">
+          <div class="ba-kicker">AI BRAWL ARENA // 3D ANIME FIGHTER</div>
+          <h1 class="ba-game-title">AI 大乱斗</h1>
+          <div class="ba-subtitle">🌼 太阳菊少女 × 🐳 小鲸鱼女仆</div>
         </div>
-        <div class="press-start-wrap">
-          <button class="press-start-btn" id="btn-enter-menu">点击进入 · PRESS ANY KEY</button>
+        <div class="ba-title-bottom">
+          <button class="ba-cta-btn" id="btn-enter-menu">
+            <span class="ba-cta-play">▶</span>
+            <span>点击进入大厅</span>
+          </button>
+          <div class="ba-title-hint">TAP SCREEN OR PRESS ANY KEY</div>
         </div>
       </div>
     `;
@@ -417,62 +460,88 @@ export class HudView {
     window.addEventListener('keydown', this.titleKeyHandler);
   }
 
-  /** 2) 主菜单页（斜切竖排导航，右侧留给 3D 舞台） */
+  /** 2) 主大厅页（仿米家启动器清爽结构：右上角紧凑图标导航 + 画面正中双人合照 + 底部悬浮开战栏！） */
   private renderHomePage(snap: HudSnapshot): void {
+    const modeItems: Array<{ id: GameMode; label: string; tag?: string }> = [
+      { id: 'easy', label: '新兵' },
+      { id: 'pve', label: '标准' },
+      { id: 'hard', label: '宗师' },
+      { id: 'super_ai', label: '超级AI', tag: '🔥' },
+    ];
+    const activeDuelMode: GameMode =
+      snap.mode === 'easy' || snap.mode === 'pve' || snap.mode === 'hard' || snap.mode === 'super_ai'
+        ? snap.mode
+        : 'pve';
+
     this.root.innerHTML = `
-      <div class="page-overlay page-home">
-        <div class="home-left">
-          <div class="home-brand">
-            <div class="title-kicker">AI BRAWL ARENA</div>
-            <div class="home-logo">AI 大乱斗</div>
+      <div class="page-overlay page-home ba-page ba-home">
+        <header class="ba-home-header">
+          <div class="ba-brand-pill" id="nav-back-title" title="返回标题">
+            <span class="ba-brand-dot"></span>
+            <div class="ba-brand-txt">
+              <strong>AI 大乱斗</strong>
+              <small>BLUE SKY STAGE</small>
+            </div>
           </div>
 
-          <nav class="bt3-menu-list">
-            <button class="bt3-menu-item primary" id="nav-duel">
-              <span class="mi-idx">01</span>
-              <span class="mi-text"><strong>激战模式</strong><small>AI 对战 · 选择难度</small></span>
-              <span class="mi-arrow">›</span>
+          <nav class="ba-top-nav">
+            <button class="ba-icon-btn" id="nav-training">
+              <span class="bi-ic">🎯</span><span class="bi-lb">练习</span>
             </button>
-            <button class="bt3-menu-item" id="nav-training">
-              <span class="mi-idx">02</span>
-              <span class="mi-text"><strong>自由练习</strong><small>木桩测试 · 自动回珠</small></span>
-              <span class="mi-arrow">›</span>
+            <button class="ba-icon-btn" id="nav-spectate">
+              <span class="bi-ic">🍿</span><span class="bi-lb">观战</span>
             </button>
-            <button class="bt3-menu-item" id="nav-spectate">
-              <span class="mi-idx">03</span>
-              <span class="mi-text"><strong>观战模式</strong><small>AI vs AI · 导播切镜</small></span>
-              <span class="mi-arrow">›</span>
+            <button class="ba-icon-btn" id="nav-movelist">
+              <span class="bi-ic">📖</span><span class="bi-lb">图鉴</span>
             </button>
-            <button class="bt3-menu-item" id="nav-movelist">
-              <span class="mi-idx">04</span>
-              <span class="mi-text"><strong>招式图鉴</strong><small>连段派生 · 技能表</small></span>
-              <span class="mi-arrow">›</span>
+            <button class="ba-icon-btn" id="nav-records">
+              <span class="bi-ic">🏆</span><span class="bi-lb">战绩</span>
             </button>
-            <button class="bt3-menu-item" id="nav-records">
-              <span class="mi-idx">05</span>
-              <span class="mi-text"><strong>战绩榜单</strong><small>胜率统计 · 历史战绩</small></span>
-              <span class="mi-arrow">›</span>
+            <button class="ba-icon-btn" id="nav-settings">
+              <span class="bi-ic">⚙️</span><span class="bi-lb">设置</span>
             </button>
-            <button class="bt3-menu-item" id="nav-settings">
-              <span class="mi-idx">06</span>
-              <span class="mi-text"><strong>游戏设置</strong><small>BGM/音效 · 鲸鱼娘 · 触控</small></span>
-              <span class="mi-arrow">›</span>
+            <button class="ba-icon-btn mini" id="nav-mute" title="开关声音">
+              <span class="bi-ic">${snap.muted ? '🔇' : '🔊'}</span>
             </button>
           </nav>
+        </header>
 
-          <button class="back-chip" id="nav-back-title">‹ 返回标题</button>
-        </div>
+        <footer class="ba-home-dock">
+          <div class="ba-dock-left">
+            <div class="ba-dock-meta">
+              <span class="ba-status-chip">${snap.ricePersonaEnabled ? '🍙 干饭魂皮肤' : '⚡ 标准皮肤'}</span>
+              <button class="ba-link-chip" id="nav-more-modes">全部模式 ›</button>
+            </div>
+            <div class="ba-quick-modes">
+              ${modeItems
+                .map(
+                  (m) => `<button class="ba-mode-pill ${activeDuelMode === m.id ? 'active' : ''} ${m.id === 'super_ai' ? 'omega' : ''}" data-quick-mode="${m.id}">${m.tag ?? ''}${m.label}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
 
-        <div class="home-badge-corner">
-          ${snap.ricePersonaEnabled ? '<span class="corner-pill rice">🍚 干饭魂皮肤已开启</span>' : ''}
-          <span class="corner-pill">${snap.muted ? '🔇 静音' : '🔊 音效开'}</span>
-        </div>
+          <button class="ba-start-cta" id="nav-duel">
+            <span class="bs-main">⚔️ 开始对战</span>
+            <span class="bs-sub">SELECT FIGHTER · 出击</span>
+          </button>
+        </footer>
       </div>
     `;
-    this.root.querySelector('#nav-duel')?.addEventListener('click', () => {
-      if (snap.mode === 'training') this.actions.onSelectMode('pve');
-      this.goPage('mode');
+
+    this.root.querySelectorAll('.ba-mode-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const m = (btn as HTMLElement).dataset.quickMode as GameMode;
+        this.actions.onSelectMode(m);
+        this.root.querySelectorAll('.ba-mode-pill').forEach((b) => b.classList.toggle('active', b === btn));
+      });
     });
+    this.root.querySelector('#nav-duel')?.addEventListener('click', () => {
+      if (snap.mode === 'training' || snap.mode === 'ai_vs_ai') this.actions.onSelectMode('pve');
+      this.selectReturnPage = 'home';
+      this.goPage('select');
+    });
+    this.root.querySelector('#nav-more-modes')?.addEventListener('click', () => this.goPage('mode'));
     this.root.querySelector('#nav-training')?.addEventListener('click', () => {
       this.selectReturnPage = 'home';
       this.actions.onSelectMode('training');
@@ -491,6 +560,10 @@ export class HudView {
     });
     this.root.querySelector('#nav-records')?.addEventListener('click', () => this.goPage('records'));
     this.root.querySelector('#nav-settings')?.addEventListener('click', () => this.goPage('settings'));
+    this.root.querySelector('#nav-mute')?.addEventListener('click', () => {
+      this.actions.onToggleMute();
+      this.lastRenderedPage = '';
+    });
     this.root.querySelector('#nav-back-title')?.addEventListener('click', () => this.goPage('title'));
   }
 
@@ -552,16 +625,18 @@ export class HudView {
     });
   }
 
-  /** 4) 角色选择页（左右精简，中央 3D 展示无遮挡，支持实时形态预览！） */
+  /** 4) 角色选择页（左右分屏 VS 大卡构图 + 中央完整露出 3D 云端双人合照 + 底部精简开战条！） */
   private renderSelectPage(snap: HudSnapshot): void {
-    const ids: FighterId[] = ['deepseek', 'claude'];
+    const ids: FighterId[] = ['claude', 'deepseek'];
     const pProf = FIGHTER_PROFILES[snap.playerId];
     const eProf = FIGHTER_PROFILES[snap.enemyId];
+    const isSpec = snap.mode === 'ai_vs_ai';
+    const isTrain = snap.mode === 'training';
     const modeLabel =
-      snap.mode === 'training'
-        ? '自由练习'
-        : snap.mode === 'ai_vs_ai'
-          ? '👁 AI vs AI 观战'
+      isTrain
+        ? '🎯 自由练习'
+        : isSpec
+          ? '🍿 AI vs AI 观战'
           : snap.mode === 'easy'
             ? '新兵 AI'
             : snap.mode === 'hard'
@@ -574,186 +649,182 @@ export class HudView {
       if (id === 'deepseek') {
         const cur = snap.previewForms.deepseek ?? 'flash';
         return DEEPSEEK_FORM_ORDER.map(
-          (f) => `<button class="form-tab ${cur === f ? 'active' : ''}" data-char="deepseek" data-form="${f}">${f.toUpperCase()}</button>`
+          (f) => `<button class="vs-form-pill ${cur === f ? 'active' : ''}" data-char="deepseek" data-form="${f}">${f.toUpperCase()}</button>`
         ).join('');
       }
       if (id === 'claude') {
         const cur = snap.previewForms.claude ?? 'haiku';
         return CLAUDE_FORM_ORDER.map(
-          (f) => `<button class="form-tab ${cur === f ? 'active' : ''}" data-char="claude" data-form="${f}">${f.toUpperCase()}</button>`
+          (f) => `<button class="vs-form-pill ${cur === f ? 'active' : ''}" data-char="claude" data-form="${f}">${f.toUpperCase()}</button>`
         ).join('');
       }
-      return '<span class="form-static">基础形态</span>';
+      return '';
     };
 
-    const rosterHtml =
+    const sideRoster = (slot: 'p1' | 'p2', selectedId: FighterId): string =>
       ids
         .map((id) => {
           const p = FIGHTER_PROFILES[id];
-          const is1P = snap.playerId === id;
-          const isCpu = snap.enemyId === id;
-          return `
-            <button class="roster-pill ${id} ${is1P ? 'is-p1' : ''} ${isCpu ? 'is-cpu' : ''}" id="pick-${id}">
-              <span class="rp-dot" style="background:${p.primaryColor}"></span>
-              <span class="rp-name">${p.name}</span>
-              <span class="rp-badge">${is1P ? '1P' : isCpu ? (snap.mode === 'ai_vs_ai' ? '2P' : 'CPU') : ''}</span>
-            </button>
-          `;
+          const emoji = id === 'claude' ? '🌼' : '🐳';
+          return `<button class="vs-char-btn ${id} ${selectedId === id ? 'selected' : ''}" data-slot="${slot}" data-pick="${id}">
+            <span class="vc-emoji">${emoji}</span>
+            <span class="vc-name">${p.name}</span>
+          </button>`;
         })
         .join('') +
-      `
-        <button class="roster-pill dragon locked" disabled title="GPT 暂未开放">
-          <span class="rp-dot" style="background:linear-gradient(135deg,#a86cff,#e0b3ff)"></span>
-          <span class="rp-name">GPT</span>
-          <span class="rp-badge">SOON</span>
-        </button>
-        <button class="roster-pill gemini locked" disabled title="Gemini 敬请期待">
-          <span class="rp-dot" style="background:linear-gradient(135deg,#4285f4,#9b72cb,#d96570)"></span>
-          <span class="rp-name">GEMINI</span>
-          <span class="rp-badge">SOON</span>
-        </button>
-      `;
+      `<button class="vs-char-btn locked" disabled title="GPT 敬请期待"><span>✨</span><span class="vc-name">GPT</span></button>
+       <button class="vs-char-btn locked" disabled title="Gemini 敬请期待"><span>💎</span><span class="vc-name">GMN</span></button>`;
 
     const tierLabel = (t: AiTier): string =>
-      t === 'easy' ? '新兵' : t === 'pve' ? '标准' : t === 'hard' ? '宗师' : '🔥 超级AI';
+      t === 'easy' ? '新兵' : t === 'pve' ? '标准' : t === 'hard' ? '宗师' : '🔥超级';
     const persLabel = (id: AiPersonality): string =>
       AI_PERSONALITIES.find((ap) => ap.id === id)?.label ?? '均衡';
-    const isSpec = snap.mode === 'ai_vs_ai';
-    const activeTier = isSpec
-      ? this.spectatePickSlot === 'p1'
-        ? snap.aiVsAiP1Tier
-        : snap.aiVsAiP2Tier
-      : snap.aiVsAiTier;
-    const activePers = isSpec
-      ? this.spectatePickSlot === 'p1'
-        ? snap.aiVsAiP1Personality
-        : snap.aiVsAiP2Personality
-      : snap.aiPersonality;
-    const slotTag = isSpec ? (this.spectatePickSlot === 'p1' ? '1P' : '2P') : '';
 
-    this.root.innerHTML = `
-      <div class="page-overlay page-select">
-        <div class="sel-topbar">
-          <button class="back-chip" id="sel-back">‹ 返回</button>
-          <div class="sel-mode-tag">${modeLabel}</div>
-          <button class="back-chip" id="sel-movelist">出招表</button>
-        </div>
-
-        <div class="sel-sides">
-          <div class="sel-card left ${snap.playerId} ${isSpec && this.spectatePickSlot === 'p1' ? 'pick-active' : ''}" id="sel-p1-card">
-            <div class="sc-tag">${isSpec ? '1P · AI（点此配置）' : '1P · PLAYER'}</div>
-            <div class="sc-name">${pProf.name}</div>
-            <div class="sc-title">${pProf.title}</div>
-            ${isSpec ? `<div class="sc-ai-badge" id="p1-ai-badge">${tierLabel(snap.aiVsAiP1Tier)} · ${persLabel(snap.aiVsAiP1Personality)}</div>` : ''}
-            <div class="sc-forms">${formTabs(snap.playerId)}</div>
-          </div>
-
-          <div class="sel-card right ${snap.enemyId} ${isSpec && this.spectatePickSlot === 'p2' ? 'pick-active' : ''}" id="sel-cpu-card">
-            <div class="sc-tag">${snap.mode === 'training' ? '木桩 · DUMMY' : isSpec ? '2P · AI（点此配置）' : '2P · CPU'}</div>
-            <div class="sc-name">${eProf.name}</div>
-            <div class="sc-title">${eProf.title}</div>
-            ${isSpec ? `<div class="sc-ai-badge" id="p2-ai-badge">${tierLabel(snap.aiVsAiP2Tier)} · ${persLabel(snap.aiVsAiP2Personality)}</div>` : ''}
-            ${isSpec ? `<div class="sc-forms">${formTabs(snap.enemyId)}</div>` : ''}
-          </div>
-        </div>
-
-        <div class="sel-bottom">
-          ${
-            snap.mode !== 'training'
-              ? `<div class="sel-ai-bar">
-                  ${
-                    isSpec
-                      ? `<div class="personality-row">
-                          <span class="pers-label" id="sel-tier-label">${slotTag}强度</span>
-                          ${(['easy', 'pve', 'hard', 'super_ai'] as AiTier[])
-                            .map(
-                              (t) =>
-                                `<button class="tier-pill ${activeTier === t ? 'active' : ''}" data-tier="${t}">${tierLabel(t)}</button>`
-                            )
-                            .join('')}
-                        </div>`
-                      : ''
-                  }
-                  <div class="personality-row">
-                    <span class="pers-label" id="sel-pers-label">${slotTag}风格</span>
-                    ${AI_PERSONALITIES.map(
-                      (ap) =>
-                        `<button class="pers-pill ${activePers === ap.id ? 'active' : ''}" data-pers="${ap.id}" title="${ap.desc}">${ap.label}</button>`
-                    ).join('')}
-                  </div>
-                </div>`
-              : ''
-          }
-          <div class="map-row">
-            ${(['wasteland', 'cybercity', 'sanctuary'] as MapId[])
-              .map((mid) => {
-                const mp = MAP_PROFILES[mid];
-                return `<button class="map-pill ${snap.mapId === mid ? 'active' : ''}" data-map="${mid}" style="--mp-col:${mp.accent}">
-                  <strong>${mp.name}</strong><small>${mp.subtitle}</small>
-                </button>`;
-              })
+    const aiControls = (slot: 'p1' | 'p2', curTier: AiTier, curPers: AiPersonality): string => `
+      <div class="vs-ai-box">
+        <div class="vs-ai-row">
+          <span class="vs-ai-lb">强度</span>
+          <div class="vs-ai-pills">
+            ${(['easy', 'pve', 'hard', 'super_ai'] as AiTier[])
+              .map((t) => `<button class="vs-mini-pill ${curTier === t ? 'active' : ''}" data-slot="${slot}" data-tier="${t}">${tierLabel(t)}</button>`)
               .join('')}
           </div>
-          <div class="roster-row">${rosterHtml}</div>
-          <button class="bt3-primary-btn start-big" id="btn-start">${snap.mode === 'ai_vs_ai' ? '👁 开始观战' : '▶ 确认出战'}</button>
+        </div>
+        <div class="vs-ai-row">
+          <span class="vs-ai-lb">风格</span>
+          <div class="vs-ai-pills">
+            ${AI_PERSONALITIES.map(
+              (ap) => `<button class="vs-mini-pill ${curPers === ap.id ? 'active' : ''}" data-slot="${slot}" data-pers="${ap.id}" title="${ap.desc}">${ap.label}</button>`
+            ).join('')}
+          </div>
         </div>
       </div>
     `;
 
-    this.root.querySelector('#sel-back')?.addEventListener('click', () => {
-      this.goPage(this.selectReturnPage);
-    });
+    this.root.innerHTML = `
+      <div class="page-overlay page-select ba-page ba-select">
+        <header class="vs-topbar">
+          <button class="back-chip" id="sel-back">‹ 返回大厅</button>
+          <div class="sel-mode-tag">${modeLabel}</div>
+          <button class="back-chip" id="sel-movelist">📖 出招图鉴</button>
+        </header>
+
+        <main class="vs-stage-grid">
+          <!-- 左侧 1P 大卡 -->
+          <section class="vs-card p1 ${snap.playerId}" id="sel-p1-card">
+            <div class="vs-card-head">
+              <span class="vs-slot-badge p1">${isSpec ? '1P · AI' : '1P · YOU'}</span>
+              <span class="vs-cur-tag">${isSpec ? `${tierLabel(snap.aiVsAiP1Tier)} · ${persLabel(snap.aiVsAiP1Personality)}` : '玩家主控'}</span>
+            </div>
+            <div class="vs-hero-name">${pProf.name}</div>
+            <div class="vs-hero-desc">${pProf.title}</div>
+            <div class="vs-section-lb">切换角色</div>
+            <div class="vs-char-grid">${sideRoster('p1', snap.playerId)}</div>
+            <div class="vs-section-lb">形态预览</div>
+            <div class="vs-forms">${formTabs(snap.playerId)}</div>
+            ${isSpec ? aiControls('p1', snap.aiVsAiP1Tier, snap.aiVsAiP1Personality) : ''}
+          </section>
+
+          <!-- 中央通透 3D 合照留空 + 立体 VS 徽章 -->
+          <div class="vs-center-gap">
+            <div class="vs-emblem">VS</div>
+          </div>
+
+          <!-- 右侧 2P / CPU 大卡 -->
+          <section class="vs-card p2 ${snap.enemyId}" id="sel-cpu-card">
+            <div class="vs-card-head">
+              <span class="vs-slot-badge p2">${isTrain ? '木桩 · DUMMY' : isSpec ? '2P · AI' : '2P · CPU'}</span>
+              <span class="vs-cur-tag">${isTrain ? '自动回血' : isSpec ? `${tierLabel(snap.aiVsAiP2Tier)} · ${persLabel(snap.aiVsAiP2Personality)}` : `${tierLabel(snap.mode === 'easy' || snap.mode === 'hard' || snap.mode === 'super_ai' ? snap.mode : 'pve')} · ${persLabel(snap.aiPersonality)}`}</span>
+            </div>
+            <div class="vs-hero-name">${eProf.name}</div>
+            <div class="vs-hero-desc">${eProf.title}</div>
+            <div class="vs-section-lb">对手角色</div>
+            <div class="vs-char-grid">${sideRoster('p2', snap.enemyId)}</div>
+            <div class="vs-section-lb">形态预览</div>
+            <div class="vs-forms">${formTabs(snap.enemyId)}</div>
+            ${
+              isSpec
+                ? aiControls('p2', snap.aiVsAiP2Tier, snap.aiVsAiP2Personality)
+                : !isTrain
+                  ? `<div class="vs-ai-box">
+                      <div class="vs-ai-row">
+                        <span class="vs-ai-lb">风格</span>
+                        <div class="vs-ai-pills">
+                          ${AI_PERSONALITIES.map(
+                            (ap) => `<button class="vs-mini-pill ${snap.aiPersonality === ap.id ? 'active' : ''}" data-slot="cpu" data-pers="${ap.id}" title="${ap.desc}">${ap.label}</button>`
+                          ).join('')}
+                        </div>
+                      </div>
+                    </div>`
+                  : ''
+            }
+          </section>
+        </main>
+
+        <footer class="vs-bottom-bar">
+          <div class="vs-map-strip">
+            <span class="vs-map-lb">舞台</span>
+            ${(['wasteland', 'cybercity', 'sanctuary'] as MapId[])
+              .map((mid) => {
+                const mp = MAP_PROFILES[mid];
+                return `<button class="map-pill ${snap.mapId === mid ? 'active' : ''}" data-map="${mid}">${mp.name}</button>`;
+              })
+              .join('')}
+          </div>
+          <button class="ba-start-cta compact" id="btn-start">
+            <span class="bs-main">${isSpec ? '👁 开始观战' : '⚔️ 开始战斗！'}</span>
+          </button>
+        </footer>
+      </div>
+    `;
+
+    this.root.querySelector('#sel-back')?.addEventListener('click', () => this.goPage(this.selectReturnPage));
     this.root.querySelector('#sel-movelist')?.addEventListener('click', () => {
       const cur = this.latestSnap ?? snap;
       this.movelistChar = cur.playerId;
       this.movelistForm = cur.playerId === 'deepseek' ? (cur.previewForms.deepseek ?? 'flash') : (cur.previewForms.claude ?? 'haiku');
       this.goPage('movelist');
     });
-    this.root.querySelector('#sel-p1-card')?.addEventListener('click', () => {
-      const cur = this.latestSnap ?? snap;
-      if (cur.mode === 'ai_vs_ai') {
-        this.spectatePickSlot = 'p1';
-        this.lastRenderedPage = '';
-        this.render(cur);
-      }
-    });
-    this.root.querySelector('#sel-cpu-card')?.addEventListener('click', () => {
-      const cur = this.latestSnap ?? snap;
-      if (cur.mode === 'ai_vs_ai') {
-        this.spectatePickSlot = 'p2';
-        this.lastRenderedPage = '';
-        this.render(cur);
-      }
-    });
-    this.root.querySelectorAll('.tier-pill').forEach((btn) => {
+    this.root.querySelectorAll('.vs-char-btn[data-pick]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const t = (btn as HTMLElement).dataset.tier as AiTier;
-        if (!t) return;
-        const cur = this.latestSnap ?? snap;
-        this.actions.onSetAiVsAiTier(t, cur.mode === 'ai_vs_ai' ? this.spectatePickSlot : undefined);
-        this.root.querySelectorAll('.tier-pill').forEach((b) => b.classList.toggle('active', b === btn));
-      });
-    });
-    for (const id of ids) {
-      this.root.querySelector(`#pick-${id}`)?.addEventListener('click', () => {
-        const cur = this.latestSnap ?? snap;
-        if (cur.mode === 'ai_vs_ai' && this.spectatePickSlot === 'p2') {
-          this.actions.onSelectEnemy(id);
-        } else {
-          this.actions.onSelectPlayer(id);
-        }
+        const el = btn as HTMLElement;
+        const slot = el.dataset.slot;
+        const id = el.dataset.pick as FighterId;
+        if (slot === 'p2') this.actions.onSelectEnemy(id);
+        else this.actions.onSelectPlayer(id);
         this.lastRenderedPage = '';
       });
-    }
-    this.root.querySelectorAll('.form-tab').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
+    });
+    this.root.querySelectorAll('.vs-form-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
         const el = btn as HTMLElement;
         const cid = el.dataset.char as FighterId;
         const fid = el.dataset.form as AnyFormId;
         if (!cid || !fid) return;
         this.actions.onPreviewForm(cid, fid);
-        this.root.querySelectorAll(`.form-tab[data-char="${cid}"]`).forEach((b) => b.classList.toggle('active', b === btn));
+        this.root.querySelectorAll(`.vs-form-pill[data-char="${cid}"]`).forEach((b) => b.classList.toggle('active', b === btn));
+      });
+    });
+    this.root.querySelectorAll('.vs-mini-pill[data-tier]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const el = btn as HTMLElement;
+        const slot = el.dataset.slot as 'p1' | 'p2';
+        const t = el.dataset.tier as AiTier;
+        this.actions.onSetAiVsAiTier(t, slot);
+        this.lastRenderedPage = '';
+      });
+    });
+    this.root.querySelectorAll('.vs-mini-pill[data-pers]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const el = btn as HTMLElement;
+        const slot = el.dataset.slot;
+        const pid = el.dataset.pers as AiPersonality;
+        if (slot === 'p1' || slot === 'p2') {
+          this.actions.onSetAiVsAiPersonality(pid, slot);
+        } else {
+          this.actions.onSetAiPersonality(pid);
+        }
+        this.lastRenderedPage = '';
       });
     });
     this.root.querySelectorAll('.map-pill').forEach((btn) => {
@@ -764,61 +835,14 @@ export class HudView {
         this.root.querySelectorAll('.map-pill').forEach((b) => b.classList.toggle('active', b === btn));
       });
     });
-    this.root.querySelectorAll('.pers-pill[data-pers]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const pid = (btn as HTMLElement).dataset.pers as AiPersonality;
-        if (!pid) return;
-        const cur = this.latestSnap ?? snap;
-        if (cur.mode === 'ai_vs_ai') {
-          this.actions.onSetAiVsAiPersonality(pid, this.spectatePickSlot);
-        } else {
-          this.actions.onSetAiPersonality(pid);
-        }
-        this.root.querySelectorAll('.pers-pill[data-pers]').forEach((b) => b.classList.toggle('active', b === btn));
-      });
-    });
     this.root.querySelector('#btn-start')?.addEventListener('click', () => this.actions.onStart());
   }
 
   private updateSelectHighlight(snap: HudSnapshot): void {
-    const ids: FighterId[] = ['deepseek', 'claude'];
-    const tierLabel = (t: AiTier): string =>
-      t === 'easy' ? '新兵' : t === 'pve' ? '标准' : t === 'hard' ? '宗师' : '🔥 超级AI';
-    const persLabel = (id: AiPersonality): string =>
-      AI_PERSONALITIES.find((ap) => ap.id === id)?.label ?? '均衡';
-    for (const id of ids) {
-      const el = this.root.querySelector(`#pick-${id}`);
-      if (!el) continue;
-      el.classList.toggle('is-p1', snap.playerId === id);
-      el.classList.toggle('is-cpu', snap.enemyId === id);
-      el.querySelector('.rp-badge')!.textContent =
-        snap.playerId === id ? '1P' : snap.enemyId === id ? (snap.mode === 'ai_vs_ai' ? '2P' : 'CPU') : '';
-    }
-    const isSpec = snap.mode === 'ai_vs_ai';
-    const activeTier = isSpec
-      ? this.spectatePickSlot === 'p1'
-        ? snap.aiVsAiP1Tier
-        : snap.aiVsAiP2Tier
-      : snap.aiVsAiTier;
-    const activePers = isSpec
-      ? this.spectatePickSlot === 'p1'
-        ? snap.aiVsAiP1Personality
-        : snap.aiVsAiP2Personality
-      : snap.aiPersonality;
-    const p1Badge = this.root.querySelector('#p1-ai-badge');
-    if (p1Badge) p1Badge.textContent = `${tierLabel(snap.aiVsAiP1Tier)} · ${persLabel(snap.aiVsAiP1Personality)}`;
-    const p2Badge = this.root.querySelector('#p2-ai-badge');
-    if (p2Badge) p2Badge.textContent = `${tierLabel(snap.aiVsAiP2Tier)} · ${persLabel(snap.aiVsAiP2Personality)}`;
-    this.root.querySelectorAll('.tier-pill').forEach((b) => {
-      b.classList.toggle('active', (b as HTMLElement).dataset.tier === activeTier);
-    });
-    this.root.querySelectorAll('.pers-pill[data-pers]').forEach((b) => {
-      b.classList.toggle('active', (b as HTMLElement).dataset.pers === activePers);
-    });
     this.root.querySelectorAll('.map-pill').forEach((b) => {
       b.classList.toggle('active', (b as HTMLElement).dataset.map === snap.mapId);
     });
-    this.root.querySelectorAll('.form-tab').forEach((b) => {
+    this.root.querySelectorAll('.vs-form-pill').forEach((b) => {
       const el = b as HTMLElement;
       const cid = el.dataset.char as FighterId;
       el.classList.toggle('active', el.dataset.form === snap.previewForms[cid]);

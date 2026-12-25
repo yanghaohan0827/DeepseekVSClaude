@@ -18,7 +18,10 @@ document.addEventListener('gesturestart', (e) => e.preventDefault(), { passive: 
 // 手机端首次点击时自动尝试进入全屏 + 锁定横屏（符合浏览器安全策略的最大化全屏）
 const isTouchDevice = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 function syncForceLandscape(): void {
-  const shouldRotate = isTouchDevice && window.innerHeight > window.innerWidth;
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const shortSide = Math.min(w, h);
+  const shouldRotate = isTouchDevice && shortSide <= 540 && h > w && w < 600;
   document.documentElement.classList.toggle('force-landscape', shouldRotate);
 }
 syncForceLandscape();
@@ -141,6 +144,7 @@ const hud = new HudView(uiRoot, {
   onSetAiPersonality: (p) => engine.setAiPersonality(p),
   onSetAudioSettings: (patch) => engine.setAudioSettings(patch),
   onReplayKo: () => engine.replayKoMoment(),
+  onMenuPageChange: (page) => engine.setMenuView(page),
   onOpenTouchEditor: () => {
     const cfg = engine.getTouchEditorConfig();
     mobile.openEditor(
@@ -183,6 +187,7 @@ engine = new SparkingEngine(gameCanvas, fxCanvas, {
   },
   onLoadProgress: (pct, label) => hud.showLoading(pct, label),
   onFlash: triggerFlash,
+  onMenuBubbles: (bubbles) => hud.updateMenuBubbles(bubbles),
 });
 
 engine.init().catch((err) => {

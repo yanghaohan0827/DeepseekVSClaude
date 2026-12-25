@@ -33,6 +33,15 @@ export function createCelMaterial(profile: FighterProfile): THREE.ShaderMaterial
       uHitFlash: { value: 0.0 },
       uHueCycle: { value: 0.0 },
       uTime: { value: 0.0 },
+      // 程序化脸部 BlendShape（Pseudo-BlendShape）表情驱动参数
+      uBlink: { value: 0.0 },
+      uHappy: { value: 0.0 },
+      uAngry: { value: 0.0 },
+      uSurprise: { value: 0.0 },
+      uBlush: { value: 0.0 },
+      uEyeOffset: { value: new THREE.Vector2(0, 0) },
+      uMouthOpen: { value: 0.0 },
+      uMouthSmile: { value: 0.45 },
     },
     vertexShader: /* glsl */ `
       attribute vec3 color;
@@ -85,6 +94,14 @@ export function createCelMaterial(profile: FighterProfile): THREE.ShaderMaterial
       uniform float uHitFlash;
       uniform float uHueCycle;
       uniform float uTime;
+      uniform float uBlink;
+      uniform float uHappy;
+      uniform float uAngry;
+      uniform float uSurprise;
+      uniform float uBlush;
+      uniform vec2 uEyeOffset;
+      uniform float uMouthOpen;
+      uniform float uMouthSmile;
 
       varying vec3 vNormalW;
       varying vec3 vViewDir;
@@ -92,34 +109,131 @@ export function createCelMaterial(profile: FighterProfile): THREE.ShaderMaterial
       varying vec3 vLocalNorm;
       varying vec3 vAO;
 
-      // 程序化绘制精致二次元星芒渐变大眼
+      // 程序化绘制精致二次元星芒渐变大眼（支持眨眼 / 笑眼 / 愤怒 / 惊讶 / 视线追踪）
       vec3 drawAnimeEye(vec3 skin, vec2 p, vec2 center, vec2 radius, float sideSign) {
-        vec2 d = (p - center) / radius;
-        float dist = length(d);
+        // 惊讶时略微放大眼眶
+        vec2 effRad = radius * (1.0 + uSurprise * 0.14);
+        vec2 d = (p - center) / effRad;
         vec3 col = skin;
-        if (dist < 1.15) {
-          // 虹膜底色（上部深色 -> 下部亮色月牙渐变）
-          float irisMask = 1.0 - smoothstep(0.76, 0.88, dist);
-          vec3 irisCol = mix(uEyeLight, uEyeColor, smoothstep(-0.35, 0.55, d.y));
-          // 底部半月亮光
-          float bottomGlow = smoothstep(0.25, 0.65, -d.y) * (1.0 - smoothstep(0.55, 0.78, dist));
-          irisCol = mix(irisCol, mix(uEyeLight, vec3(1.0), 0.5), bottomGlow * 0.65);
-          // 瞳孔中心
-          float pupil = 1.0 - smoothstep(0.22, 0.34, length(vec2(d.x, d.y - 0.02)));
-          irisCol = mix(irisCol, uOutlineColor * 0.55, pupil * 0.85);
-          // 眼白外圈
-          float scleraMask = 1.0 - smoothstep(0.92, 1.04, dist);
-          col = mix(col, vec3(0.98, 0.98, 1.0), scleraMask * 0.88);
-          col = mix(col, irisCol, irisMask);
-          // 上睫毛深色弧线
-          float lash = smoothstep(0.22, 0.58, d.y) * (1.0 - smoothstep(0.68, 1.08, dist)) * smoothstep(0.52, 0.82, length(vec2(d.x * 0.82, d.y - 0.06)));
-          float topRim = smoothstep(0.58, 0.78, d.y) * scleraMask;
-          col = mix(col, uOutlineColor * 0.75, clamp(topRim + lash * 0.8, 0.0, 1.0));
-          // 晶莹双高光点（朝同一光源方向左上角！）
-          float hl1 = 1.0 - smoothstep(0.14, 0.24, length(d - vec2(-0.30, 0.30)));
-          float hl2 = 1.0 - smoothstep(0.08, 0.14, length(d - vec2(0.24, -0.34)));
-          col = mix(col, vec3(1.0), clamp(hl1 + hl2 * 0.88, 0.0, 1.0) * irisMask);
+
+        // 1) 正常睁眼（随 uBlink 纵向压扁过渡到闭合弧线）
+        float openAmt = clamp(1.0 - uBlink * 0.94, 0.05, 1.0);
+        float normalWeight = clamp(1.0 - uHappy * 1.15, 0.0, 1.0);
+        if (normalWeight > 0.01 && abs(d.x) < 1.25 && abs(d.y) < 1.25) {
+          vec3 openCol = skin;
+          vec2 sd = vec2(d.x, d.y / openAmt);
+          float dist = length(sd);
+          // 视线偏移仅移动虹膜/瞳孔/高光，眼白保持不动
+          vec2 eyeOff = clamp(uEyeOffset, vec2(-1.0), vec2(1.0)) * vec2(0.28, 0.22);
+          vec2 id = sd - eyeOff;
+          float irisDist = length(id);
+
+          if (dist < 1.15 && uBlink < 0.86) {
+            // 虹膜底色（上部深色 -> 下部亮色月牙渐变）
+            float irisMask = 1.0 - smoothstep(0.74, 0.86, irisDist);
+            vec3 irisCol = mix(uEyeLight, uEyeColor, smoothstep(-0.35, 0.55, id.y));
+            // 底部半月亮光
+            float bottomGlow = smoothstep(0.22, 0.65, -id.y) * (1.0 - smoothstep(0.52, 0.78, irisDist));
+            irisCol = mix(irisCol, mix(uEyeLight, vec3(1.0), 0.52), bottomGlow * 0.68);
+            // 瞳孔中心（惊讶时收缩更有冲击感）
+            float pupilScale = 1.0 - uSurprise * 0.42;
+            float pupil = 1.0 - smoothstep(0.22 * pupilScale, 0.34 * pupilScale, length(vec2(id.x, id.y - 0.02)));
+            irisCol = mix(irisCol, uOutlineColor * 0.55, pupil * 0.88);
+            // 眼白外圈
+            float scleraMask = 1.0 - smoothstep(0.92, 1.04, dist);
+            openCol = mix(openCol, vec3(0.98, 0.98, 1.0), scleraMask * 0.90);
+            openCol = mix(openCol, irisCol, irisMask * scleraMask);
+            // 上睫毛深色弧线
+            float lash = smoothstep(0.22, 0.58, sd.y) * (1.0 - smoothstep(0.68, 1.08, dist)) * smoothstep(0.52, 0.82, length(vec2(sd.x * 0.82, sd.y - 0.06)));
+            float topRim = smoothstep(0.58, 0.78, sd.y) * scleraMask;
+            openCol = mix(openCol, uOutlineColor * 0.75, clamp(topRim + lash * 0.82, 0.0, 1.0));
+            // 愤怒时从内眼角斜压上眼睑，形成犀利战斗眼神！
+            float angryLidY = 0.68 + sideSign * d.x * 0.46;
+            float angryCut = smoothstep(angryLidY - 0.08, angryLidY + 0.08, d.y) * uAngry;
+            float angryMask = smoothstep(0.0, 0.08, 1.05 - abs(d.x)) * angryCut * scleraMask;
+            openCol = mix(openCol, skin, clamp(angryMask * 0.96, 0.0, 1.0));
+            float angryLine = (1.0 - smoothstep(0.06, 0.16, abs(d.y - angryLidY))) * step(abs(d.x), 1.04) * uAngry;
+            openCol = mix(openCol, uOutlineColor * 0.72, angryLine * 0.92);
+            // 晶莹双高光点（惊讶时高光微颤更鲜活）
+            vec2 hlJitter = vec2(sin(uTime * 28.0) * 0.03 * uSurprise, cos(uTime * 24.0) * 0.03 * uSurprise);
+            float hl1 = 1.0 - smoothstep(0.14, 0.24, length(id - vec2(-0.30, 0.30) - hlJitter));
+            float hl2 = 1.0 - smoothstep(0.08, 0.14, length(id - vec2(0.24, -0.34) + hlJitter));
+            openCol = mix(openCol, vec3(1.0), clamp(hl1 + hl2 * 0.88, 0.0, 1.0) * irisMask * scleraMask * (1.0 - angryCut * 0.9));
+          }
+
+          // 闭合眨眼睫毛弯弧（温和向下微弯，两端尖细）
+          float blinkBlend = smoothstep(0.55, 0.92, uBlink);
+          if (blinkBlend > 0.01) {
+            float curveY = -0.14 + 0.26 * d.x * d.x;
+            float thick = mix(0.04, 0.14, clamp(1.0 - d.x * d.x, 0.0, 1.0));
+            float lineMask = (1.0 - smoothstep(thick * 0.65, thick * 1.35, abs(d.y - curveY))) * (1.0 - smoothstep(0.84, 1.06, abs(d.x)));
+            vec3 closedCol = mix(skin, uOutlineColor * 0.72, lineMask * 0.95);
+            openCol = mix(openCol, closedCol, blinkBlend);
+          }
+          col = mix(col, openCol, normalWeight);
         }
+
+        // 2) 元气 ^^ 笑眼（uHappy > 0 时平滑混入，略加粗弧线确保远景与亮光下也清晰灵动）
+        if (uHappy > 0.01 && abs(d.x) < 1.15 && abs(d.y) < 1.15) {
+          float archY = 0.24 - 0.68 * d.x * d.x;
+          float archThick = mix(0.065, 0.21, clamp(1.0 - d.x * d.x, 0.0, 1.0));
+          float archMask = (1.0 - smoothstep(archThick * 0.65, archThick * 1.32, abs(d.y - archY))) * (1.0 - smoothstep(0.82, 1.06, abs(d.x)));
+          float softGlow = (1.0 - smoothstep(0.0, 0.42, abs(d.y - archY))) * (1.0 - smoothstep(0.68, 1.0, abs(d.x))) * 0.24;
+          vec3 happyCol = mix(skin, uBlushColor, softGlow);
+          happyCol = mix(happyCol, uOutlineColor * 0.62, archMask * 0.98);
+          col = mix(col, happyCol, clamp(uHappy, 0.0, 1.0));
+        }
+        return col;
+      }
+
+      // 程序化绘制可爱动态腮红 + 害羞斜线 ///
+      vec3 applyAnimeBlush(vec3 faceCol, float absX, float y, float blushY) {
+        float blushDist = length(vec2(absX - 0.192, (y - blushY) * 1.45));
+        float baseBlush = (1.0 - smoothstep(0.036, 0.102, blushDist)) * (0.58 + uBlush * 0.38);
+        faceCol = mix(faceCol, uBlushColor, clamp(baseBlush, 0.0, 0.92));
+        // 害羞度较高时浮现 3 条细腻斜线 ///
+        if (uBlush > 0.28) {
+          float lineZone = (1.0 - smoothstep(0.044, 0.080, blushDist)) * smoothstep(0.28, 0.80, uBlush);
+          if (lineZone > 0.01) {
+            float sx = (absX - 0.192) * 1.0 + (y - blushY) * 0.55;
+            float stripe = sin(sx * 180.0);
+            float hatch = smoothstep(0.66, 0.92, stripe) * lineZone;
+            faceCol = mix(faceCol, mix(uBlushColor, vec3(0.95, 0.30, 0.40), 0.65), hatch * 0.85);
+          }
+        }
+        return faceCol;
+      }
+
+      // 程序化绘制可爱小嘴（支持抿嘴 / 微笑 / 委屈倒弧 / 张口干饭咀嚼与呐喊）
+      vec3 drawAnimeMouth(vec3 skin, vec2 p, vec2 center, float open, float smile) {
+        vec2 rad = vec2(0.072, 0.048);
+        vec2 d = (p - center) / rad;
+        if (abs(d.x) > 1.35 || abs(d.y) > 1.6) return skin;
+
+        vec3 lineCol = mix(uOutlineColor * 0.65, vec3(0.68, 0.22, 0.26), 0.52);
+        vec3 col = skin;
+
+        // 闭嘴弧线（smile > 0 微笑上扬；smile < 0 委屈下撇）
+        float arcCurve = smile * 0.36 * (d.x * d.x - 0.42);
+        float closedMask = (1.0 - smoothstep(0.11, 0.23, abs(d.y - arcCurve))) * (1.0 - smoothstep(0.68, 0.98, abs(d.x)));
+        vec3 closedCol = mix(skin, lineCol, closedMask * 0.95);
+
+        // 张口椭圆小嘴 + 柔和粉嫩小舌头（加深内腔对比度让远处也清清楚楚！）
+        float openH = mix(0.28, 0.98, clamp(open, 0.0, 1.0));
+        float openW = mix(0.56, 0.88, clamp(open, 0.0, 1.0)) * (1.0 - smoothstep(-0.3, 1.0, smile) * 0.08);
+        vec2 od = vec2(d.x / openW, (d.y + 0.08) / openH);
+        float oDist = length(od);
+        vec3 mouthInside = mix(vec3(0.84, 0.26, 0.32), vec3(0.45, 0.10, 0.16), smoothstep(-0.2, 0.7, od.y));
+        // 底部可爱小舌头
+        float tongueMask = 1.0 - smoothstep(0.42, 0.70, length(vec2(od.x * 0.95, (od.y + 0.62) * 0.95)));
+        mouthInside = mix(mouthInside, vec3(0.99, 0.62, 0.66), tongueMask * 0.90);
+        float rimMask = smoothstep(0.80, 0.95, oDist) * (1.0 - smoothstep(1.04, 1.20, oDist));
+        float fillMask = 1.0 - smoothstep(0.88, 1.02, oDist);
+        vec3 openCol = mix(skin, mouthInside, fillMask);
+        openCol = mix(openCol, lineCol, rimMask * 0.96);
+
+        float openBlend = smoothstep(0.06, 0.22, open);
+        col = mix(closedCol, openCol, openBlend);
         return col;
       }
 
@@ -226,10 +340,10 @@ export function createCelMaterial(profile: FighterProfile): THREE.ShaderMaterial
           float faceZ = smoothstep(0.08, 0.19, z) * smoothstep(0.22, 0.56, vLocalNorm.z);
           float faceMask = faceY * faceX * faceZ * (1.0 - bangCut * 0.88);
           vec3 faceCol = uSkinColor;
-          float blush = (1.0 - smoothstep(0.04, 0.095, length(vec2(absX - 0.195, (y - 1.56) * 1.45))));
-          faceCol = mix(faceCol, uBlushColor, blush * 0.56);
+          faceCol = applyAnimeBlush(faceCol, absX, y, 1.56);
           faceCol = drawAnimeEye(faceCol, vec2(x, y), vec2(0.165, 1.655), vec2(0.068, 0.068), 1.0);
           faceCol = drawAnimeEye(faceCol, vec2(x, y), vec2(-0.165, 1.655), vec2(0.068, 0.068), -1.0);
+          faceCol = drawAnimeMouth(faceCol, vec2(x, y), vec2(0.0, 1.535), uMouthOpen, uMouthSmile);
           baseCol = mix(baseCol, faceCol, faceMask * 0.98);
 
           // 奶油白系带短靴 + 深棕鞋底
@@ -335,10 +449,10 @@ export function createCelMaterial(profile: FighterProfile): THREE.ShaderMaterial
           float faceZ = smoothstep(0.08, 0.19, z) * smoothstep(0.22, 0.56, vLocalNorm.z);
           float faceMask = faceY * faceX * faceZ * (1.0 - bangCut * 0.88);
           vec3 faceCol = uSkinColor;
-          float blush = (1.0 - smoothstep(0.04, 0.095, length(vec2(absX - 0.195, (y - 1.40) * 1.45))));
-          faceCol = mix(faceCol, uBlushColor, blush * 0.58);
+          faceCol = applyAnimeBlush(faceCol, absX, y, 1.40);
           faceCol = drawAnimeEye(faceCol, vec2(x, y), vec2(0.165, 1.505), vec2(0.068, 0.072), 1.0);
           faceCol = drawAnimeEye(faceCol, vec2(x, y), vec2(-0.165, 1.505), vec2(0.068, 0.072), -1.0);
+          faceCol = drawAnimeMouth(faceCol, vec2(x, y), vec2(0.0, 1.385), uMouthOpen, uMouthSmile);
           baseCol = mix(baseCol, faceCol, faceMask * 0.98);
 
           // 双腿：纯白长筒袜 + 深藏青玛丽珍鞋
@@ -411,6 +525,9 @@ export function createTexturedCelMaterial(
 ): THREE.ShaderMaterial {
   baseColorMap.colorSpace = THREE.SRGBColorSpace;
   baseColorMap.needsUpdate = true;
+  const isClaude = profile.id === 'claude';
+  const isDeepSeek = profile.id === 'deepseek';
+  const hasFaceExpr = isClaude || isDeepSeek;
 
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -419,22 +536,38 @@ export function createTexturedCelMaterial(
       uShadowTint: { value: new THREE.Color(profile.shadowColor) },
       uAccentColor: { value: new THREE.Color(profile.accentColor) },
       uAuraColor: { value: new THREE.Color(profile.auraOuterColor) },
+      uSkinColor: { value: new THREE.Color(isClaude ? '#f2ccb6' : '#eed2d4') },
+      uBlushColor: { value: new THREE.Color(isClaude ? '#f28c88' : '#f094ae') },
+      uOutlineColor: { value: new THREE.Color(isClaude ? '#3a1d14' : '#1a203b') },
+      uIsClaude: { value: isClaude ? 1.0 : 0.0 },
+      uHasFaceExpr: { value: hasFaceExpr ? 1.0 : 0.0 },
       uAuraIntensity: { value: 0.0 },
       uHitFlash: { value: 0.0 },
       uHueCycle: { value: 0.0 },
       uTime: { value: 0.0 },
+      // 程序化脸部 BlendShape 表情参数（与 createCelMaterial 保持完全一致！）
+      uBlink: { value: 0.0 },
+      uHappy: { value: 0.0 },
+      uAngry: { value: 0.0 },
+      uSurprise: { value: 0.0 },
+      uBlush: { value: 0.0 },
+      uEyeOffset: { value: new THREE.Vector2(0, 0) },
+      uMouthOpen: { value: 0.0 },
+      uMouthSmile: { value: 0.45 },
     },
     vertexShader: /* glsl */ `
       varying vec2 vUv;
       varying vec3 vNormalW;
       varying vec3 vViewDir;
       varying vec3 vLocalPos;
+      varying vec3 vLocalNorm;
 
       #include <skinning_pars_vertex>
 
       void main() {
         vUv = uv;
         vLocalPos = position;
+        vLocalNorm = normalize(normal);
 
         vec3 objectNormal = vec3(normal);
         vec3 transformed = vec3(position);
@@ -454,15 +587,185 @@ export function createTexturedCelMaterial(
       uniform vec3 uShadowTint;
       uniform vec3 uAccentColor;
       uniform vec3 uAuraColor;
+      uniform vec3 uSkinColor;
+      uniform vec3 uBlushColor;
+      uniform vec3 uOutlineColor;
+      uniform float uIsClaude;
+      uniform float uHasFaceExpr;
       uniform float uAuraIntensity;
       uniform float uHitFlash;
       uniform float uHueCycle;
       uniform float uTime;
+      uniform float uBlink;
+      uniform float uHappy;
+      uniform float uAngry;
+      uniform float uSurprise;
+      uniform float uBlush;
+      uniform vec2 uEyeOffset;
+      uniform float uMouthOpen;
+      uniform float uMouthSmile;
 
       varying vec2 vUv;
       varying vec3 vNormalW;
       varying vec3 vViewDir;
       varying vec3 vLocalPos;
+      varying vec3 vLocalNorm;
+
+      // 在原贴图眼眶上无缝叠加：笑眸卧蚕上扬（保留超美原眼珠！）/ 眨眼 / 怒目 / 惊讶星芒
+      vec3 overlayEyeExpr(vec3 baseCol, vec2 p, vec2 center, vec2 rad, float sideSign) {
+        vec2 d = (p - center) / rad;
+        if (abs(d.x) > 1.52 || abs(d.y) > 1.48) return baseCol;
+
+        vec3 col = baseCol;
+
+        // 仅保护眼眶最顶沿真正压入的刘海发丝
+        float isOrangeBang = smoothstep(0.28, 0.45, baseCol.r - baseCol.b) * smoothstep(0.68, 0.92, d.y) * uIsClaude;
+        float isBlueBang = smoothstep(0.10, 0.22, baseCol.b - baseCol.r) * smoothstep(0.68, 0.92, d.y) * (1.0 - uIsClaude);
+        float skinAllow = 1.0 - clamp(max(isOrangeBang, isBlueBang), 0.0, 1.0);
+
+        // 扩大且柔化的肤色眼皮罩（Claude 原眼眶上下描边较宽，留足 1.32 余量）
+        float ovalScale = uIsClaude > 0.5 ? 1.30 : 1.24;
+        vec2 covD = vec2(d.x / ovalScale, (d.y + 0.02) / (ovalScale * 1.02));
+        float covOval = 1.0 - smoothstep(0.84, 1.12, length(covD));
+        vec3 eyelidSkin = uSkinColor * mix(vec3(0.95, 0.92, 0.92), vec3(1.01, 0.99, 0.99), smoothstep(-0.7, 0.7, d.y));
+        vec3 lashCol = uIsClaude > 0.5 ? vec3(0.085, 0.030, 0.020) : vec3(0.040, 0.048, 0.115);
+
+        // 1) 开心笑眼（uHappy > 0）：不糊膏药涂白眼眶！保留原画超精致宝石大眼，
+        //    而是轻轻向上托起下眼睑苹果肌弧度（笑眸卧蚕）+ 眼中闪烁柔和幸福星光！
+        if (uHappy > 0.04 && uBlink < 0.35) {
+          float hW = uHappy * (1.0 - smoothstep(0.08, 0.35, uBlink));
+          // 下眼睑温柔上拱曲线（中间略高、两端贴着眼角下垂）
+          float cheekArchY = -0.92 + hW * 0.42 - 0.38 * d.x * d.x;
+          float cheekPush = (1.0 - smoothstep(cheekArchY - 0.09, cheekArchY + 0.08, d.y)) * (1.0 - smoothstep(0.86, 1.16, abs(d.x))) * covOval * skinAllow;
+          vec3 pushCol = mix(eyelidSkin, uBlushColor, 0.16 * hW);
+          col = mix(col, pushCol, clamp(cheekPush * 0.92, 0.0, 0.95));
+          // 紧贴上托下眼睑的一道极纤细柔和笑眼卧蚕粉弧
+          float lowerCurve = (1.0 - smoothstep(0.02, 0.08, abs(d.y - cheekArchY))) * (1.0 - smoothstep(0.68, 0.98, abs(d.x))) * skinAllow;
+          col = mix(col, mix(lashCol, uBlushColor, 0.55), lowerCurve * hW * 0.36);
+
+          // 幸福水润亮星（叠加在宝石瞳孔左上/右下，瞬间眼神发光超可爱！）
+          float twinkle = 0.85 + 0.15 * sin(uTime * 11.0 + sideSign * 1.4);
+          vec2 starPos = d - vec2(-0.26, 0.24);
+          float starCross = (1.0 - smoothstep(0.04, 0.10, abs(starPos.x))) * (1.0 - smoothstep(0.10, 0.30, abs(starPos.y)))
+                          + (1.0 - smoothstep(0.04, 0.10, abs(starPos.y))) * (1.0 - smoothstep(0.10, 0.30, abs(starPos.x)));
+          float starCore = 1.0 - smoothstep(0.05, 0.16, length(starPos));
+          float heartGlow = (1.0 - smoothstep(0.12, 0.42, length(d - vec2(0.24, -0.18)))) * 0.32;
+          col = mix(col, vec3(1.0, 0.98, 0.96), clamp((starCross * 0.45 + starCore * 0.72) * hW * twinkle * skinAllow, 0.0, 0.88));
+          col = mix(col, vec3(1.0, 0.94, 0.96), heartGlow * hW * skinAllow);
+        }
+
+        // 2) 自然眨眼 / 受击 / KO 闭眼（仅 uBlink 明显时覆盖眼眶并画纤细柔和睫毛弯弧）
+        if (uBlink > 0.06) {
+          float blinkYCutoff = mix(1.38, -1.35, clamp(uBlink * 1.12, 0.0, 1.0));
+          float blinkCover = smoothstep(blinkYCutoff - 0.14, blinkYCutoff + 0.12, d.y) * covOval * skinAllow;
+          col = mix(col, eyelidSkin, clamp(blinkCover * smoothstep(0.06, 0.26, uBlink), 0.0, 1.0));
+          float blinkLineW = smoothstep(0.32, 0.82, uBlink) * skinAllow;
+          if (blinkLineW > 0.01) {
+            float curveY = -0.16 + 0.34 * d.x * d.x;
+            float thick = mix(0.07, 0.20, clamp(1.0 - d.x * d.x, 0.0, 1.0));
+            float lm = (1.0 - smoothstep(thick * 0.58, thick * 1.24, abs(d.y - curveY))) * (1.0 - smoothstep(0.84, 1.06, abs(d.x)));
+            col = mix(col, lashCol, lm * blinkLineW);
+          }
+        }
+
+        // 3) 战斗怒目（不遮瞳孔！仅从内眼角斜压肤色上眼睑 + 锐利斜睫毛）
+        if (uAngry > 0.04 && uBlink < 0.35) {
+          float angryW = uAngry * (1.0 - smoothstep(0.08, 0.35, uBlink)) * skinAllow;
+          float angryLidY = 0.58 + sideSign * d.x * 0.52;
+          float cut = smoothstep(angryLidY - 0.08, angryLidY + 0.08, d.y) * smoothstep(0.0, 0.10, 1.12 - abs(d.x)) * covOval;
+          col = mix(col, eyelidSkin, clamp(cut * angryW, 0.0, 0.98));
+          float browLine = (1.0 - smoothstep(0.07, 0.22, abs(d.y - angryLidY))) * (1.0 - smoothstep(0.86, 1.12, abs(d.x)));
+          col = mix(col, lashCol, browLine * angryW);
+        }
+
+        // 4) 惊讶闪亮震颤高光星芒
+        if (uSurprise > 0.05 && uBlink < 0.35) {
+          vec2 j = vec2(sin(uTime * 30.0) * 0.04, cos(uTime * 26.0) * 0.04) * uSurprise;
+          float sp1 = 1.0 - smoothstep(0.10, 0.24, length(d - vec2(-0.32, 0.26) - j));
+          float sp2 = 1.0 - smoothstep(0.06, 0.15, length(d - vec2(0.28, -0.26) + j));
+          col = mix(col, vec3(1.0), clamp((sp1 + sp2) * uSurprise * 0.85, 0.0, 0.9));
+        }
+        return col;
+      }
+
+      // 叠加水彩柔晕粉嫩害羞腮红（去掉粗硬斜杠，改为若隐若现的细腻淡粉斜纹！）
+      vec3 overlayBlushExpr(vec3 baseCol, float absX, float y, float blushX, float blushY) {
+        if (uBlush < 0.12) return baseCol;
+        float blushDist = length(vec2(absX - blushX, (y - (blushY - 0.008)) * 1.42));
+        float softHalo = (1.0 - smoothstep(0.018, 0.105, blushDist)) * smoothstep(0.12, 0.92, uBlush) * 0.44;
+        vec3 col = mix(baseCol, uBlushColor, softHalo);
+        if (uBlush > 0.45) {
+          float lineZone = (1.0 - smoothstep(0.028, 0.068, blushDist)) * smoothstep(0.45, 0.95, uBlush);
+          if (lineZone > 0.01) {
+            float sx = (absX - blushX) + (y - blushY) * 0.50;
+            float stripe = sin(sx * 210.0);
+            float hatch = smoothstep(0.76, 0.96, stripe) * lineZone;
+            col = mix(col, mix(uBlushColor, vec3(0.95, 0.42, 0.50), 0.45), hatch * 0.36);
+          }
+        }
+        return col;
+      }
+
+      // 在原贴图微笑嘴上按需覆盖：
+      // - 开心笑（uMouthSmile > 0.25）：经典上平下圆可爱 D 型笑嘴（◡）！告别呆滞圆 O 嘴！
+      // - 干饭 / 惊讶 / 呐喊（uMouthSmile <= 0.25）：小巧圆润张口 + 柔和桃粉小舌头
+      // - 委屈 / KO（uMouthSmile < -0.25）：倒弧抿嘴
+      vec3 overlayMouthExpr(vec3 baseCol, vec2 p, vec2 center) {
+        float needOpen = smoothstep(0.08, 0.22, uMouthOpen);
+        float needSad = smoothstep(0.25, 0.72, -uMouthSmile);
+        float mouthActive = max(needOpen, needSad);
+        if (mouthActive < 0.01) return baseCol;
+
+        vec2 rad = vec2(0.056, 0.036);
+        vec2 d = (p - center) / rad;
+        if (abs(d.x) > 1.38 || abs(d.y) > 1.55) return baseCol;
+
+        // 柔和肤色椭圆盖住原嘴线
+        float patchMask = (1.0 - smoothstep(0.65, 1.08, length(vec2(d.x * 0.90, d.y * 0.88)))) * mouthActive;
+        vec3 col = mix(baseCol, uSkinColor, patchMask * 0.98);
+        vec3 lineCol = mix(uOutlineColor * 0.68, vec3(0.70, 0.24, 0.28), 0.55);
+
+        // 委屈倒弧抿嘴
+        if (needSad > 0.01 && needOpen < 0.85) {
+          float arcCurve = -0.42 * (d.x * d.x - 0.34);
+          float sadLine = (1.0 - smoothstep(0.11, 0.23, abs(d.y - arcCurve))) * (1.0 - smoothstep(0.55, 0.88, abs(d.x)));
+          col = mix(col, lineCol, sadLine * needSad * (1.0 - needOpen));
+        }
+
+        if (needOpen > 0.01) {
+          float happyMode = smoothstep(0.18, 0.65, uMouthSmile);
+          vec3 insideBase = mix(vec3(0.88, 0.34, 0.38), vec3(0.58, 0.16, 0.22), smoothstep(-0.4, 0.6, d.y));
+          // D 型甜笑小嘴（上沿平直略微弧弯 y <= 0.16 + 0.12*x^2，下沿圆润 U 弧）
+          float dTopY = 0.22 + 0.18 * d.x * d.x;
+          float dHalfH = mix(0.28, 0.66, clamp(uMouthOpen, 0.0, 1.0));
+          float dHalfW = mix(0.64, 0.88, clamp(uMouthOpen, 0.0, 1.0));
+          float dBottomArc = dTopY - dHalfH * sqrt(max(0.0, 1.0 - (d.x * d.x) / (dHalfW * dHalfW)));
+          float inX = 1.0 - smoothstep(dHalfW - 0.08, dHalfW + 0.05, abs(d.x));
+          float dFill = inX * (1.0 - smoothstep(dTopY - 0.04, dTopY + 0.06, d.y)) * smoothstep(dBottomArc - 0.06, dBottomArc + 0.06, d.y);
+          float dRim = inX * (
+            (1.0 - smoothstep(0.05, 0.14, abs(d.y - dTopY))) * step(dBottomArc - 0.05, d.y) +
+            (1.0 - smoothstep(0.05, 0.14, abs(d.y - dBottomArc))) * step(d.y, dTopY + 0.06)
+          );
+          float dTongue = 1.0 - smoothstep(0.28, 0.56, length(vec2(d.x * 1.15, (d.y - (dBottomArc + 0.14)) * 1.45)));
+          vec3 dInside = mix(insideBase, vec3(1.0, 0.68, 0.72), dTongue * 0.88);
+          vec3 dCol = mix(col, dInside, clamp(dFill, 0.0, 1.0));
+          dCol = mix(dCol, lineCol, clamp(dRim * 0.92, 0.0, 1.0));
+
+          // 圆润张口嘴（干饭 / 惊讶 / 呐喊）
+          float oH = mix(0.28, 0.92, clamp(uMouthOpen, 0.0, 1.0));
+          float oW = mix(0.50, 0.78, clamp(uMouthOpen, 0.0, 1.0));
+          vec2 od = vec2(d.x / oW, (d.y + 0.06) / oH);
+          float oDist = length(od);
+          float oTongue = 1.0 - smoothstep(0.42, 0.70, length(vec2(od.x * 0.95, (od.y + 0.62) * 0.95)));
+          vec3 oInside = mix(insideBase, vec3(0.99, 0.64, 0.68), oTongue * 0.90);
+          vec3 oCol = mix(col, oInside, 1.0 - smoothstep(0.84, 1.02, oDist));
+          oCol = mix(oCol, lineCol, smoothstep(0.78, 0.94, oDist) * (1.0 - smoothstep(1.04, 1.22, oDist)) * 0.96);
+
+          vec3 openCol = mix(oCol, dCol, happyMode);
+          col = mix(col, openCol, needOpen);
+        }
+        return col;
+      }
 
       void main() {
         vec3 N = normalize(vNormalW);
@@ -470,6 +773,30 @@ export function createTexturedCelMaterial(
         vec3 L = normalize(uLightDir);
 
         vec3 baseCol = texture2D(uMap, vUv).rgb;
+
+        // 实时程序化表情覆盖层（精准绑定 Claude / DeepSeek 原贴图实测五官坐标！）
+        if (uHasFaceExpr > 0.5) {
+          float fx = vLocalPos.x;
+          float fy = vLocalPos.y;
+          float fz = vLocalPos.z;
+          float fMinZ = uIsClaude > 0.5 ? 0.11 : 0.09;
+          float faceFront = smoothstep(0.42, 0.64, vLocalNorm.z) * smoothstep(fMinZ, fMinZ + 0.035, fz);
+          if (faceFront > 0.02 && abs(fx) < 0.25 && fy > 1.32 && fy < 1.78) {
+            vec3 exprCol = baseCol;
+            if (uIsClaude > 0.5) {
+              exprCol = overlayBlushExpr(exprCol, abs(fx), fy, 0.172, 1.568);
+              exprCol = overlayEyeExpr(exprCol, vec2(fx, fy), vec2(-0.140, 1.668), vec2(0.072, 0.074), -1.0);
+              exprCol = overlayEyeExpr(exprCol, vec2(fx, fy), vec2(0.146, 1.668), vec2(0.072, 0.074), 1.0);
+              exprCol = overlayMouthExpr(exprCol, vec2(fx, fy), vec2(0.006, 1.532));
+            } else {
+              exprCol = overlayBlushExpr(exprCol, abs(fx), fy, 0.145, 1.430);
+              exprCol = overlayEyeExpr(exprCol, vec2(fx, fy), vec2(-0.138, 1.516), vec2(0.076, 0.068), -1.0);
+              exprCol = overlayEyeExpr(exprCol, vec2(fx, fy), vec2(0.138, 1.516), vec2(0.076, 0.068), 1.0);
+              exprCol = overlayMouthExpr(exprCol, vec2(fx, fy), vec2(0.000, 1.396));
+            }
+            baseCol = mix(baseCol, exprCol, faceFront);
+          }
+        }
 
         // 柔和动漫补光，保证正面五官明亮通透
         vec3 fillDir = normalize(L + V * 0.82 + vec3(0.0, 0.42, 0.0));

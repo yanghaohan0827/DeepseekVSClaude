@@ -12,6 +12,17 @@ import type { FormDef, FormId, FormStats, SkillDef, SkillSlot } from './data/mov
 import type { LoadedFighterRig } from './modelLoader';
 import type { AnyFormId, FighterHudState, FighterId, FighterProfile, FighterState, HudSkillChip } from './types';
 
+export type FacialExpression =
+  | 'neutral'
+  | 'happy'
+  | 'blush'
+  | 'angry'
+  | 'shout'
+  | 'surprised'
+  | 'eat'
+  | 'hurt'
+  | 'ko';
+
 export interface FighterInput {
   moveForward: number; // -1..1
   moveRight: number; // -1..1
@@ -121,6 +132,27 @@ export class Fighter {
   public riceBowlShowTimer = 0;
   public ricePersonaEnabled = true;
   public isMenuShowcase = false;
+  // 程序化脸部表情（Pseudo-BlendShape）与大厅互动状态
+  private faceCur = {
+    blink: 0,
+    happy: 0,
+    angry: 0,
+    surprise: 0,
+    blush: 0,
+    eyeX: 0,
+    eyeY: 0,
+    mouthOpen: 0,
+    mouthSmile: 0.45,
+  };
+  private blinkTimer = 2.2 + Math.random() * 2.5;
+  private blinkElapsed = -1;
+  private blinkDoublePending = false;
+  private overrideExpr: FacialExpression | null = null;
+  private overrideExprTimer = 0;
+  private gazeTargetX = 0;
+  private gazeTargetY = 0;
+  private headPatTimer = 0;
+  private pokeBounceTimer = 0;
 
   // 被动与战术 Buff / Debuff
   public rhymeStacks = 0; // sonnet 押韵 0..5
@@ -1710,6 +1742,26 @@ export class Fighter {
       }
     }
 
+    if (this.headPatTimer > 0) {
+      this.headPatTimer = Math.max(0, this.headPatTimer - dt);
+      const hp = 1 - this.headPatTimer / 0.72;
+      const bounce = Math.sin(hp * Math.PI * 3.0) * (1 - hp);
+      sx *= 1 + bounce * 0.055;
+      sy *= 1 - bounce * 0.065;
+      sz *= 1 + bounce * 0.055;
+      rz += Math.sin(hp * Math.PI * 4.0) * 0.075 * (1 - hp);
+      rx += Math.sin(hp * Math.PI * 2.0) * 0.08 * (1 - hp);
+    }
+    if (this.pokeBounceTimer > 0) {
+      this.pokeBounceTimer = Math.max(0, this.pokeBounceTimer - dt);
+      const pp = 1 - this.pokeBounceTimer / 0.36;
+      const hop = Math.sin(pp * Math.PI);
+      oy += hop * 0.14;
+      sy *= 1 + hop * 0.05;
+      sx *= 1 - hop * 0.03;
+      sz *= 1 - hop * 0.03;
+    }
+
     body.position.set(ox, oy, oz);
     body.rotation.set(rx, ry, rz);
     body.scale.set(sx, sy, sz);
@@ -1759,6 +1811,7 @@ export class Fighter {
     celMat.uniforms.uTime.value = elapsed;
     celMat.uniforms.uAuraIntensity.value = this.auraIntensity;
     celMat.uniforms.uHitFlash.value = this.hitFlash;
+    this.updateFacialExpression(dt, elapsed);
     outlineMat.uniforms.uAuraIntensity.value = this.auraIntensity;
 
     // 气焰外壳（收敛透明度，不遮挡角色精致外观！）
@@ -2016,6 +2069,223 @@ export class Fighter {
       { key: '↑+O+I', name: `${this.profile.vanishName}·乱舞`, cost: '2T', ready: this.sparking || this.ki >= 200, slot: 'blast2_b' },
       { key: '↓+O+I', name: this.profile.ultName, cost: 'SP', ready: this.sparking, highlight: this.sparking, slot: 'ultimate' },
     ];
+  }
+
+  /** 触发指定脸部程序化表情（大厅摸头 / 戳互动 / 小剧场对话共用） */
+  public triggerExpression(expr: FacialExpression, duration = 1.6): void {
+    this.overrideExpr = expr;
+    this.overrideExprTimer = Math.max(this.overrideExprTimer, duration);
+  }
+
+  /** 设置视线偏移目标（归一化 -1..1，大厅跟随鼠标/手指） */
+  public setGazeOffset(x: number, y: number): void {
+    this.gazeTargetX = THREE.MathUtils.clamp(x, -1, 1);
+    this.gazeTargetY = THREE.MathUtils.clamp(y, -1, 1);
+  }
+
+  /** 大厅摸头杀互动反馈 */
+  public triggerHeadPat(): void {
+    this.headPatTimer = 0.72;
+    this.blinkElapsed = 0; // 先温柔轻眨一下眼，再绽放水润闪亮笑眸！
+    this.triggerExpression('blush', 2.2);
+  }
+
+  /** 大厅戳身体俏皮反馈（DeepSeek 有几率顺手端出白米饭咀嚼） */
+  public triggerPoke(triggerRice = false): void {
+    this.pokeBounceTimer = 0.36;
+    if (triggerRice && this.isDeepSeek && this.ricePersonaEnabled) {
+      this.riceEatingTimer = Math.max(this.riceEatingTimer, 1.9);
+      this.riceBowlShowTimer = Math.max(this.riceBowlShowTimer, 2.3);
+      this.triggerExpression('eat', 1.9);
+    } else {
+      this.triggerExpression(Math.random() < 0.45 ? 'surprised' : 'happy', 1.35);
+    }
+  }
+
+  /** 更新 Shader 程序化 BlendShape 表情参数并写入 uniform */
+  private updateFacialExpression(dt: number, elapsed: number): void {
+    const uniforms = this.rig.celMat.uniforms;
+    if (!uniforms.uBlink) return;
+
+    if (this.overrideExprTimer > 0) {
+      this.overrideExprTimer = Math.max(0, this.overrideExprTimer - dt);
+      if (this.overrideExprTimer <= 0) this.overrideExpr = null;
+    }
+
+    // 自然随机眨眼（每 2.4~5.0s，偶发可爱双击眨眼）
+    let autoBlink = 0;
+    if (this.blinkElapsed >= 0) {
+      this.blinkElapsed += dt;
+      const dur = 0.16;
+      if (this.blinkElapsed >= dur) {
+        this.blinkElapsed = -1;
+        if (this.blinkDoublePending) {
+          this.blinkDoublePending = false;
+          this.blinkTimer = 0.09;
+        } else {
+          this.blinkTimer = 2.4 + Math.random() * 2.8;
+        }
+      } else {
+        autoBlink = Math.sin((this.blinkElapsed / dur) * Math.PI);
+      }
+    } else {
+      this.blinkTimer -= dt;
+      if (this.blinkTimer <= 0) {
+        this.blinkElapsed = 0;
+        if (Math.random() < 0.18) this.blinkDoublePending = true;
+      }
+    }
+
+    // 计算目标表情参数
+    let tBlink = autoBlink;
+    let tHappy = 0;
+    let tAngry = 0;
+    let tSurprise = 0;
+    let tBlush = this.isMenuShowcase ? 0.24 : 0.05;
+    let tMouthOpen = 0;
+    let tMouthSmile = this.isMenuShowcase ? 0.72 : 0.35;
+
+    const expr = this.overrideExpr;
+    if (expr) {
+      switch (expr) {
+        case 'happy':
+          tHappy = 0.88;
+          tBlink = autoBlink;
+          tBlush = 0.48;
+          tMouthSmile = 1.0;
+          tMouthOpen = 0.34;
+          break;
+        case 'blush':
+          tHappy = 1.0;
+          tBlink = autoBlink;
+          tBlush = 0.88;
+          tMouthSmile = 1.0;
+          tMouthOpen = 0.24;
+          break;
+        case 'surprised':
+          tSurprise = 1;
+          tBlink = 0;
+          tBlush = 0.38;
+          tMouthSmile = -0.10;
+          tMouthOpen = 0.56;
+          break;
+        case 'eat':
+          tHappy = 0.76;
+          tBlink = autoBlink;
+          tBlush = 0.56;
+          tMouthSmile = 0.12;
+          tMouthOpen = 0.18 + Math.max(0, Math.sin(elapsed * 14.5)) * 0.54;
+          break;
+        case 'angry':
+          tAngry = 0.92;
+          tMouthSmile = -0.35;
+          tMouthOpen = 0.22;
+          break;
+        case 'shout':
+          tAngry = 1;
+          tBlink = 0;
+          tMouthSmile = -0.25;
+          tMouthOpen = 0.85;
+          break;
+        case 'hurt':
+          tBlink = 0.92;
+          tSurprise = 0.4;
+          tMouthSmile = -0.82;
+          tMouthOpen = 0.58;
+          break;
+        case 'ko':
+          tBlink = 1;
+          tMouthSmile = -0.95;
+          tMouthOpen = 0.16;
+          break;
+        default:
+          break;
+      }
+    } else if (this.state === 'ko') {
+      tBlink = 1;
+      tMouthSmile = -0.95;
+      tMouthOpen = 0.18;
+    } else if (this.state === 'win') {
+      tHappy = 0.95;
+      tBlink = 0;
+      tBlush = 0.48;
+      tMouthSmile = 1.0;
+      tMouthOpen = 0.30;
+    } else if (
+      this.state === 'hitstun' ||
+      this.state === 'gut_stun' ||
+      this.state === 'grabbed' ||
+      this.state === 'knockback' ||
+      this.state === 'knockdown'
+    ) {
+      tBlink = this.state === 'knockdown' ? 0.96 : 0.78;
+      tSurprise = this.state === 'knockdown' ? 0.15 : 0.45;
+      tMouthSmile = -0.78;
+      tMouthOpen = this.state === 'knockdown' ? 0.22 : 0.62;
+    } else if (this.state === 'guard_broken' || this.state === 'ki_exhausted') {
+      tSurprise = 0.95;
+      tBlink = 0;
+      tMouthSmile = -0.85;
+      tMouthOpen = 0.48;
+    } else if (
+      this.state === 'super_charge' ||
+      this.state === 'super_fire' ||
+      this.state === 'ult_charge' ||
+      this.state === 'ult_fire' ||
+      this.state === 'rush_cinematic' ||
+      this.state === 'transform' ||
+      this.state === 'clash'
+    ) {
+      tAngry = 1.0;
+      tBlink = 0;
+      tMouthSmile = -0.25;
+      tMouthOpen = this.state === 'super_fire' || this.state === 'ult_fire' ? 0.92 : 0.68;
+    } else if (
+      this.state === 'attack' ||
+      this.state === 'heavy_attack' ||
+      this.state === 'charge' ||
+      this.state === 'blast' ||
+      this.state === 'skill_cast' ||
+      this.state === 'grab_lunge' ||
+      this.state === 'grab_distill' ||
+      this.state === 'grab_throw'
+    ) {
+      tAngry = 0.74;
+      tMouthSmile = -0.15;
+      tMouthOpen = this.state === 'heavy_attack' || this.state === 'grab_throw' ? 0.46 : 0.26;
+    } else if (this.riceEatingTimer > 0) {
+      tHappy = 0.78;
+      tBlink = 0;
+      tBlush = 0.42;
+      tMouthSmile = 0.85;
+      tMouthOpen = 0.12 + Math.max(0, Math.sin(elapsed * 16.0)) * 0.56;
+    } else if (this.sparking) {
+      tAngry = 0.48;
+      tMouthSmile = 0.55;
+    }
+
+    const k = Math.min(1, dt * 14);
+    const kBlink = Math.min(1, dt * 26);
+    const kEye = Math.min(1, dt * 10);
+    const fc = this.faceCur;
+    fc.blink = THREE.MathUtils.lerp(fc.blink, tBlink, kBlink);
+    fc.happy = THREE.MathUtils.lerp(fc.happy, tHappy, k);
+    fc.angry = THREE.MathUtils.lerp(fc.angry, tAngry, k);
+    fc.surprise = THREE.MathUtils.lerp(fc.surprise, tSurprise, k);
+    fc.blush = THREE.MathUtils.lerp(fc.blush, tBlush, k);
+    fc.eyeX = THREE.MathUtils.lerp(fc.eyeX, this.gazeTargetX, kEye);
+    fc.eyeY = THREE.MathUtils.lerp(fc.eyeY, this.gazeTargetY, kEye);
+    fc.mouthOpen = THREE.MathUtils.lerp(fc.mouthOpen, tMouthOpen, Math.min(1, dt * 18));
+    fc.mouthSmile = THREE.MathUtils.lerp(fc.mouthSmile, tMouthSmile, k);
+
+    uniforms.uBlink.value = fc.blink;
+    uniforms.uHappy.value = fc.happy;
+    uniforms.uAngry.value = fc.angry;
+    uniforms.uSurprise.value = fc.surprise;
+    uniforms.uBlush.value = fc.blush;
+    uniforms.uEyeOffset.value.set(fc.eyeX, fc.eyeY);
+    uniforms.uMouthOpen.value = fc.mouthOpen;
+    uniforms.uMouthSmile.value = fc.mouthSmile;
   }
 
   public getHudState(): FighterHudState {
