@@ -2363,9 +2363,9 @@ export class SparkingEngine {
       return;
     }
 
-    // BT3 BtlAct_DashSmashHandler（0x53..0x57）：边高速 3D 追踪飞行边蓄重拳！
-    // - 绝不急刹停下，持续按 gapXZ 远强近柔追踪飞行并蓄力闪烁
-    // - 冲入贴脸距离（dist <= 4.75m）自动刹停轰出，或在途中任意时刻松开 J 保留惯性挥拳！
+    // 冲刺边飞边蓄重拳：
+    // - 远距离高速 3D 追踪飞行并持续蓄力闪烁；贴身未松手时减速伴飞维持压迫，绝不硬撞穿模
+    // - 仅在玩家真正松开攻击键（或气力彻底耗尽）时才挥拳释放！
     if (self.dashSmashCharging) {
       const chargeDt = dt / GLOBAL_GAME_SPEED;
       self.dashSmashChargeTime = isPlayer && this.lightDownAt > 0
@@ -2377,7 +2377,12 @@ export class SparkingEngine {
       const steerScale = Math.min(1.0, gapXZ * 0.032 + 0.18);
       const desiredDir = toFoe3D.clone().divideScalar(dist3D);
       const dashSpd = stats.dashSpeed * (self.isHyperDashing || self.sparking ? 1.24 : 1.04);
-      self.vel.lerp(desiredDir.multiplyScalar(dashSpd), Math.min(1, dt * (9.5 * steerScale + 4.5)));
+      if (dist3D <= 3.6) {
+        // 贴身未松手：收势悬停伴飞，保持压迫感等待玩家松手出拳！
+        self.vel.lerp(foe.vel.clone().multiplyScalar(0.6), Math.min(1, dt * 12));
+      } else {
+        self.vel.lerp(desiredDir.multiplyScalar(dashSpd), Math.min(1, dt * (9.5 * steerScale + 4.5)));
+      }
       if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 16);
       self.state = 'dash';
 
@@ -2401,18 +2406,18 @@ export class SparkingEngine {
       }
       if (isPlayer) this.effects.setSpeedLines(self.dashSmashChargeTime >= 0.85 ? 0.92 : 0.58, colors.core);
 
-      const autoImpact = dist3D <= 4.75 * stats.reachMul && self.dashSmashChargeTime >= 0.16;
       const released = !inp.attackHeld || inp.attackReleased;
-      const timeout = self.dashSmashChargeTime >= 1.75 || (self.ki <= 0 && !self.sparking);
-      if (autoImpact || released || timeout) {
+      const outOfKi = self.ki <= 0 && !self.sparking;
+      if (released || outOfKi) {
         const holdMs = Math.max(inp.attackHoldMs, self.dashSmashChargeTime * 1000);
         self.dashSmashCharging = false;
         self.dashSmashChargeTime = 0;
-        if (isPlayer && (autoImpact || timeout)) {
+        if (isPlayer && outOfKi) {
           this.lightChargeFired = true;
           this.lightDownAt = 0;
         }
-        this.startDashSmashRelease(self, foe, holdMs, autoImpact, inp.moveForward);
+        const closeImpact = dist3D <= 4.75 * stats.reachMul;
+        this.startDashSmashRelease(self, foe, holdMs, closeImpact, inp.moveForward);
         return;
       }
       this.applyPhysics(self, dt);

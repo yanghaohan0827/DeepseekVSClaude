@@ -829,12 +829,20 @@ export class FighterAI {
       }
     }
 
-    // 0.5) 边冲边蓄重拳持续维持（靠近自动轰飞破防，绝不半途松手打空气！）
+    // 0.5) 边冲边蓄重拳：远距持续冲刺蓄力，进贴脸射程或满蓄后主动松手轰飞破防！
     if (self.dashSmashCharging) {
-      inp.dash = true;
-      inp.hyperDash = self.isHyperDashing;
-      inp.attackHeld = true;
-      inp.moveForward = 1;
+      const reach = 4.75 * self.getEffectiveStats().reachMul;
+      const shouldRelease = (dist <= reach && self.dashSmashChargeTime >= 0.18) || self.dashSmashChargeTime >= 1.1;
+      if (shouldRelease) {
+        inp.attackHeld = false;
+        inp.attackReleased = true;
+        inp.attackHoldMs = self.dashSmashChargeTime * 1000;
+      } else {
+        inp.dash = true;
+        inp.hyperDash = self.isHyperDashing;
+        inp.attackHeld = true;
+        inp.moveForward = 1;
+      }
       return inp;
     }
 
