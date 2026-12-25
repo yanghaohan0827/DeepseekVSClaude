@@ -314,12 +314,14 @@ export class Fighter {
       const slowMul = this.slowTimer > 0 ? 0.55 : 1.0;
       const cot = this.cotOverclockTimer > 0;
       const oh = this.overheatedTimer > 0;
-      // DeepSeek R 与 Claude Opus（同为 2 阶）长期攻防对称微调
-      const rSymAtk = this.deepSeekFormId === 'r' ? 1.04 : 1.0;
-      const rSymTaken = this.deepSeekFormId === 'r' ? 0.9 : 1.0;
+      // 同阶对称性微调（基于同 AI 跑批标定，让 0/1/2 三阶胜率收敛在 45%~55%）
+      const symAtk =
+        this.deepSeekFormId === 'flash' ? 1.07 : this.deepSeekFormId === 'pro' ? 0.9 : this.deepSeekFormId === 'r' ? 1.06 : 1.0;
+      const symTaken =
+        this.deepSeekFormId === 'flash' ? 0.97 : this.deepSeekFormId === 'pro' ? 1.1 : this.deepSeekFormId === 'r' ? 0.87 : 1.0;
       return {
-        attackMul: r.damageOutput * tierAtkMul * rSymAtk * (cot ? 1.1 : 1.0) * (oh ? 1.15 : 1.0),
-        damageTakenMul: df.combat.damageTakenMul * tierTakenMul * rSymTaken * (cot ? 0.92 : 1.0) * (oh ? 1.1 : 1.0),
+        attackMul: r.damageOutput * tierAtkMul * symAtk * (cot ? 1.1 : 1.0) * (oh ? 1.15 : 1.0),
+        damageTakenMul: df.combat.damageTakenMul * tierTakenMul * symTaken * (cot ? 0.92 : 1.0) * (oh ? 1.1 : 1.0),
         moveSpeed: df.movement.freeRunSpeedMps * 1.55 * tierSpdMul * slowMul * (cot ? 1.1 : 1.0),
         dashSpeed: df.movement.dragonDash.speedMps * 1.12 * tierSpdMul * slowMul * (cot ? 1.1 : 1.0),
         kiChargeMul: (df.combat.kiChargePerSec / 60) * tierChgMul * (cot ? 1.2 : 1.0),
@@ -554,7 +556,7 @@ export class Fighter {
     this.isHyperDashing = false;
     this.isBurstSmash = false;
     this.sparkChargeRingTimer = 0;
-    this.blastStock = this.isDeepSeek ? 2 : 1; // DeepSeek 开局 2 气珠对齐设计书 §1.1
+    this.blastStock = 1; // 双方公平开局统一 1 算力 / 1 饭团
     this.blastStockGauge = 0;
     this.damageAccumForStock = 0;
     this.sparking = false;
@@ -995,7 +997,7 @@ export class Fighter {
       return { ok: false, target: null, cost: 0, reason: '当前状态不可变身' };
     }
 
-    // DeepSeek 三阶变身：Flash -> Pro (1珠) -> R (2珠)；双击 skip 从 Flash 直跃 R (3珠)
+    // DeepSeek 三阶变身：Flash -> Pro (2珠) -> R (2珠)；双击 skip 从 Flash 直跃 R (4珠)，与 Claude 同阶成本对称
     if (this.isDeepSeek) {
       const idx = DEEPSEEK_FORM_ORDER.indexOf(this.deepSeekFormId);
       if (mode === 'revert_all') {
@@ -1009,15 +1011,15 @@ export class Fighter {
       if (this.transformCooldown > 0) {
         return { ok: false, target: null, cost: 0, reason: '变身冷却中' };
       }
-      if (mode === 'skip' && this.deepSeekFormId === 'flash' && this.blastStock >= 3) {
-        return { ok: true, target: 'r', cost: 3 };
+      if (mode === 'skip' && this.deepSeekFormId === 'flash' && this.blastStock >= 4) {
+        return { ok: true, target: 'r', cost: 4 };
       }
       if (idx >= DEEPSEEK_FORM_ORDER.length - 1) {
         return { ok: false, target: null, cost: 0, reason: '已达终极档位 R（↓+L 降阶 / 长按 L 解除）' };
       }
       const step = DEEPSEEK_CONFIG.transformation.upgradeSteps[idx];
       const nextForm = step?.to ?? DEEPSEEK_FORM_ORDER[idx + 1];
-      const cost = step?.blastStockCost ?? (nextForm === 'pro' ? 1 : 2);
+      const cost = 2; // 统一同阶变身成本（与 Claude Haiku→Sonnet→Opus 1:1 对称）
       if (this.blastStock < cost) {
         return { ok: false, target: nextForm, cost, reason: `需要 ${cost} ${this.tokenUnit}` };
       }

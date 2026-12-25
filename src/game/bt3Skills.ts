@@ -110,8 +110,9 @@ export function tryCastClaudeSkill(
     case 'HAIKU_B1_AFTERIMAGE': {
       self.state = 'skill_cast';
       self.stateTimer = startupSec + recoverySec;
-      self.autoDodgeCharges = 5;
-      self.autoDodgeTimer = 10.0;
+      // 统一 0 阶 1 算力残影闪避规格：3 次 / 7.5s（与 DeepSeek Flash 完全对称）
+      self.autoDodgeCharges = 3;
+      self.autoDodgeTimer = 7.5;
       host.sound.playVanish();
       host.effects.spawnShockwaveRing(self.chestPos, '#ffbe8a', 0.5, 22, 0.35, true);
       host.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, '#ff9a52', 0.4);
@@ -123,6 +124,7 @@ export function tryCastClaudeSkill(
       self.stateTimer = startupSec + recoverySec;
       host.sound.playSuperCharge();
       host.schedule(startupSec, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0 || self.state !== 'skill_cast') return;
         host.flash('#ffffff', 0.85);
         host.effects.spawnDomeBurst(self.chestPos, 12, '#ffffff', 0.4);
         host.sound.playExplosion();
@@ -170,6 +172,7 @@ export function tryCastClaudeSkill(
       ];
       for (const w of waves) {
         host.schedule(w.delay, self.profile.id, () => {
+          if (self.hp <= 0 || foe.hp <= 0) return;
           host.showBanner(w.label, '季语·十七流星', w.color, 0.55);
           host.sound.playKiBlast();
           for (let i = 0; i < w.count; i++) {
@@ -211,6 +214,7 @@ export function tryCastClaudeSkill(
       self.stateTimer = startupSec + recoverySec;
       host.sound.playSparkingBurst();
       host.schedule(startupSec, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0 || self.state !== 'skill_cast') return;
         self.ki = self.maxKi;
         self.sparking = true;
         self.sparkingGauge = 100;
@@ -233,6 +237,7 @@ export function tryCastClaudeSkill(
       host.sound.playSuperCharge();
       for (let i = 0; i < 12; i++) {
         host.schedule(startupSec + i * 0.06, self.profile.id, () => {
+          if (self.hp <= 0 || foe.hp <= 0) return;
           const isA = i % 2 === 0;
           const right = new THREE.Vector3(Math.cos(self.yaw), 0, -Math.sin(self.yaw));
           const origin = self.chestPos.clone().addScaledVector(right, isA ? 0.9 : -0.9).addScaledVector(self.forward, 0.9);
@@ -285,6 +290,7 @@ export function tryCastClaudeSkill(
       self.stateTimer = startupSec + recoverySec;
       self.invulnTimer = Math.max(self.invulnTimer, 0.4);
       host.schedule(startupSec, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0 || self.state !== 'skill_cast') return;
         host.sound.playExplosion();
         host.shake(0.68);
         host.flash('#ff8a62', 0.38);
@@ -307,6 +313,7 @@ export function tryCastClaudeSkill(
       host.flash('#ffbe3b', 0.45);
       host.effects.spawnDomeBurst(self.pos.clone().add(new THREE.Vector3(0, 5.5, 0)), 4.2, '#ffbe3b', 0.9);
       host.schedule(0.95, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0 || self.state !== 'ult_charge') return;
         const origin = self.pos.clone().add(new THREE.Vector3(0, 5.2, 0));
         const dir = foe.chestPos.clone().sub(origin).normalize();
         host.effects.spawnKiBlast(self.profile.id, origin, dir, '#d8361f', '#fff3c4', 475 * self.getProration(true), {
@@ -334,6 +341,7 @@ export function tryCastClaudeSkill(
       self.state = 'skill_cast';
       self.stateTimer = startupSec + recoverySec;
       host.schedule(startupSec, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0 || self.state !== 'skill_cast') return;
         host.sound.playSparkingBurst();
         host.flash('#e0d8ff', 0.55);
         host.effects.spawnShockwaveRing(self.pos, '#b9a8ff', 0.8, 45, 0.6);
@@ -374,6 +382,7 @@ export function tryCastClaudeSkill(
 
       // 0.6s 后向内坍缩 8 段浮空
       host.schedule(0.6, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0) return;
         host.sound.playExplosion();
         host.effects.spawnDomeBurst(center.clone().add(new THREE.Vector3(0, 1.2, 0)), 6.0, '#b9a8ff', 0.45);
         host.effects.spawnLightPillar(center, 2.8, '#b9a8ff', '#ffffff', 0.5);
@@ -400,6 +409,7 @@ export function tryCastClaudeSkill(
       // 24 道书页光柱轰炸
       for (let i = 0; i < 24; i++) {
         host.schedule(0.45 + i * 0.065, self.profile.id, () => {
+          if (self.hp <= 0 || foe.hp <= 0) return;
           const track = i % 5 < 3;
           const basePos = track ? foe.pos.clone() : new THREE.Vector3((Math.random() - 0.5) * 26, 0, (Math.random() - 0.5) * 26);
           const offset = new THREE.Vector3((Math.random() - 0.5) * 4.5, 0, (Math.random() - 0.5) * 4.5);
@@ -416,11 +426,13 @@ export function tryCastClaudeSkill(
       // 1.4s 在对手脚下生成终幕预警圈，2.5s 不可防终幕光柱 180 伤！
       let finalCenter = foe.pos.clone();
       host.schedule(1.4, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0) return;
         finalCenter = foe.pos.clone();
         host.effects.spawnShockwaveRing(finalCenter, '#ff77bb', 5.8, 0.5, 1.15);
         host.showBanner('终幕预警!', '走出光圈躲避不可防终结！', '#b9a8ff', 1.0);
       });
       host.schedule(2.5, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0) return;
         host.effects.spawnLightPillar(finalCenter, 6.0, '#b9a8ff', '#ffffff', 0.85);
         host.effects.spawnDomeBurst(finalCenter, 9.5, '#9ff3ff', 0.6);
         host.sound.playExplosion();
@@ -452,6 +464,7 @@ function fireBeamSkill(self: Fighter, foe: Fighter, skill: SkillDef, host: Skill
   host.effects.spawnShockwaveRing(self.chestPos, colors.outer, 0.5, 22, 0.4, true);
 
   host.schedule(startupSec, self.profile.id, () => {
+    if (self.hp <= 0 || foe.hp <= 0) return;
     if (self.state !== 'super_charge' && self.state !== 'ult_charge') return;
     self.state = isUlt ? 'ult_fire' : 'super_fire';
     const fireDur = skill.id === 'HAIKU_B2_RAY' ? 1.1 : skill.id === 'OPUS_B2_CANNON' ? 1.65 : 1.35;
@@ -486,6 +499,7 @@ function fireBeamSkill(self: Fighter, foe: Fighter, skill: SkillDef, host: Skill
       const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
       for (const sgn of [-1, 1]) {
         host.schedule(0.28, self.profile.id, () => {
+          if (self.hp <= 0 || foe.hp <= 0) return;
           const sideOrigin = self.chestPos.clone().addScaledVector(right, sgn * 4.5).addScaledVector(dir, 3.0);
           const sideDir = foe.chestPos.clone().sub(sideOrigin).normalize();
           host.effects.spawnKiBlast(self.profile.id, sideOrigin, sideDir, '#9ff3ff', '#ffffff', 30 * self.getProration(true), {

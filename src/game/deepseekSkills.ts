@@ -41,25 +41,37 @@ export function tryCastDeepSeekSkill(
     }
     return false;
   }
+  const isUlt = skill.isUltimate;
+  if (skill.instantSparking && self.sparking) {
+    return false;
+  }
   if (skill.instantSparking && self.ki < skill.instantSparking.minKiBeforeCast) {
     if (host.isPlayer(self)) {
       host.showBanner('Token不足', `${skill.nameZh} 需要至少 1 格 Token`, '#67e7ff', 0.9);
     }
     return false;
   }
-  if (skill.cost.kiPoints > 0 && self.ki < skill.cost.kiPoints) {
+  if (!isUlt && !self.sparking && skill.cost.kiPoints > 0 && self.ki < skill.cost.kiPoints) {
     if (host.isPlayer(self)) {
       host.showBanner('Token不足', `${skill.nameZh} 需要 ${skill.cost.kiBars} 格 Token`, '#67e7ff', 0.9);
     }
     return false;
   }
 
-  // 扣费
+  // 扣费（统一对齐 BT3 / Claude：Sparking! 下 Blast 2 改扣 sparkingGauge，终极奥义耗尽 Sparking 并置 Token=100）
   if (skill.cost.blastStocks > 0) self.spendBlastStock(skill.cost.blastStocks);
-  if (skill.cost.kiPoints > 0) self.addKi(-skill.cost.kiPoints);
-  if (skill.cost.endsSparkingOnCast) {
+  if (isUlt) {
     self.sparking = false;
     self.sparkingGauge = 0;
+    self.ki = 100;
+  } else if (skill.cost.kiPoints > 0) {
+    if (self.sparking) {
+      const spCost = Math.max(10, (skill.cost.kiBars || Math.round(skill.cost.kiPoints / 100)) * 10);
+      self.sparkingGauge = Math.max(0, self.sparkingGauge - spCost);
+      if (self.sparkingGauge <= 0) self.sparking = false;
+    } else {
+      self.addKi(-skill.cost.kiPoints);
+    }
   }
   if (skill.cost.kiPoints > 0 || skill.isUltimate) {
     if (self.addTemperature(skill.isUltimate ? 34 : 22) && host.isPlayer(self)) {
@@ -77,7 +89,6 @@ export function tryCastDeepSeekSkill(
   const pal = getDeepSeekForm(formId).visuals.palette;
   const startupSec = skill.frames.startup / 60;
   const recoverySec = skill.frames.recovery / 60;
-  const isUlt = skill.isUltimate;
 
   // 语音字幕（白米饭鲸鱼娘人格层开启时展示）
   if (self.ricePersonaEnabled && host.showSubtitle) {
@@ -99,8 +110,9 @@ export function tryCastDeepSeekSkill(
     case 'flash_afterimage_protocol': {
       self.state = 'skill_cast';
       self.stateTimer = startupSec + recoverySec;
-      self.autoDodgeCharges = skill.counter?.charges ?? 2;
-      self.autoDodgeTimer = (skill.counter?.durationMs ?? 5500) / 1000;
+      // 统一 0 阶 1 算力残影闪避规格：3 次 / 7.5s（与 Claude Haiku 完全对称）
+      self.autoDodgeCharges = 3;
+      self.autoDodgeTimer = 7.5;
       host.sound.playVanish();
       host.effects.spawnShockwaveRing(self.chestPos, pal.sonarRingPrimary, 0.5, 20, 0.35, true);
       host.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, pal.afterimageStart, 0.42);
@@ -112,6 +124,7 @@ export function tryCastDeepSeekSkill(
       self.stateTimer = startupSec + recoverySec;
       host.sound.playSuperCharge();
       host.schedule(startupSec, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0 || self.state !== 'skill_cast') return;
         host.flash('#dcf8ff', 0.8);
         host.effects.spawnDomeBurst(self.chestPos, skill.aoe?.radiusM ?? 7, '#a8efff', 0.42);
         host.effects.spawnShockwaveRing(self.chestPos, pal.sonarRingPrimary, 0.6, 28, 0.38, true);
@@ -143,6 +156,7 @@ export function tryCastDeepSeekSkill(
       const perDmg = skill.damage.total / count;
       for (let i = 0; i < count; i++) {
         host.schedule(startupSec + i * 0.055, self.profile.id, () => {
+          if (self.hp <= 0 || foe.hp <= 0) return;
           const right = new THREE.Vector3(Math.cos(self.yaw), 0, -Math.sin(self.yaw));
           const spread = (i - (count - 1) * 0.5) * 0.32;
           const origin = self.chestPos
@@ -180,6 +194,7 @@ export function tryCastDeepSeekSkill(
       if (self.ricePersonaEnabled) self.riceBowlShowTimer = 1.6;
       host.sound.playSparkingBurst();
       host.schedule(startupSec, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0 || self.state !== 'skill_cast') return;
         self.ki = skill.instantSparking?.setKiTo ?? self.maxKi;
         self.sparking = true;
         self.sparkingGauge = 100;
@@ -217,6 +232,7 @@ export function tryCastDeepSeekSkill(
       if (self.ricePersonaEnabled) self.riceBowlShowTimer = 1.4;
       host.sound.playSparkingBurst();
       host.schedule(startupSec, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0 || self.state !== 'skill_cast') return;
         self.cotOverclockTimer = 12.0;
         host.flash('#e6dcff', 0.55);
         host.shake(0.5);
@@ -243,6 +259,7 @@ export function tryCastDeepSeekSkill(
         host.effects.spawnShockwaveRing(self.chestPos, '#b994ff', 0.6, 28, 0.45, true);
       });
       host.schedule(startupSec, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0 || self.state !== 'super_charge') return;
         self.state = 'super_fire';
         self.stateTimer = 0.55;
         const dir = foe.chestPos.clone().sub(self.chestPos).normalize();
@@ -250,10 +267,10 @@ export function tryCastDeepSeekSkill(
         host.sound.playExplosion();
         host.shake(0.75);
         host.effects.spawnKiBlast(self.profile.id, origin, dir, '#7c5cff', '#140b2e', skill.damage.total, {
-          speed: 29,
-          radius: 2.35,
+          speed: 34,
+          radius: 2.65,
           life: 4.5,
-          homingDegPerSec: 52,
+          homingDegPerSec: 60,
           pierce: false,
           causesHitstun: true,
           isEnergyBall: true,
@@ -281,6 +298,7 @@ export function tryCastDeepSeekSkill(
         host.effects.spawnShockwaveRing(np, '#ffe6a6', 0.3, 12, 0.45);
       }
       host.schedule(0.55, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0) return;
         host.flash('#d8ccff', 0.6);
         host.shake(0.85);
         host.sound.playExplosion();
@@ -316,12 +334,14 @@ export function tryCastDeepSeekSkill(
 
       // 展开倒扣黑金巨碗领域
       host.schedule(0.28, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0) return;
         host.effects.spawnDomeBurst(center, radius, '#3a2278', 1.45);
         host.effects.spawnShockwaveRing(center, '#ffe6a6', 1.2, 42, 0.75);
         host.shake(0.5);
       });
       // 终结黑金爆裂（12 段音效感 + 固定大伤害）
       host.schedule(0.95, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0) return;
         self.state = 'ult_fire';
         self.stateTimer = 0.65;
         host.flash('#fff5df', 0.85);
@@ -366,7 +386,8 @@ function fireDeepSeekBeam(self: Fighter, foe: Fighter, skill: DeepSeekSkillJson,
   host.effects.setSpeedLines(0.55, pal.sonarRingPrimary);
 
   host.schedule(startupSec, self.profile.id, () => {
-    if (self.state === 'ko' || self.state === 'hitstun' || self.state === 'knockback') return;
+    if (self.hp <= 0 || foe.hp <= 0) return;
+    if (self.state !== 'super_charge' && self.state !== 'ult_charge') return;
     self.state = isUlt ? 'ult_fire' : 'super_fire';
     self.stateTimer = activeSec;
     self.faceTowards(foe.pos, 1);
@@ -374,6 +395,12 @@ function fireDeepSeekBeam(self: Fighter, foe: Fighter, skill: DeepSeekSkillJson,
     const origin = self.chestPos.clone().addScaledVector(self.forward, 1.3);
     const dir = foe.chestPos.clone().sub(origin).normalize();
     const width = isUlt ? 2.8 : self.deepSeekFormId === 'pro' ? 1.7 : 1.15;
+    // 发射前清理可能残留的旧光束引用，防止异常重叠留存
+    if (self.activeBeamRef) {
+      host.effects.removeBeam(self.activeBeamRef as Parameters<SkillRuntimeHost['effects']['removeBeam']>[0]);
+      self.activeBeamRef = null;
+      host.setBeamRef(host.isPlayer(self), null);
+    }
     const beam = host.effects.spawnBeam(
       self.profile.id,
       origin,
@@ -385,7 +412,7 @@ function fireDeepSeekBeam(self: Fighter, foe: Fighter, skill: DeepSeekSkillJson,
         width,
         life: activeSec,
         damagePerSec: skill.damage.total / activeSec,
-        clashPower: isUlt ? 1.8 : self.deepSeekFormId === 'pro' ? 1.25 : 1.0,
+        clashPower: isUlt ? 1.35 : self.deepSeekFormId === 'pro' ? 1.1 : 0.95,
         mashEfficiency: 1.0,
       }
     );
@@ -430,7 +457,7 @@ function fireDeepSeekRush(self: Fighter, foe: Fighter, skill: DeepSeekSkillJson,
   host.effects.setSpeedLines(isUlt ? 1.0 : 0.78, pal.sonarRingPrimary);
 }
 
-/** DeepSeek 逐级变身 / 降阶 / 一键解除演出：Flash(常态) -> Pro(1珠) -> R(2珠) */
+/** DeepSeek 逐级变身 / 降阶 / 一键解除演出：Flash(常态) -> Pro(2珠) -> R(2珠) */
 export function startDeepSeekTransformation(
   self: Fighter,
   foe: Fighter,

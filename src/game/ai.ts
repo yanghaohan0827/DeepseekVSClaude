@@ -108,10 +108,11 @@ export class FighterAI {
       const kiCost = sk.cost.kiPoints;
       const stockCost = sk.cost.blastStocks;
       const ultOk = !sk.isUltimate || self.sparking;
+      const notSpOk = !sk.instantSparking || !self.sparking;
       const minKiOk = sk.instantSparking ? self.ki >= sk.instantSparking.minKiBeforeCast : true;
-      const kiOk = self.ki >= kiCost;
+      const kiOk = sk.isUltimate ? self.sparking : (self.sparking || self.ki >= kiCost);
       const stockOk = self.blastStock >= stockCost;
-      const ready = cd <= 0 && ultOk && minKiOk && kiOk && stockOk;
+      const ready = cd <= 0 && ultOk && notSpOk && minKiOk && kiOk && stockOk;
       return {
         slot,
         type: sk.type,
@@ -149,16 +150,27 @@ export class FighterAI {
     return null;
   }
 
-  private findBestOffenseSlot(self: Fighter, preferUlt: boolean): SkillSlot | null {
+  private findBestOffenseSlot(self: Fighter, preferUlt: boolean, dist = 16): SkillSlot | null {
     if (preferUlt) {
       const ult = this.getSkillInfo(self, 'ultimate');
       if (ult.ready) return 'ultimate';
     }
-    for (const slot of ['blast2_b', 'blast2_a'] as SkillSlot[]) {
+    const candidates: AiSkillInfo[] = [];
+    for (const slot of ['blast2_a', 'blast2_b'] as SkillSlot[]) {
       const info = this.getSkillInfo(self, slot);
-      if (info.ready) return slot;
+      if (info.ready) candidates.push(info);
     }
-    return null;
+    if (candidates.length === 0) return null;
+    if (candidates.length === 1) return candidates[0].slot;
+    // 按距离与技能类型动态分配权重（不再死板只放 blast2_b！）
+    const score = (c: AiSkillInfo): number => {
+      if (c.type === 'rush_super' || c.type === 'aoe_burst') return dist < 20 ? 1.45 : 0.75;
+      if (c.type === 'beam' || c.type === 'energy_ball' || c.type === 'barrage') return dist >= 16 ? 1.35 : 0.85;
+      return 1.0;
+    };
+    const w0 = score(candidates[0]);
+    const w1 = score(candidates[1]);
+    return Math.random() < w0 / (w0 + w1) ? candidates[0].slot : candidates[1].slot;
   }
 
   /** 获取角色常态 Blast 2 所需的最低 Token 目标（避免 300/400 气耗的重型形态在 220 就停蓄，永远放不出大招） */
@@ -739,7 +751,7 @@ export class FighterAI {
       const ult = this.getSkillInfo(self, 'ultimate');
       if (ult.ready) inp.skillSlotPressed = 'ultimate';
     } else if (dist > 6 && dist < 34 && Math.random() < (hard ? 0.016 : easy ? 0.002 : 0.007)) {
-      const offSlot = this.findBestOffenseSlot(self, false);
+      const offSlot = this.findBestOffenseSlot(self, false, dist);
       if (offSlot) inp.skillSlotPressed = offSlot;
     } else if ((self.isClaude || self.isDeepSeek) && self.blastStock >= 1 && Math.random() < (hard ? 0.009 : 0.003)) {
       const b1 = this.findSafeBlast1Slot(self);
@@ -1077,7 +1089,7 @@ export class FighterAI {
 
     // 9) 破防/硬直黄金输出窗口：毫不留情砸终极奥义 / 必杀技！
     if (target.state === 'guard_broken' || target.state === 'blind' || target.state === 'time_stopped') {
-      const fin = this.findBestOffenseSlot(self, self.sparking && dist < 40);
+      const fin = this.findBestOffenseSlot(self, self.sparking && dist < 40, dist);
       if (fin && dist < 40) {
         inp.skillSlotPressed = fin;
         return inp;
@@ -1269,7 +1281,7 @@ export class FighterAI {
       }
     }
     if (dist > 7.5 && dist < 36 && !target.isBusyLocked() && Math.random() < (isSteady ? 0.015 : isRushdown ? 0.022 : 0.018)) {
-      const offSlot = this.findBestOffenseSlot(self, false);
+      const offSlot = this.findBestOffenseSlot(self, false, dist);
       if (offSlot) {
         inp.skillSlotPressed = offSlot;
         return inp;
