@@ -440,9 +440,11 @@ export function tryCastClaudeSkill(
         host.shake(1.0);
         host.showBanner('— Fin —', '群星写就的结局', '#d8ccff', 1.3);
         if (Math.hypot(foe.pos.x - finalCenter.x, foe.pos.z - finalCenter.z) <= 6.0) {
-          const knock = foe.pos.clone().sub(self.pos).setY(0).normalize().multiplyScalar(32).add(new THREE.Vector3(0, 10, 0));
-          const res = foe.takeDamage(180 * self.getProration(true), 1.1, knock, { guardable: false, isHeavyOrSkill: true, isSkill: true });
-          self.registerHitDealt(res.dealt, 'skill');
+          if (!host.tryDodgeOrCounter(self, foe, 'aoe_burst', true)) {
+            const knock = foe.pos.clone().sub(self.pos).setY(0).normalize().multiplyScalar(32).add(new THREE.Vector3(0, 10, 0));
+            const res = foe.takeDamage(180 * self.getProration(true), 1.1, knock, { guardable: false, isHeavyOrSkill: true, isSkill: true });
+            self.registerHitDealt(res.dealt, 'skill');
+          }
         }
       });
       break;

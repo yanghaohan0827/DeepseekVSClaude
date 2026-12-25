@@ -1005,7 +1005,10 @@ export class HudView {
             <div class="ml-combo-row"><kbd>长按${kI}</kbd><div class="ml-cr-main"><strong>蓄力大气弹</strong><span class="ml-cr-meta">伤 ${df.kiBlasts.charged.damagePerShot} · 击飞/打倒</span></div></div>
             <div class="ml-combo-row"><kbd>长按${kJ}蓄满</kbd><div class="ml-cr-main"><strong>满蓄破防重击</strong><span class="ml-cr-meta">半蓄可防御 · 蓄满 ≥1.05s 碎盾破防</span></div></div>
             <div class="ml-combo-row"><kbd>${kK}+长按${kJ}</kbd><div class="ml-cr-main"><strong>冲刺重击</strong><span class="ml-cr-meta">高惯性贴脸轰飞 · 远距击飞必开追击窗</span></div></div>
+            <div class="ml-combo-row"><kbd>移动中点按${kK}</kbd><div class="ml-cr-main"><strong>持续冲刺锁存</strong><span class="ml-cr-meta">保持摇杆/方向移动即维持冲刺（松开或防御/受击自动解除）</span></div></div>
             <div class="ml-combo-row"><kbd>${kO}+${kK}+${kJ}</kbd><div class="ml-cr-main"><strong>爆发冲刺重击</strong><span class="ml-cr-meta">耗 35 Token / 8 SP · 瞬切绕背强击飞（绕开正面防御）</span></div></div>
+            <div class="ml-combo-row"><kbd>${kO}+${kK}+${kI}</kbd><div class="ml-cr-main"><strong>爆气瞬闪裂空连弹</strong><span class="ml-cr-meta">耗 45 Token / 10 SP · 瞬移斜上方侧翼连发 3 枚不可弹反强追踪气弹</span></div></div>
+            <div class="ml-combo-row"><kbd>受大招瞬间${kU}</kbd><div class="ml-cr-main"><strong>Z-VANISH 瞬闪</strong><span class="ml-cr-meta">耗 45 Token / 10 SP · 必杀/终极命中瞬间防御，瞬移至对方侧后方反击位</span></div></div>
             <div class="ml-combo-row"><kbd>追击↑/↓/←→+${kJ}</kbd><div class="ml-cr-main"><strong>Z 瞬移追击派生</strong><span class="ml-cr-meta">↑高速抽飞撞楼 / ↓垂直下砸造坑 / ←→横绕背踢</span></div></div>
           </div>
         `;
@@ -1127,7 +1130,10 @@ export class HudView {
             ${kbHtml}
             <div class="ml-combo-row"><kbd>长按${kJ}蓄满</kbd><div class="ml-cr-main"><strong>满蓄破防重击</strong><span class="ml-cr-meta">半蓄可防御 · 蓄满 ≥1.05s 碎盾破防</span></div></div>
             <div class="ml-combo-row"><kbd>${kK}+长按${kJ}</kbd><div class="ml-cr-main"><strong>冲刺重击</strong><span class="ml-cr-meta">高惯性贴脸轰飞 · 远距击飞必开追击窗</span></div></div>
+            <div class="ml-combo-row"><kbd>移动中点按${kK}</kbd><div class="ml-cr-main"><strong>持续冲刺锁存</strong><span class="ml-cr-meta">保持摇杆/方向移动即维持冲刺（松开或防御/受击自动解除）</span></div></div>
             <div class="ml-combo-row"><kbd>${kO}+${kK}+${kJ}</kbd><div class="ml-cr-main"><strong>爆发冲刺重击</strong><span class="ml-cr-meta">耗 35 Token / 8 SP · 瞬切绕背强击飞（绕开正面防御）</span></div></div>
+            <div class="ml-combo-row"><kbd>${kO}+${kK}+${kI}</kbd><div class="ml-cr-main"><strong>爆气瞬闪裂空连弹</strong><span class="ml-cr-meta">耗 45 Token / 10 SP · 瞬移斜上方侧翼连发 3 枚不可弹反强追踪气弹</span></div></div>
+            <div class="ml-combo-row"><kbd>受大招瞬间${kU}</kbd><div class="ml-cr-main"><strong>Z-VANISH 瞬闪</strong><span class="ml-cr-meta">耗 45 Token / 10 SP · 必杀/终极命中瞬间防御，瞬移至对方侧后方反击位</span></div></div>
             <div class="ml-combo-row"><kbd>追击↑/↓/←→+${kJ}</kbd><div class="ml-cr-main"><strong>Z 瞬移追击派生</strong><span class="ml-cr-meta">↑抽飞撞楼 / ↓下砸造坑 / ←→横绕背踢</span></div></div>
           </div>
         `;

@@ -217,6 +217,7 @@ export class SparkingEngine {
   private transformDownAt = 0;
   private lastTransformTapAt = 0;
   private lastDashTapAt = 0;
+  private dashLatch = false;
   private transformRevertFired = false;
   private queued: {
     attack: boolean;
@@ -755,6 +756,19 @@ export class SparkingEngine {
         this.lastBlastDownAt = now;
         this.suppressBlastRelease = false;
         this.blastChargeFired = false;
+        const inBurstBlitz =
+          this.phase === 'fight' &&
+          this.fighters &&
+          this.player.state === 'dash' &&
+          this.player.isHyperDashing &&
+          (this.player.sparking || this.player.ki >= 45);
+        // 爆气冲刺中按 I：优先触发爆气冲刺组合技「爆气瞬闪裂空连弹」
+        if (inBurstBlitz) {
+          this.suppressBlastRelease = true;
+          this.blastDownAt = 0;
+          this.queued.blastPressed = true;
+          return;
+        }
       // 手机端支持按住 O 再按 I（O+I / ↑+O+I / ↓+O+I）！
       if (this.isChargeHeldNow()) {
         this.fireBlastCombo();
@@ -1001,6 +1015,18 @@ export class SparkingEngine {
     if (e.code === kb.ki) {
       this.lastBlastDownAt = now;
       this.suppressBlastRelease = false;
+      const inBurstBlitz =
+        this.phase === 'fight' &&
+        this.fighters &&
+        this.player.state === 'dash' &&
+        this.player.isHyperDashing &&
+        (this.player.sparking || this.player.ki >= 45);
+      if (inBurstBlitz) {
+        this.suppressBlastRelease = true;
+        this.blastDownAt = 0;
+        this.queued.blastPressed = true;
+        return;
+      }
       if (chargeHeld) {
         this.fireBlastCombo();
         return;
@@ -1056,9 +1082,28 @@ export class SparkingEngine {
     }
   };
 
-  /** 单按小冲刺 / 320ms 内双击冲刺 => 向前扑抓蒸馏！ */
+  /** 单按小冲刺（移动中点击即可锁定持续冲刺！）/ 320ms 内双击冲刺 => 向前扑抓蒸馏！ */
   private triggerDashTap(now: number): void {
     const canGrab = this.phase === 'fight' && this.fighters && this.player.state !== 'knockback';
+    if (canGrab && !this.player.isBusyLocked()) {
+      const kb = this.keyBindings;
+      const movingNow =
+        Math.hypot(this.virtualMove.forward, this.virtualMove.right) > 0.15 ||
+        Math.abs(this.virtualMove.up) > 0.15 ||
+        this.keys.has('KeyW') ||
+        this.keys.has('KeyS') ||
+        this.keys.has('KeyA') ||
+        this.keys.has('KeyD') ||
+        this.keys.has('ArrowUp') ||
+        this.keys.has('ArrowDown') ||
+        this.keys.has('ArrowLeft') ||
+        this.keys.has('ArrowRight') ||
+        this.keys.has(kb.up) ||
+        this.keys.has(kb.down);
+      if (movingNow) {
+        this.dashLatch = true;
+      }
+    }
     if (canGrab && now - this.lastDashTapAt <= 320) {
       this.queued.grabPressed = true;
       this.lastDashTapAt = 0;
@@ -1159,12 +1204,23 @@ export class SparkingEngine {
       this.queued.transformAction = 'revert_all';
     }
 
-    const dashHeld = this.keys.has(kb.dash) || this.virtualHolds.dash;
+    const rawDashHeld = this.keys.has(kb.dash) || this.virtualHolds.dash;
     const rawChargeHeld = this.keys.has(kb.charge) || this.virtualHolds.charge;
+    const isMovingNow = Math.hypot(mf, mr) > 0.12 || Math.abs(mu) > 0.12;
+    const rawGuardHeld = this.keys.has(kb.guard) || this.virtualHolds.guard;
+    if (
+      this.phase !== 'fight' ||
+      !isMovingNow ||
+      rawGuardHeld ||
+      (this.fighters && this.player.isBusyLocked())
+    ) {
+      this.dashLatch = false;
+    }
+    const dashHeld = rawDashHeld || this.dashLatch;
     // O+K 同时按住时进入超高速移动（耗气龙冲），不卡在原地聚气！
-    const hyperDash = rawChargeHeld && dashHeld;
+    const hyperDash = rawChargeHeld && rawDashHeld;
     const chargeHeld = rawChargeHeld && !hyperDash;
-    const guardHeld = (this.keys.has(kb.guard) || this.virtualHolds.guard) && !chargeHeld;
+    const guardHeld = rawGuardHeld && !chargeHeld;
     const attackHeld = (this.keys.has(kb.light) || this.virtualHolds.attack) && !chargeHeld && !guardHeld;
 
     // 140ms 输入缓冲：收集玩家提前按下的指令，收招瞬间自动衔接！
@@ -1589,16 +1645,16 @@ export class SparkingEngine {
     // 0A) DeepSeek 因果回响（R 阶 1.5s 反制窗口：瞬移敌后 + 130 固定伤！）
     if (defender.causalCounterTimer > 0 && !isUltimate) {
       defender.causalCounterTimer = 0;
+      const fromPos = defender.pos.clone();
       const behind = attacker.forward.clone().multiplyScalar(-2.6);
       defender.pos.copy(attacker.pos).add(behind);
       defender.faceTowards(attacker.pos, 1);
       defender.state = 'idle';
+      this.triggerVanishBlinkFX(defender, fromPos, defender.pos, '#ffe6a6', '#b994ff');
       const push = attacker.pos.clone().sub(defender.pos).setY(0).normalize().multiplyScalar(26);
       const res = attacker.takeDamage(130, 0.85, push, { guardable: false, isHeavyOrSkill: true, isSkill: true });
       defender.registerHitDealt(res.dealt, 'skill');
-      this.sound.playVanish();
       this.sound.playHit(true);
-      this.effects.spawnAfterimage(defender.rig.ghostGeometry, defender.pos, defender.yaw, '#b994ff', 0.45);
       this.effects.spawnShockwaveRing(attacker.chestPos, '#ffe6a6', 0.6, 30, 0.38, true);
       this.callbacks.onFlash('#e6dcff', 0.5);
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
@@ -1630,17 +1686,17 @@ export class SparkingEngine {
       defender.counterType = 'none';
       defender.counterTimer = 0;
       defender.addBlastStock(1);
+      const fromPos = defender.pos.clone();
       const behind = attacker.forward.clone().multiplyScalar(-2.8);
       defender.pos.copy(attacker.pos).add(behind);
       defender.faceTowards(attacker.pos, 1);
       defender.state = 'idle';
+      this.triggerVanishBlinkFX(defender, fromPos, defender.pos, '#9ff3ff', '#b9a8ff');
       attacker.markedTimer = 10.0;
       const push = attacker.pos.clone().sub(defender.pos).setY(0).normalize().multiplyScalar(22);
       const res = attacker.takeDamage(60 * defender.getProration(true), 0.75, push, { guardable: false, isHeavyOrSkill: true, isSkill: true });
       defender.registerHitDealt(res.dealt, 'skill');
-      this.sound.playVanish();
       this.sound.playHit(true);
-      this.effects.spawnAfterimage(defender.rig.ghostGeometry, defender.pos, defender.yaw, '#9ff3ff', 0.45);
       this.effects.spawnShockwaveRing(attacker.chestPos, '#b9a8ff', 0.6, 28, 0.35, true);
       this.callbacks.onFlash('#d8ccff', 0.45);
       this.showBanner('故事改写!', `反制成功 · 返还${defender.tokenUnit} + 标记`, '#9ff3ff', 1.1);
@@ -1651,17 +1707,18 @@ export class SparkingEngine {
     if (defender.counterType === 'sonnet_sense' && defender.counterTimer > 0 && (category === 'melee' || category === 'rush_super')) {
       defender.counterType = 'none';
       defender.counterTimer = 0;
+      const fromPos = defender.pos.clone();
       const behind = attacker.forward.clone().multiplyScalar(-2.6);
       defender.pos.copy(attacker.pos).add(behind);
       defender.faceTowards(attacker.pos, 1);
       defender.state = 'idle';
+      this.triggerVanishBlinkFX(defender, fromPos, defender.pos, '#fff2b0', '#ffc93c');
       const push = attacker.pos.clone().sub(defender.pos).setY(0).normalize().multiplyScalar(28).add(new THREE.Vector3(0, 6, 0));
       const res = attacker.takeDamage(40 * defender.getProration(true), 0.75, push, { guardable: false, isHeavyOrSkill: true, isSkill: true });
       defender.registerHitDealt(res.dealt, 'skill');
       defender.vanishChaseWindow = 0.5;
       defender.vanishChaseCount = 0;
       this.hitstop = 0.08;
-      this.sound.playVanish();
       this.sound.playHit(true);
       this.effects.spawnShockwaveRing(attacker.chestPos, '#ffc93c', 0.6, 26, 0.32, true);
       this.showBanner('韵律感知!', '瞬移反击！', '#ffc93c', 1.0);
@@ -1717,12 +1774,55 @@ export class SparkingEngine {
     // 5) fable 被动「叙事护甲」25% 自动残影闪避（3s 冷却）
     if (defender.formId === 'fable' && defender.fableAutoDodgeCooldown <= 0 && !isUltimate && Math.random() < 0.25) {
       defender.fableAutoDodgeCooldown = 3.0;
-      this.effects.spawnAfterimage(defender.rig.ghostGeometry, defender.pos, defender.yaw, '#b9a8ff', 0.35);
+      const fromPos = defender.pos.clone();
       const side = new THREE.Vector3(Math.cos(defender.yaw), 0, -Math.sin(defender.yaw)).multiplyScalar(Math.random() < 0.5 ? 2.6 : -2.6);
       defender.pos.add(side);
       defender.faceTowards(attacker.pos, 1);
-      this.sound.playVanish();
+      this.triggerVanishBlinkFX(defender, fromPos, defender.pos, '#e8e0ff', '#b9a8ff');
       this.showBanner('叙事护甲', '自动残影回避！', '#b9a8ff', 0.7);
+      return true;
+    }
+
+    // 5.5) BT3 原型 Z-VANISH：被大招/必杀技/突进乱舞/光束/能量球击中的一瞬间精准按防御 U（200ms 窗口）
+    //      直接快速消失并瞬移至攻击者侧后方攻击范围附近！
+    const isSuperHit =
+      isUltimate ||
+      category === 'beam' ||
+      category === 'energy_ball' ||
+      category === 'rush_super' ||
+      category === 'aoe_burst' ||
+      category === 'barrage';
+    if (
+      isSuperHit &&
+      defender.guardPerfectTimer > 0 &&
+      defender.vanishCooldown <= 0 &&
+      defender.state !== 'clash' &&
+      (defender.sparking || defender.ki >= 45)
+    ) {
+      defender.guardPerfectTimer = 0;
+      defender.vanishCooldown = 0.65;
+      defender.invulnTimer = Math.max(defender.invulnTimer, 0.5);
+      if (defender.sparking) {
+        defender.sparkingGauge = Math.max(0, defender.sparkingGauge - 10);
+        if (defender.sparkingGauge <= 0) defender.sparking = false;
+      } else {
+        defender.addKi(-45);
+      }
+      const fromPos = defender.pos.clone();
+      const backDir = attacker.forward.clone().multiplyScalar(-1).setY(0);
+      if (backDir.lengthSq() < 0.01) backDir.set(0, 0, -1);
+      else backDir.normalize();
+      const side = new THREE.Vector3(-backDir.z, 0, backDir.x).multiplyScalar(Math.random() < 0.5 ? 1.15 : -1.15);
+      defender.pos.copy(attacker.pos).addScaledVector(backDir, 3.05).add(side);
+      defender.pos.y = Math.max(this.arena.getGroundHeight(defender.pos.x, defender.pos.z), attacker.pos.y + 0.1);
+      defender.faceTowards(attacker.pos, 1);
+      defender.vel.set(0, 0, 0);
+      defender.state = 'idle';
+      this.triggerVanishBlinkFX(defender, fromPos, defender.pos, defColors.core, defColors.outer);
+      this.hitstop = Math.max(this.hitstop, 0.06);
+      this.callbacks.onFlash('#f0fbff', 0.28);
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.36);
+      this.showBanner('Z-VANISH!', '', defColors.core, 0.72);
       return true;
     }
 
@@ -2208,7 +2308,8 @@ export class SparkingEngine {
       return;
     }
 
-    // 4) 冲刺攻击三段体系：
+    // 4) 冲刺攻击四段体系：
+    //    - O+K 超高速爆冲（或 Sparking 爆冲）中按 I：爆气瞬闪裂空连弹（耗 45 Token / 10 SP，瞬移至侧上方连射 3 发不可弹反强追踪爆气弹！）
     //    - O+K 超高速爆冲（或 Sparking 爆冲）中按 J：爆发冲刺重击（耗 35 Token / 8 SP，瞬切绕背强击飞！）
     //    - 普通冲刺 K 中长按 J（或 AI heavyPressed）：冲刺重击 Dash_K（高惯性远距击飞！）
     //    - 普通冲刺 K 中点按 J：冲刺突袭 Dash_J（快起手贴脸突袭）
@@ -2216,6 +2317,13 @@ export class SparkingEngine {
       const hyperBurstReady =
         (self.isHyperDashing || (self.sparking && inp.hyperDash)) &&
         (self.sparking || self.ki >= 35);
+      const hyperBlitzReady =
+        (self.isHyperDashing || (self.sparking && inp.hyperDash)) &&
+        (self.sparking || self.ki >= 45);
+      if (inp.blastPressed && hyperBlitzReady && self.blastCooldown <= 0) {
+        this.startBurstBlitz(self, foe);
+        return;
+      }
       if (inp.attackPressed && hyperBurstReady) {
         this.startBurstSmash(self, foe);
         return;
@@ -2711,7 +2819,7 @@ export class SparkingEngine {
     self.superArmorTimer = Math.max(self.superArmorTimer, 0.36);
 
     // 高速瞬切到对手侧后方（保持 2.5m 安全间距避免穿模），绕开正面普通防御！
-    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, colors.core, 0.35);
+    const fromPos = self.pos.clone();
     const backDir = foe.forward.clone().multiplyScalar(-1).setY(0);
     if (backDir.lengthSq() < 0.01) backDir.set(0, 0, -1);
     else backDir.normalize();
@@ -2722,10 +2830,60 @@ export class SparkingEngine {
     self.faceTowards(foe.pos, 1);
     self.vel.copy(self.forward.multiplyScalar(14));
 
-    this.sound.playVanish();
-    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, '#ffdf6b', 0.38);
-    this.effects.spawnShockwaveRing(self.chestPos, colors.core, 0.5, 24, 0.28, true);
-    this.effects.setSpeedLines(0.9, colors.core);
+    this.triggerVanishBlinkFX(self, fromPos, self.pos, '#ffdf6b', colors.outer);
+  }
+
+  /** 新增爆气冲刺组合技「爆气瞬闪裂空连弹」（O+K 超高速爆冲中按 I）：
+   *  快速消失并瞬移至对手斜上方侧翼，连发 3 枚不可弹反强追踪爆气脉冲弹！ */
+  private startBurstBlitz(self: Fighter, foe: Fighter): void {
+    if (self.sparking) {
+      self.sparkingGauge = Math.max(0, self.sparkingGauge - 10);
+      if (self.sparkingGauge <= 0) self.sparking = false;
+    } else {
+      self.addKi(-45);
+    }
+    const stats = self.getEffectiveStats();
+    const colors = self.getThemeColors();
+    self.isHyperDashing = false;
+    self.state = 'skill_cast';
+    self.stateTimer = 0.42;
+    self.blastCooldown = 0.55;
+    self.invulnTimer = Math.max(self.invulnTimer, 0.28);
+
+    const fromPos = self.pos.clone();
+    const toSelf = self.pos.clone().sub(foe.pos).setY(0);
+    if (toSelf.lengthSq() < 0.01) toSelf.set(1, 0, 0);
+    else toSelf.normalize();
+    const right = new THREE.Vector3(-toSelf.z, 0, toSelf.x);
+    const sideSign = Math.random() < 0.5 ? 1 : -1;
+    self.pos.copy(foe.pos).addScaledVector(toSelf, 5.2).addScaledVector(right, sideSign * 3.8);
+    self.pos.y = Math.min(28, Math.max(this.arena.getGroundHeight(self.pos.x, self.pos.z) + 1.8, foe.pos.y + 2.8));
+    self.faceTowards(foe.pos, 1);
+    self.vel.set(0, 0, 0);
+
+    this.triggerVanishBlinkFX(self, fromPos, self.pos, colors.core, colors.outer);
+    this.showBanner('爆气瞬闪!', '裂空连弹', colors.core, 0.72);
+
+    const perDmg = 21 * stats.attackMul * self.getProration(true);
+    for (let i = 0; i < 3; i++) {
+      this.schedule(0.06 + i * 0.09, self.profile.id, () => {
+        if (self.hp <= 0 || foe.hp <= 0) return;
+        const r = new THREE.Vector3(Math.cos(self.yaw), 0, -Math.sin(self.yaw));
+        const origin = self.chestPos.clone().addScaledVector(r, (i - 1) * 0.85).addScaledVector(self.forward, 1.0);
+        const dir = foe.chestPos.clone().sub(origin).normalize();
+        this.effects.spawnKiBlast(self.profile.id, origin, dir, colors.outer, colors.core, perDmg, {
+          speed: 62,
+          radius: i === 2 ? 1.05 : 0.78,
+          life: 2.5,
+          homingDegPerSec: 135,
+          causesHitstun: i === 2,
+          perceptionDeflectable: false,
+          chipRatio: 0.28,
+          isSkill: true,
+        });
+        this.sound.playKiBlast();
+      });
+    }
   }
 
   private resolveHeavyHit(self: Fighter, foe: Fighter): void {
@@ -2851,8 +3009,8 @@ export class SparkingEngine {
 
   private performVanishChase(self: Fighter, foe: Fighter, dirInput: number, sideInput = 0): void {
     const colors = self.getThemeColors();
+    const fromPos = self.pos.clone();
     self.vanishChaseCount += 1;
-    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, colors.core, 0.38);
 
     // 确定对手飞行方向（若对手刚撞墙速度归零，回退使用相对向量避免重合穿模）
     const flyDir = foe.vel.clone();
@@ -2883,6 +3041,7 @@ export class SparkingEngine {
     self.state = 'attack';
     self.stateTimer = 0.24;
     self.attackHasHit = true;
+    this.triggerVanishBlinkFX(self, fromPos, self.pos, colors.core, colors.outer);
 
     const kickDir = self.pos.clone().sub(foe.pos).setY(0);
     if (kickDir.lengthSq() < 0.01) kickDir.copy(flatFly);
@@ -3022,11 +3181,32 @@ export class SparkingEngine {
     this.callbacks.onFlash(colors.core, isUlt ? 0.52 : 0.28);
   }
 
+  /** 统一瞬移快速消失并重现特效：原位残影光柱 + 新位细光闪现 + 角色纵向收缩弹回 */
+  private triggerVanishBlinkFX(
+    f: Fighter,
+    fromPos: THREE.Vector3,
+    toPos: THREE.Vector3,
+    colorCore: string,
+    colorOuter: string
+  ): void {
+    const fromChest = fromPos.clone().add(new THREE.Vector3(0, 1.5, 0));
+    const toChest = toPos.clone().add(new THREE.Vector3(0, 1.5, 0));
+    this.effects.spawnAfterimage(f.rig.ghostGeometry, fromPos, f.yaw, colorCore, 0.24);
+    this.effects.spawnShockwaveRing(fromChest, colorCore, 0.35, 22, 0.2, true);
+    this.effects.spawnLightPillar(fromPos, 0.55, colorOuter, colorCore, 0.14);
+
+    f.vanishBlinkTimer = 0.16;
+    this.effects.spawnLightPillar(toPos, 0.65, colorOuter, '#ffffff', 0.15);
+    this.effects.spawnShockwaveRing(toChest, colorOuter, 0.45, 24, 0.24, true);
+    this.effects.spawnHitSpark(toChest, colorCore, false);
+    this.sound.playVanish();
+    this.effects.setSpeedLines(0.68, colorCore);
+  }
+
   private performVanish(self: Fighter, foe: Fighter): void {
     const colors = self.getThemeColors();
     self.vanishCooldown = 0.45;
-    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, colors.core, 0.36);
-    this.effects.spawnShockwaveRing(self.chestPos, colors.core, 0.5, 18, 0.25, true);
+    const fromPos = self.pos.clone();
 
     const behind = foe.forward.clone().multiplyScalar(-3.0);
     self.pos.copy(foe.pos).add(behind);
@@ -3035,9 +3215,7 @@ export class SparkingEngine {
     self.vel.set(0, 0, 0);
     self.state = 'idle';
 
-    this.effects.spawnShockwaveRing(self.chestPos, colors.outer, 0.5, 20, 0.28, true);
-    this.sound.playVanish();
-    this.effects.setSpeedLines(0.7, colors.core);
+    this.triggerVanishBlinkFX(self, fromPos, self.pos, colors.core, colors.outer);
   }
 
   private applyPhysics(f: Fighter, dt: number): void {

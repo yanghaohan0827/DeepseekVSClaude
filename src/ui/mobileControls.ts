@@ -51,6 +51,10 @@ export class MobileControlsView {
   private transformTimer: number | undefined;
   private lastSkillSignature = '';
   private currentDeadzone = 0.14;
+  private currentScale = 1;
+  private cleanupListeners: Array<() => void> = [];
+  private buttonResetters: Array<() => void> = [];
+  private stickResetter: (() => void) | null = null;
 
   constructor(root: HTMLElement, actions: MobileControlActions) {
     this.root = root;
@@ -195,6 +199,7 @@ export class MobileControlsView {
     if (!show) {
       if (this.active) {
         this.active = false;
+        this.teardown();
         this.root.innerHTML = '';
         this.mounted = false;
         this.actions.onMove(0, 0);
@@ -215,6 +220,7 @@ export class MobileControlsView {
     // 实时应用自定义触控大小、透明度、间距与摇杆死区
     const tl = snap.touchLayout;
     this.currentDeadzone = tl.deadzone ?? 0.14;
+    this.currentScale = tl.scale || 1;
     const layer = this.root.querySelector('.mc-layer') as HTMLElement | null;
     if (layer) {
       layer.style.setProperty('--mc-scale', String(tl.scale));
@@ -226,6 +232,10 @@ export class MobileControlsView {
     const applyPos = (selector: string, id: TouchButtonId, isScaledBtn = true) => {
       const el = this.root.querySelector(selector) as HTMLElement | null;
       if (!el) return;
+      // 浮动摇杆被手指按住拖动重定位期间，不清空其 transform，防止每帧弹回原位！
+      if (id === 'stick' && this.stickPointerId !== null && !tl.positions?.stick) {
+        return;
+      }
       const custom = tl.positions?.[id];
       if (custom) {
         el.classList.add('custom-pos');
@@ -279,9 +289,9 @@ export class MobileControlsView {
       stripEl.style.display = snap.showMobileSkillShortcuts ? 'flex' : 'none';
     }
 
-    // 同步技能快捷按钮状态（仅变化时更新 DOM 避免打断点击）
+    // 同步技能快捷按钮状态（纳入技能名称与键位签名，避免 Opus→Fable 等变身后描述不刷新！）
     const skillChips = snap.player.skillChips.filter((c) => c.slot && c.slot !== 'transform');
-    const sig = skillChips.map((c) => `${c.slot}:${c.ready ? 1 : 0}:${c.highlight ? 1 : 0}:${c.cost}`).join('|');
+    const sig = skillChips.map((c) => `${c.slot}:${c.name}:${c.key}:${c.ready ? 1 : 0}:${c.highlight ? 1 : 0}:${c.cost}`).join('|');
     if (sig !== this.lastSkillSignature && stripEl) {
       this.lastSkillSignature = sig;
       stripEl.innerHTML = skillChips
@@ -351,6 +361,7 @@ export class MobileControlsView {
     `;
 
     this.lastSkillSignature = '';
+    this.teardown();
     const layer = this.root.querySelector('.mc-layer') as HTMLElement | null;
     if (layer) {
       layer.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -358,13 +369,64 @@ export class MobileControlsView {
       layer.addEventListener(
         'touchstart',
         (e) => {
-          if ((e.target as HTMLElement).closest('button, .mc-joystick')) e.preventDefault();
+          // 补齐 .mc-stick-zone，避免手指落在摇杆外圈热区时被浏览器接管为滚动/返回手势发出 pointercancel！
+          if ((e.target as HTMLElement).closest('button, .mc-joystick, .mc-stick-zone')) e.preventDefault();
         },
         { passive: false }
       );
     }
     this.bindJoystick();
     this.bindButtons();
+    this.bindSafetyGuards();
+  }
+
+  private teardown(): void {
+    if (this.transformTimer) {
+      window.clearTimeout(this.transformTimer);
+      this.transformTimer = undefined;
+    }
+    for (const fn of this.cleanupListeners) fn();
+    this.cleanupListeners = [];
+    this.buttonResetters = [];
+    this.stickResetter = null;
+    this.stickPointerId = null;
+    this.attackDownAt = 0;
+    this.blastDownAt = 0;
+    this.transformDownAt = 0;
+    this.transformLongFired = false;
+  }
+
+  private resetAllControls(): void {
+    this.stickResetter?.();
+    for (const r of this.buttonResetters) r();
+  }
+
+  private bindSafetyGuards(): void {
+    const onGlobalEnd = (e: PointerEvent) => {
+      if (this.stickPointerId !== null && e.pointerId === this.stickPointerId) {
+        this.stickResetter?.();
+      }
+    };
+    const onReset = () => this.resetAllControls();
+    const onVis = () => {
+      if (document.hidden) this.resetAllControls();
+    };
+    window.addEventListener('pointerup', onGlobalEnd);
+    window.addEventListener('pointercancel', onGlobalEnd);
+    window.addEventListener('blur', onReset);
+    window.addEventListener('resize', onReset);
+    window.addEventListener('orientationchange', onReset);
+    document.addEventListener('fullscreenchange', onReset);
+    document.addEventListener('visibilitychange', onVis);
+    this.cleanupListeners.push(() => {
+      window.removeEventListener('pointerup', onGlobalEnd);
+      window.removeEventListener('pointercancel', onGlobalEnd);
+      window.removeEventListener('blur', onReset);
+      window.removeEventListener('resize', onReset);
+      window.removeEventListener('orientationchange', onReset);
+      document.removeEventListener('fullscreenchange', onReset);
+      document.removeEventListener('visibilitychange', onVis);
+    });
   }
 
   private bindJoystick(): void {
@@ -374,6 +436,15 @@ export class MobileControlsView {
     if (!stick || !knob) return;
 
     const maxR = 44;
+
+    const resetStick = () => {
+      this.stickPointerId = null;
+      stick.classList.remove('active');
+      if (!stick.classList.contains('custom-pos')) stick.style.transform = '';
+      knob.style.transform = 'translate(0px, 0px)';
+      this.actions.onMove(0, 0);
+    };
+    this.stickResetter = resetStick;
 
     const startStick = (e: PointerEvent, reposition: boolean) => {
       e.preventDefault();
@@ -398,7 +469,7 @@ export class MobileControlsView {
         const zh = zone.clientHeight;
         const clampX = Math.max(-42, Math.min(zw * 0.48, lx));
         const clampY = Math.max(-zh * 0.46, Math.min(28, ly));
-        stick.style.transform = `translate(${clampX}px, ${clampY}px)`;
+        stick.style.transform = `translate(${clampX}px, ${clampY}px) scale(${this.currentScale})`;
         this.stickOrigin = { x: e.clientX, y: e.clientY };
       } else {
         const rect = stick.getBoundingClientRect();
@@ -416,23 +487,21 @@ export class MobileControlsView {
 
     const endStick = (e: PointerEvent) => {
       if (e.pointerId !== this.stickPointerId) return;
-      this.stickPointerId = null;
-      stick.classList.remove('active');
-      if (!stick.classList.contains('custom-pos')) stick.style.transform = '';
-      knob.style.transform = 'translate(0px, 0px)';
-      this.actions.onMove(0, 0);
+      resetStick();
     };
 
     stick.addEventListener('pointerdown', (e) => startStick(e, false));
     stick.addEventListener('pointermove', moveStick);
     stick.addEventListener('pointerup', endStick);
     stick.addEventListener('pointercancel', endStick);
+    stick.addEventListener('lostpointercapture', endStick);
 
     if (zone) {
       zone.addEventListener('pointerdown', (e) => startStick(e, true));
       zone.addEventListener('pointermove', moveStick);
       zone.addEventListener('pointerup', endStick);
       zone.addEventListener('pointercancel', endStick);
+      zone.addEventListener('lostpointercapture', endStick);
     }
   }
 
@@ -440,8 +509,9 @@ export class MobileControlsView {
     const rawDx = clientX - this.stickOrigin.x;
     const rawDy = clientY - this.stickOrigin.y;
     const isRotated = document.documentElement.classList.contains('force-landscape');
-    let dx = isRotated ? rawDy : rawDx;
-    let dy = isRotated ? -rawDx : rawDy;
+    const sc = Math.max(0.5, this.currentScale || 1);
+    let dx = (isRotated ? rawDy : rawDx) / sc;
+    let dy = (isRotated ? -rawDx : rawDy) / sc;
     const dist = Math.hypot(dx, dy);
     if (dist > maxR) {
       dx = (dx / dist) * maxR;
@@ -458,6 +528,13 @@ export class MobileControlsView {
     const el = this.root.querySelector(id) as HTMLElement | null;
     if (!el) return;
     let activeId: number | null = null;
+    const reset = () => {
+      if (activeId === null) return;
+      activeId = null;
+      el.classList.remove('pressed');
+      onChange(false);
+    };
+    this.buttonResetters.push(reset);
     const down = (e: PointerEvent) => {
       e.preventDefault();
       e.stopPropagation();
@@ -474,13 +551,12 @@ export class MobileControlsView {
     const up = (e: PointerEvent) => {
       if (activeId !== null && e.pointerId !== activeId) return;
       e.preventDefault();
-      activeId = null;
-      el.classList.remove('pressed');
-      onChange(false);
+      reset();
     };
     el.addEventListener('pointerdown', down);
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
+    el.addEventListener('lostpointercapture', up);
   }
 
   private bindButtons(): void {
@@ -493,6 +569,15 @@ export class MobileControlsView {
     const jBtn = this.root.querySelector('#mc-btn-j') as HTMLElement | null;
     if (jBtn) {
       let jPtr: number | null = null;
+      const resetJ = () => {
+        if (jPtr === null) return;
+        jPtr = null;
+        jBtn.classList.remove('pressed');
+        const hold = this.attackDownAt ? performance.now() - this.attackDownAt : 0;
+        this.attackDownAt = 0;
+        this.actions.onRelease('attack', hold);
+      };
+      this.buttonResetters.push(resetJ);
       jBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -509,19 +594,25 @@ export class MobileControlsView {
       });
       const jUp = (e: PointerEvent) => {
         if (jPtr !== null && e.pointerId !== jPtr) return;
-        jPtr = null;
-        jBtn.classList.remove('pressed');
-        const hold = this.attackDownAt ? performance.now() - this.attackDownAt : 0;
-        this.attackDownAt = 0;
-        this.actions.onRelease('attack', hold);
+        resetJ();
       };
       jBtn.addEventListener('pointerup', jUp);
       jBtn.addEventListener('pointercancel', jUp);
+      jBtn.addEventListener('lostpointercapture', jUp);
     }
 
     const iBtn = this.root.querySelector('#mc-btn-i') as HTMLElement | null;
     if (iBtn) {
       let iPtr: number | null = null;
+      const resetI = () => {
+        if (iPtr === null) return;
+        iPtr = null;
+        iBtn.classList.remove('pressed');
+        const hold = this.blastDownAt ? performance.now() - this.blastDownAt : 0;
+        this.blastDownAt = 0;
+        this.actions.onRelease('blast', hold);
+      };
+      this.buttonResetters.push(resetI);
       iBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -538,19 +629,27 @@ export class MobileControlsView {
       });
       const iUp = (e: PointerEvent) => {
         if (iPtr !== null && e.pointerId !== iPtr) return;
-        iPtr = null;
-        iBtn.classList.remove('pressed');
-        const hold = this.blastDownAt ? performance.now() - this.blastDownAt : 0;
-        this.blastDownAt = 0;
-        this.actions.onRelease('blast', hold);
+        resetI();
       };
       iBtn.addEventListener('pointerup', iUp);
       iBtn.addEventListener('pointercancel', iUp);
+      iBtn.addEventListener('lostpointercapture', iUp);
     }
 
     const lBtn = this.root.querySelector('#mc-btn-l') as HTMLElement | null;
     if (lBtn) {
       let lPtr: number | null = null;
+      const resetL = () => {
+        if (lPtr === null) return;
+        lPtr = null;
+        lBtn.classList.remove('pressed');
+        if (this.transformTimer) window.clearTimeout(this.transformTimer);
+        if (this.transformDownAt && !this.transformLongFired) {
+          this.actions.onTransform('next');
+        }
+        this.transformDownAt = 0;
+      };
+      this.buttonResetters.push(resetL);
       lBtn.addEventListener('pointerdown', (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -571,16 +670,11 @@ export class MobileControlsView {
       });
       const lUp = (e: PointerEvent) => {
         if (lPtr !== null && e.pointerId !== lPtr) return;
-        lPtr = null;
-        lBtn.classList.remove('pressed');
-        if (this.transformTimer) window.clearTimeout(this.transformTimer);
-        if (this.transformDownAt && !this.transformLongFired) {
-          this.actions.onTransform('next');
-        }
-        this.transformDownAt = 0;
+        resetL();
       };
       lBtn.addEventListener('pointerup', lUp);
       lBtn.addEventListener('pointercancel', lUp);
+      lBtn.addEventListener('lostpointercapture', lUp);
     }
   }
 }

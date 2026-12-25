@@ -352,15 +352,17 @@ export function tryCastDeepSeekSkill(
         host.effects.spawnShockwaveRing(center, '#b994ff', 1.5, 48, 0.55, true);
 
         if (foe.pos.distanceTo(center) <= radius + 2.8) {
-          const push = foe.pos.clone().sub(self.pos).setY(0).normalize().multiplyScalar(32).add(new THREE.Vector3(0, 14, 0));
-          const res = foe.takeDamage(skill.damage.total * self.getProration(true), 1.05, push, {
-            guardable: false,
-            isHeavyOrSkill: true,
-            isSkill: true,
-          });
-          self.registerHitDealt(res.dealt, 'skill');
-          host.setHitstop(0.12);
-          host.effects.spawnHitSpark(foe.chestPos, '#ffe6a6', true);
+          if (!host.tryDodgeOrCounter(self, foe, 'aoe_burst', true)) {
+            const push = foe.pos.clone().sub(self.pos).setY(0).normalize().multiplyScalar(32).add(new THREE.Vector3(0, 14, 0));
+            const res = foe.takeDamage(skill.damage.total * self.getProration(true), 1.05, push, {
+              guardable: false,
+              isHeavyOrSkill: true,
+              isSkill: true,
+            });
+            self.registerHitDealt(res.dealt, 'skill');
+            host.setHitstop(0.12);
+            host.effects.spawnHitSpark(foe.chestPos, '#ffe6a6', true);
+          }
         }
       });
       break;

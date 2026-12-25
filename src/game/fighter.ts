@@ -151,6 +151,7 @@ export class Fighter {
   public attackCooldown = 0;
   public blastCooldown = 0;
   public vanishCooldown = 0;
+  public vanishBlinkTimer = 0; // 瞬移快速消失与重现拉伸闪烁演出
   public hitFlash = 0;
   public comboCount = 0;
   public comboDamage = 0;
@@ -608,6 +609,7 @@ export class Fighter {
     this.attackCooldown = 0;
     this.blastCooldown = 0;
     this.vanishCooldown = 0;
+    this.vanishBlinkTimer = 0;
     this.hitFlash = 0;
     this.comboCount = 0;
     this.comboDamage = 0;
@@ -1077,6 +1079,7 @@ export class Fighter {
     }
     this.hitFlash = Math.max(0, this.hitFlash - dt * 6.5);
     this.afterimageTimer = Math.max(0, this.afterimageTimer - dt);
+    this.vanishBlinkTimer = Math.max(0, this.vanishBlinkTimer - dt);
     this.rockTimer = Math.max(0, this.rockTimer - dt);
 
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);
@@ -1536,6 +1539,23 @@ export class Fighter {
     if (this.state !== 'knockback' && this.state !== 'knockdown' && this.state !== 'ko' && this.state !== 'getup') {
       this.smoothedBodyRx = THREE.MathUtils.lerp(this.smoothedBodyRx, 0, Math.min(1, dt * 16));
       this.smoothedBodyRz = THREE.MathUtils.lerp(this.smoothedBodyRz, 0, Math.min(1, dt * 16));
+    }
+
+    if (this.vanishBlinkTimer > 0) {
+      const vt = this.vanishBlinkTimer / 0.16;
+      if (vt > 0.55) {
+        // 瞬移首瞬间：极速收窄拉细并隐现，营造「嗖地消失」残像感
+        sx *= 0.18;
+        sy *= 1.42;
+        sz *= 0.18;
+      } else {
+        // 瞬移重现：从细光弹回本体并带微幅过冲
+        const p = 1 - vt / 0.55;
+        const pop = Math.sin(p * Math.PI) * 0.1;
+        sx *= 0.18 + 0.82 * p + pop;
+        sy *= 1.42 - 0.42 * p;
+        sz *= 0.18 + 0.82 * p + pop;
+      }
     }
 
     body.position.set(ox, oy, oz);
