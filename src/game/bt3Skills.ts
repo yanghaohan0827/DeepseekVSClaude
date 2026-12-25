@@ -44,7 +44,11 @@ export function tryCastClaudeSkill(
   }
   if (skill.requirement.notWhileSparking && self.sparking) return false;
 
-  // 扣费
+  // 扣费（BT3 对齐：非终极 Rush 技起手仅扣一半 Ki/Sparking，命中进入乱舞演出时才扣另一半！）
+  const isTwoStageRush =
+    skill.slot !== 'ultimate' && (skill.id === 'HAIKU_B2_RUSH' || skill.id === 'OPUS_B2_HAMMER');
+  let rushPendingKi = 0;
+  let rushPendingSpark = 0;
   const stockUnit = self.tokenUnit;
   if (skill.slot === 'ultimate') {
     self.sparking = false;
@@ -63,10 +67,15 @@ export function tryCastClaudeSkill(
     self.spendBlastStock(skill.cost.blastStock);
   } else if (skill.cost.ki) {
     if (self.sparking && skill.cost.sparkingGaugeIfSparking) {
-      self.sparkingGauge = Math.max(0, self.sparkingGauge - skill.cost.sparkingGaugeIfSparking);
+      const fullSp = skill.cost.sparkingGaugeIfSparking;
+      const upFront = isTwoStageRush ? fullSp * 0.5 : fullSp;
+      rushPendingSpark = isTwoStageRush ? fullSp - upFront : 0;
+      self.sparkingGauge = Math.max(0, self.sparkingGauge - upFront);
       if (self.sparkingGauge <= 0) self.sparking = false;
     } else if (self.ki >= skill.cost.ki) {
-      self.addKi(-skill.cost.ki);
+      const upFront = isTwoStageRush ? Math.round(skill.cost.ki * 0.5) : skill.cost.ki;
+      rushPendingKi = isTwoStageRush ? skill.cost.ki - upFront : 0;
+      self.addKi(-upFront);
     } else {
       if (host.isPlayer(self)) {
         host.showBanner('Token不足', `${skill.nameZh} 需要 ${Math.round(skill.cost.ki / 100)} 格 Token`, '#ffbe55', 0.85);
@@ -154,7 +163,7 @@ export function tryCastClaudeSkill(
     case 'HAIKU_B2_RUSH':
     case 'SONNET_ULT_COUPLET':
     case 'OPUS_B2_HAMMER': {
-      fireRushSkill(self, foe, skill, host);
+      fireRushSkill(self, foe, skill, host, rushPendingKi, rushPendingSpark);
       break;
     }
 
@@ -520,16 +529,26 @@ function fireBeamSkill(self: Fighter, foe: Fighter, skill: SkillDef, host: Skill
   });
 }
 
-function fireRushSkill(self: Fighter, foe: Fighter, skill: SkillDef, host: SkillRuntimeHost): void {
+function fireRushSkill(
+  self: Fighter,
+  foe: Fighter,
+  skill: SkillDef,
+  host: SkillRuntimeHost,
+  pendingKiCost = 0,
+  pendingSparkCost = 0
+): void {
   const colors = self.getThemeColors();
   const startupSec = skill.frames.startup / 60;
   const guardCrush = skill.hit?.tags.includes('guard_crush') ?? false;
   const totalHits = skill.id === 'OPUS_B2_HAMMER' ? 6 : skill.id === 'SONNET_ULT_COUPLET' ? 10 : 8;
   const totalDmg = (skill.hit?.totalDamage ?? 165) * self.getProration(true);
 
+  // BT3 BtlAct_SuperRushDashHandler：起手前摇给对手施加短暂冻帧特写，飞行期非全程无敌（可被反制或对拼！）
+  if (foe.state !== 'ko' && foe.state !== 'transform') {
+    foe.freezeTimer = Math.max(foe.freezeTimer, 0.18);
+  }
   self.state = 'rush_cinematic';
   self.stateTimer = 1.45;
-  self.invulnTimer = Math.max(self.invulnTimer, 1.25);
   self.activeRush = {
     skillId: skill.id,
     elapsed: 0,
@@ -544,9 +563,11 @@ function fireRushSkill(self: Fighter, foe: Fighter, skill: SkillDef, host: Skill
     colorCore: colors.core,
     colorOuter: colors.outer,
     recoverySec: skill.frames.recovery / 60,
-    vanishChaseAfter: Boolean(skill.hit?.knockback?.triggersVanishChase),
+    vanishChaseAfter: false, // BT3 乱舞演出结束后不白送追击窗
     isSonnetUlt: skill.id === 'SONNET_ULT_COUPLET',
     isOpusHammer: skill.id === 'OPUS_B2_HAMMER',
+    pendingKiCost,
+    pendingSparkCost,
   };
   self.faceTowards(foe.pos, 1);
   host.sound.playVanish();
@@ -575,10 +596,15 @@ export function startTransformation(
   }
 
   if (host.isPlayer(self)) host.sound.stopCharge();
+  const dur = isRevert ? 0.5 : 0.9; // 30f 降阶 / 54f 升阶
   self.state = 'transform';
-  self.stateTimer = isRevert ? 0.5 : 0.9; // 30f 降阶 / 54f 升阶
-  self.invulnTimer = isRevert ? 0.5 : 0.9;
+  self.stateTimer = dur;
+  self.invulnTimer = dur;
   self.vel.set(0, 0, 0);
+  // BT3 BtlAct_TransformA：变身演出期间冻结对手（不可白打或白蓄气！）
+  if (foe.state !== 'ko' && foe.state !== 'transform') {
+    foe.freezeTimer = Math.max(foe.freezeTimer, dur);
+  }
   self.pendingTransformTarget = targetForm;
   self.pendingTransformIsRevert = isRevert;
   self.transformShockwaveDone = false;
@@ -587,31 +613,29 @@ export function startTransformation(
   host.sound.playSuperCharge();
   host.showBanner(
     isRevert ? (mode === 'revert_all' ? `解除变身 → ${formDef.nameZh}` : `降阶 → ${formDef.nameZh}`) : `TRANSFORM! ${formDef.id.toUpperCase()}`,
-    isRevert ? 'Token 回复 +50' : `${formDef.nameZh} · ${formDef.archetype}`,
+    isRevert ? '恢复常态 · 算力停止消耗' : `${formDef.nameZh} · ${formDef.archetype}`,
     formDef.visual.aura.outer,
     1.4
   );
 
-  // 第 22f 切换外观（视觉渐变爆发）
+  // 第 22f 切换外观（取消主动退变白嫖大量 Token，对齐 BT3）
   host.schedule(isRevert ? 0.25 : 0.36, self.profile.id, () => {
     if (self.state !== 'transform' || !self.pendingTransformTarget) return;
     self.setForm(self.pendingTransformTarget);
     if (isRevert) {
-      self.addKi(mode === 'revert_all' ? 80 : 50);
       self.transformCooldown = 2.0;
     } else {
-      self.addKi(100);
+      self.addKi(40);
     }
     host.flash(formDef.visual.aura.core, 0.55);
     host.sound.playSparkingBurst();
   });
 
-  // 第 40f 震飞冲击波（仅升阶，清除周边飞行物！）
+  // 第 40f 震飞冲击波（BT3 BtlActChange_PushBack：纯推开 + 清弹，无不可防伤害！）
   if (!isRevert) {
     host.schedule(0.66, self.profile.id, () => {
       if (self.state !== 'transform') return;
       const radius = targetForm === 'fable' ? 8 : targetForm === 'opus' ? 7 : 6;
-      const dmg = targetForm === 'sonnet' ? 20 : 25;
       host.effects.spawnDomeBurst(self.chestPos, radius, formDef.visual.aura.outer, 0.45);
       host.effects.spawnShockwaveRing(self.pos, formDef.visual.aura.core, 0.8, 38, 0.48);
       host.shake(0.75);
@@ -624,10 +648,11 @@ export function startTransformation(
         }
       }
 
-      if (self.pos.distanceTo(foe.pos) <= radius) {
-        const push = foe.pos.clone().sub(self.pos).setY(0).normalize().multiplyScalar(20).add(new THREE.Vector3(0, 6, 0));
-        const res = foe.takeDamage(dmg, 0.55, push, { guardable: false, isHeavyOrSkill: true, isSkill: true });
-        self.registerHitDealt(res.dealt, 'skill');
+      if (self.pos.distanceTo(foe.pos) <= radius && foe.state !== 'ko') {
+        const push = foe.pos.clone().sub(self.pos).setY(0);
+        if (push.lengthSq() < 0.01) push.set(0, 0, 1);
+        push.normalize().multiplyScalar(22).add(new THREE.Vector3(0, 5.5, 0));
+        foe.vel.copy(push);
       }
     });
   }

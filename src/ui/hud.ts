@@ -88,6 +88,11 @@ export class HudView {
   private selectReturnPage: 'home' | 'mode' = 'mode';
   private returnToPause = false;
   private pausedOverlayOpen = false;
+  private comboAnimState: Record<string, { lastCombo: number; dispDmg: number; targetDmg: number }> = {
+    'p-combo': { lastCombo: 0, dispDmg: 0, targetDmg: 0 },
+    'e-combo': { lastCombo: 0, dispDmg: 0, targetDmg: 0 },
+  };
+  private lastHpByPrefix: Record<'p' | 'e', number> = { p: 1000, e: 1000 };
   private titleKeyHandler: ((e: KeyboardEvent) => void) | null = null;
   private rebindAction: BindableAction | null = null;
   private rebindKeyHandler: ((e: KeyboardEvent) => void) | null = null;
@@ -1815,12 +1820,30 @@ export class HudView {
   private updateCombo(id: string, st: FighterHudState): void {
     const el = this.root.querySelector(`#${id}`) as HTMLElement | null;
     if (!el) return;
+    const cs = this.comboAnimState[id] ?? (this.comboAnimState[id] = { lastCombo: 0, dispDmg: 0, targetDmg: 0 });
     if (st.combo >= 2) {
       el.style.display = 'flex';
+      // 每次新增命中重触发 comboBounce 弹跳动画（对齐 BT3 hud_combo.c）
+      if (st.combo !== cs.lastCombo) {
+        cs.lastCombo = st.combo;
+        el.style.animation = 'none';
+        void el.offsetWidth;
+        el.style.animation = 'comboBounce 0.16s ease-out';
+      }
+      cs.targetDmg = st.comboDamage;
+      if (cs.dispDmg < cs.targetDmg) {
+        const diff = cs.targetDmg - cs.dispDmg;
+        cs.dispDmg = Math.min(cs.targetDmg, cs.dispDmg + Math.max(8, Math.ceil(diff * 0.35)));
+      } else {
+        cs.dispDmg = cs.targetDmg;
+      }
       el.querySelector('.combo-num')!.textContent = String(st.combo);
-      el.querySelector('.combo-sub')!.textContent = `HITS · ${st.comboDamage}`;
+      el.querySelector('.combo-sub')!.textContent = `HITS · ${cs.dispDmg}`;
     } else {
       el.style.display = 'none';
+      cs.lastCombo = 0;
+      cs.dispDmg = 0;
+      cs.targetDmg = 0;
     }
   }
 
@@ -1833,6 +1856,23 @@ export class HudView {
     if (fill) fill.style.width = `${hpPct}%`;
     if (trail) trail.style.width = `${trailPct}%`;
     if (num) num.textContent = String(st.hp);
+    // 重击受创时给血条容器触发短促微颤（对齐 BT3 HudGauge_ShakeHp）
+    if (st.hp + 28 < this.lastHpByPrefix[prefix]) {
+      const bar = fill?.parentElement;
+      if (bar) {
+        bar.animate(
+          [
+            { transform: 'translate(0, 0)' },
+            { transform: 'translate(-4px, 2px)' },
+            { transform: 'translate(4px, -2px)' },
+            { transform: 'translate(-2px, 1px)' },
+            { transform: 'translate(0, 0)' },
+          ],
+          { duration: 150, easing: 'ease-out' }
+        );
+      }
+    }
+    this.lastHpByPrefix[prefix] = st.hp;
 
     const formEl = this.root.querySelector(`#${prefix}-form`) as HTMLElement | null;
     if (formEl) {

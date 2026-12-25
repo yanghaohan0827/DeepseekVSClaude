@@ -58,7 +58,11 @@ export function tryCastDeepSeekSkill(
     return false;
   }
 
-  // 扣费（统一对齐 BT3 / Claude：Sparking! 下 Blast 2 改扣 sparkingGauge，终极奥义耗尽 Sparking 并置 Token=100）
+  // 扣费（统一对齐 BT3 / Claude：非终极 Rush 起手仅扣 50%，命中进演出才扣剩余 50%；终极耗尽 Sparking 并置 Token=100）
+  const isTwoStageRush =
+    !isUlt && (skill.id === 'flash_thousand_chain_whale_song' || skill.id === 'pro_tidal_tail_rampage');
+  let rushPendingKi = 0;
+  let rushPendingSpark = 0;
   if (skill.cost.blastStocks > 0) self.spendBlastStock(skill.cost.blastStocks);
   if (isUlt) {
     self.sparking = false;
@@ -67,10 +71,14 @@ export function tryCastDeepSeekSkill(
   } else if (skill.cost.kiPoints > 0) {
     if (self.sparking) {
       const spCost = Math.max(10, (skill.cost.kiBars || Math.round(skill.cost.kiPoints / 100)) * 10);
-      self.sparkingGauge = Math.max(0, self.sparkingGauge - spCost);
+      const upFront = isTwoStageRush ? spCost * 0.5 : spCost;
+      rushPendingSpark = isTwoStageRush ? spCost - upFront : 0;
+      self.sparkingGauge = Math.max(0, self.sparkingGauge - upFront);
       if (self.sparkingGauge <= 0) self.sparking = false;
     } else {
-      self.addKi(-skill.cost.kiPoints);
+      const upFront = isTwoStageRush ? Math.round(skill.cost.kiPoints * 0.5) : skill.cost.kiPoints;
+      rushPendingKi = isTwoStageRush ? skill.cost.kiPoints - upFront : 0;
+      self.addKi(-upFront);
     }
   }
   if (skill.cost.kiPoints > 0 || skill.isUltimate) {
@@ -183,7 +191,7 @@ export function tryCastDeepSeekSkill(
 
     case 'flash_thousand_chain_whale_song':
     case 'pro_tidal_tail_rampage': {
-      fireDeepSeekRush(self, foe, skill, host);
+      fireDeepSeekRush(self, foe, skill, host, rushPendingKi, rushPendingSpark);
       break;
     }
 
@@ -428,14 +436,23 @@ function fireDeepSeekBeam(self: Fighter, foe: Fighter, skill: DeepSeekSkillJson,
   });
 }
 
-function fireDeepSeekRush(self: Fighter, foe: Fighter, skill: DeepSeekSkillJson, host: SkillRuntimeHost): void {
+function fireDeepSeekRush(
+  self: Fighter,
+  foe: Fighter,
+  skill: DeepSeekSkillJson,
+  host: SkillRuntimeHost,
+  pendingKiCost = 0,
+  pendingSparkCost = 0
+): void {
   const isUlt = skill.isUltimate;
   const pal = getDeepSeekForm(self.deepSeekFormId).visuals.palette;
   const hits = skill.rush?.hitCount ?? (isUlt ? 10 : 7);
 
+  if (foe.state !== 'ko' && foe.state !== 'transform') {
+    foe.freezeTimer = Math.max(foe.freezeTimer, 0.18);
+  }
   self.state = 'rush_cinematic';
   self.stateTimer = 1.45;
-  self.invulnTimer = Math.max(self.invulnTimer, 1.25);
   self.activeRush = {
     skillId: skill.id,
     elapsed: 0,
@@ -450,9 +467,11 @@ function fireDeepSeekRush(self: Fighter, foe: Fighter, skill: DeepSeekSkillJson,
     colorCore: '#ffffff',
     colorOuter: pal.sonarRingPrimary,
     recoverySec: skill.frames.recovery / 60,
-    vanishChaseAfter: true,
+    vanishChaseAfter: false,
     isSonnetUlt: false,
     isOpusHammer: false,
+    pendingKiCost,
+    pendingSparkCost,
   };
   self.faceTowards(foe.pos, 1);
   host.sound.playDash();
@@ -481,10 +500,15 @@ export function startDeepSeekTransformation(
   }
 
   if (host.isPlayer(self)) host.sound.stopCharge();
+  const dur = isRevert ? 0.5 : 0.85;
   self.state = 'transform';
-  self.stateTimer = isRevert ? 0.5 : 0.85;
-  self.invulnTimer = isRevert ? 0.5 : 0.85;
+  self.stateTimer = dur;
+  self.invulnTimer = dur;
   self.vel.set(0, 0, 0);
+  // BT3 BtlAct_TransformA：变身演出期间冻结对手
+  if (foe.state !== 'ko' && foe.state !== 'transform') {
+    foe.freezeTimer = Math.max(foe.freezeTimer, dur);
+  }
   self.pendingTransformTarget = targetForm;
   self.pendingTransformIsRevert = isRevert;
 
@@ -493,7 +517,7 @@ export function startDeepSeekTransformation(
   host.sound.playSuperCharge();
   host.showBanner(
     isRevert ? (mode === 'revert_all' ? `解除变身 → ${df.nameZh}` : `降阶 → ${df.nameZh}`) : `TRANSFORM! ${df.nameZh}`,
-    isRevert ? 'Token 回复 +40' : df.archetypeZh.split('：')[0],
+    isRevert ? '恢复常态 · 饭团停止消耗' : df.archetypeZh.split('：')[0],
     pal.sonarRingPrimary,
     1.35
   );
@@ -506,10 +530,9 @@ export function startDeepSeekTransformation(
     if (self.state !== 'transform' || !self.pendingTransformTarget) return;
     self.setForm(self.pendingTransformTarget);
     if (isRevert) {
-      self.addKi(mode === 'revert_all' ? 75 : 40);
       self.transformCooldown = 2.0;
     } else {
-      self.addKi(80);
+      self.addKi(40);
     }
     host.flash(pal.auraCore, 0.55);
     host.sound.playSparkingBurst();
@@ -519,7 +542,6 @@ export function startDeepSeekTransformation(
     host.schedule(0.62, self.profile.id, () => {
       if (self.state !== 'transform') return;
       const radius = targetForm === 'r' ? 8.5 : 6.5;
-      const dmg = targetForm === 'r' ? 28 : 18;
       host.effects.spawnDomeBurst(self.chestPos, radius, pal.auraEdge, 0.45);
       host.effects.spawnShockwaveRing(self.pos, pal.sonarRingPrimary, 0.8, 38, 0.48);
       host.shake(0.72);
@@ -529,10 +551,11 @@ export function startDeepSeekTransformation(
           host.effects.removeProjectile(i);
         }
       }
-      if (self.pos.distanceTo(foe.pos) <= radius) {
-        const push = foe.pos.clone().sub(self.pos).setY(0).normalize().multiplyScalar(20).add(new THREE.Vector3(0, 6, 0));
-        const res = foe.takeDamage(dmg, 0.5, push, { guardable: false, isHeavyOrSkill: true, isSkill: true });
-        self.registerHitDealt(res.dealt, 'skill');
+      if (self.pos.distanceTo(foe.pos) <= radius && foe.state !== 'ko') {
+        const push = foe.pos.clone().sub(self.pos).setY(0);
+        if (push.lengthSq() < 0.01) push.set(0, 0, 1);
+        push.normalize().multiplyScalar(22).add(new THREE.Vector3(0, 5.5, 0));
+        foe.vel.copy(push);
       }
     });
   }

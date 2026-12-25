@@ -21,8 +21,10 @@ export interface Projectile {
   guardable: boolean;
   chipRatio: number;
   isSkill: boolean;
+  blastLevel: number; // 对消等级：1普通气弹 2蓄力强弹 3技能气弹 5巨型能量球
   deflected?: boolean;
   reflectCount?: number;
+  aiSeen?: boolean;
 }
 
 interface BurstEffect {
@@ -220,6 +222,7 @@ export class EffectsManager {
       guardable: opts?.guardable ?? true,
       chipRatio: opts?.chipRatio ?? 0.25,
       isSkill: opts?.isSkill ?? false,
+      blastLevel: isBall ? 5 : opts?.isSkill ? 3 : opts?.causesHitstun ? 2 : 1,
     };
     this.projectiles.push(proj);
     return proj;
@@ -726,6 +729,8 @@ export class EffectsManager {
     this.renderSpeedLines(dt);
   }
 
+  private speedLineSeed = 0;
+
   private renderSpeedLines(dt: number): void {
     const w = this.fxCanvas.clientWidth;
     const h = this.fxCanvas.clientHeight;
@@ -736,16 +741,23 @@ export class EffectsManager {
       const cx = w * 0.5;
       const cy = h * 0.5;
       const maxR = Math.hypot(cx, cy) * 1.1;
-      const count = 44;
+      const count = 42;
+      // 仅按 ~18Hz 慢步进种子，消除每帧乱跳高频闪噪！
+      this.speedLineSeed += dt * 18;
+      const basePhase = Math.floor(this.speedLineSeed) * 0.618;
 
       ctx.save();
       ctx.globalAlpha = Math.min(0.85, this.speedLinesAlpha);
       ctx.strokeStyle = this.speedLineColor;
       for (let i = 0; i < count; i++) {
-        const ang = Math.random() * Math.PI * 2;
-        const inner = maxR * (0.48 + Math.random() * 0.28);
-        const outer = maxR * (0.95 + Math.random() * 0.25);
-        ctx.lineWidth = 1.2 + Math.random() * 3.8;
+        const hash = Math.sin((i + 1) * 12.9898 + basePhase * 78.233) * 43758.5453;
+        const frac = hash - Math.floor(hash);
+        const hash2 = Math.sin((i + 7) * 93.989 + basePhase * 19.13) * 21343.13;
+        const frac2 = hash2 - Math.floor(hash2);
+        const ang = (i / count) * Math.PI * 2 + (frac - 0.5) * 0.14;
+        const inner = maxR * (0.5 + frac2 * 0.24);
+        const outer = maxR * (0.98 + frac * 0.22);
+        ctx.lineWidth = 1.2 + frac2 * 3.4;
         ctx.beginPath();
         ctx.moveTo(cx + Math.cos(ang) * inner, cy + Math.sin(ang) * inner);
         ctx.lineTo(cx + Math.cos(ang) * outer, cy + Math.sin(ang) * outer);

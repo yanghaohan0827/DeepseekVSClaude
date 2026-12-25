@@ -21,6 +21,7 @@ export class SoundEngine {
   private heartbeatCooldown = 0;
   private bgmTimer = 0;
   private bgmStep = 0;
+  private hitToggle = 0;
   public audioSettings: AudioSettings = loadAudioSettings();
   public muted = false;
 
@@ -185,20 +186,59 @@ export class SoundEngine {
     return this.ctx;
   }
 
-  public playHit(heavy = false): void {
+  /** 连接轻量立体声像与距离衰减节点（对齐 BT3 BtlCharSnd_CalcVolPan） */
+  private makeSpatialOut(ctx: AudioContext, pan = 0, distScale = 1): AudioNode {
+    const g = ctx.createGain();
+    g.gain.value = Math.max(0.18, Math.min(1.0, distScale));
+    if (typeof ctx.createStereoPanner === 'function' && Math.abs(pan) > 0.01) {
+      const p = ctx.createStereoPanner();
+      p.pan.value = Math.max(-0.9, Math.min(0.9, pan));
+      g.connect(p).connect(this.outNode);
+    } else {
+      g.connect(this.outNode);
+    }
+    return g;
+  }
+
+  public playWhoosh(heavy = false, pan = 0, distScale = 1): void {
+    const ctx = this.ready();
+    if (!ctx || !this.noiseBuffer) return;
+    const now = ctx.currentTime;
+    const dest = this.makeSpatialOut(ctx, pan, distScale);
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(heavy ? 620 : 1280, now);
+    filter.frequency.exponentialRampToValueAtTime(heavy ? 240 : 480, now + (heavy ? 0.14 : 0.075));
+    filter.Q.value = heavy ? 1.2 : 1.8;
+    const ng = ctx.createGain();
+    ng.gain.setValueAtTime(0.001, now);
+    ng.gain.linearRampToValueAtTime(heavy ? 0.14 : 0.08, now + 0.018);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.15 : 0.08));
+    src.connect(filter).connect(ng).connect(dest);
+    src.start(now);
+    src.stop(now + (heavy ? 0.16 : 0.09));
+  }
+
+  public playHit(heavy = false, pan = 0, distScale = 1): void {
     const ctx = this.ready();
     if (!ctx) return;
     const now = ctx.currentTime;
+    const dest = this.makeSpatialOut(ctx, pan, distScale);
+    // 奇偶交替微调音高防止连击听觉疲劳（对齐 BT3 BtlChar_FrameMod(2)）
+    this.hitToggle = 1 - this.hitToggle;
+    const pitchMul = (this.hitToggle ? 1.07 : 0.94) * (0.96 + Math.random() * 0.08);
 
     // Punch sub thump
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
     osc.type = heavy ? 'sawtooth' : 'triangle';
-    osc.frequency.setValueAtTime(heavy ? 185 : 240, now);
-    osc.frequency.exponentialRampToValueAtTime(heavy ? 36 : 58, now + (heavy ? 0.24 : 0.1));
+    osc.frequency.setValueAtTime((heavy ? 185 : 240) * pitchMul, now);
+    osc.frequency.exponentialRampToValueAtTime((heavy ? 36 : 58) * pitchMul, now + (heavy ? 0.24 : 0.1));
     g.gain.setValueAtTime(heavy ? 0.34 : 0.2, now);
     g.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.26 : 0.12));
-    osc.connect(g).connect(this.outNode);
+    osc.connect(g).connect(dest);
     osc.start(now);
     osc.stop(now + (heavy ? 0.28 : 0.13));
 
@@ -208,12 +248,12 @@ export class SoundEngine {
       src.buffer = this.noiseBuffer;
       const filter = ctx.createBiquadFilter();
       filter.type = 'bandpass';
-      filter.frequency.setValueAtTime(heavy ? 950 : 1800, now);
+      filter.frequency.setValueAtTime((heavy ? 950 : 1850) * pitchMul, now);
       filter.Q.value = heavy ? 0.8 : 1.5;
       const ng = ctx.createGain();
       ng.gain.setValueAtTime(heavy ? 0.3 : 0.16, now);
       ng.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.18 : 0.07));
-      src.connect(filter).connect(ng).connect(this.outNode);
+      src.connect(filter).connect(ng).connect(dest);
       src.start(now);
       src.stop(now + (heavy ? 0.2 : 0.08));
     }

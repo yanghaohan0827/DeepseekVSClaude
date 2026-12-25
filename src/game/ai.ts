@@ -78,6 +78,14 @@ export class FighterAI {
   private beliefAttack = 0.3;
   private beliefGrab = 0.08;
 
+  /** 帧率无关概率（以 60Hz 基准概率 p60 换算至当前 dt，对齐 BT3 稳定行为速率） */
+  private rollFrame(p60: number, dt: number): boolean {
+    if (p60 <= 0) return false;
+    if (p60 >= 1) return true;
+    const eff = 1 - Math.pow(1 - p60, Math.max(0.25, Math.min(4, dt * 60)));
+    return Math.random() < eff;
+  }
+
   private getSkillInfo(self: Fighter, slot: SkillSlot): AiSkillInfo {
     if (self.isClaude) {
       const sk = self.getSkillBySlot(slot);
@@ -445,10 +453,11 @@ export class FighterAI {
       }
     }
 
-    // 1) 智能变身（安全间距或对手击飞后果断升阶，获取强压制与对波档位优势！）
+    // 1) 智能变身（安全间距且算力足以维持时果断升阶；变身后收集算力更快！）
     if (!easy && (self.isClaude || self.isDeepSeek) && self.canTransform('next').ok) {
       const safe = dist > 8.5 || target.state === 'knockback' || target.state === 'knockdown';
-      if (safe && Math.random() < (hard ? 0.09 : 0.025)) {
+      const stockOk = !self.isTransformed() || self.blastStock >= 2 || self.hp < self.profile.maxHp * 0.45;
+      if (safe && stockOk && this.rollFrame(hard ? 0.09 : 0.025, dt)) {
         inp.transformAction = 'next';
         return inp;
       }
@@ -746,14 +755,14 @@ export class FighterAI {
       this.blastTick = hard ? 0.62 : easy ? 1.85 : 1.25;
     }
 
-    // 必杀技 / 终极技 / 战术技（精确校验真实蓝耗/冷却/槽位类型）
-    if (self.sparking && dist > 5 && dist < 38 && Math.random() < (hard ? 0.022 : easy ? 0.004 : 0.01)) {
+    // 必杀技 / 终极技 / 战术技（frames 归一化，杜绝高刷新率翻倍狂放！）
+    if (self.sparking && dist > 5 && dist < 38 && this.rollFrame(hard ? 0.022 : easy ? 0.004 : 0.01, dt)) {
       const ult = this.getSkillInfo(self, 'ultimate');
       if (ult.ready) inp.skillSlotPressed = 'ultimate';
-    } else if (dist > 6 && dist < 34 && Math.random() < (hard ? 0.016 : easy ? 0.002 : 0.007)) {
+    } else if (dist > 6 && dist < 34 && this.rollFrame(hard ? 0.016 : easy ? 0.002 : 0.007, dt)) {
       const offSlot = this.findBestOffenseSlot(self, false, dist);
       if (offSlot) inp.skillSlotPressed = offSlot;
-    } else if ((self.isClaude || self.isDeepSeek) && self.blastStock >= 1 && Math.random() < (hard ? 0.009 : 0.003)) {
+    } else if ((self.isClaude || self.isDeepSeek) && self.blastStock >= 1 && this.rollFrame(hard ? 0.009 : 0.003, dt)) {
       const b1 = this.findSafeBlast1Slot(self);
       if (b1) inp.skillSlotPressed = b1;
     }
@@ -831,11 +840,30 @@ export class FighterAI {
       return inp;
     }
 
-    // 1) 被击飞 / 晕眩 / 倒地：优先 Z-Vanish 对踢、空中受身，受击倒地狂按加速挣脱
-    if (self.state === 'hitstun' || self.state === 'knockdown' || self.state === 'guard_broken') {
+    // 1) 被击飞 / 晕眩 / 倒地 / 气竭：狂按加速脱离，hitstun 首帧允许 Z-Counter 绕背，倒地遇压制主动 4 向翻滚受身！
+    if (
+      self.state === 'hitstun' ||
+      self.state === 'gut_stun' ||
+      self.state === 'ki_exhausted' ||
+      self.state === 'knockdown' ||
+      self.state === 'guard_broken'
+    ) {
       this.resetBlastCharge();
       this.superChargeHold = 0;
-      if (Math.random() < 0.26) inp.attackPressed = true;
+      if (self.state === 'hitstun' && self.stateTimer >= 0.14 && self.vanishCooldown <= 0 && (self.ki >= 45 || self.sparking) && this.rollFrame(0.32, dt)) {
+        inp.guardPressed = true;
+        return inp;
+      }
+      if (self.state === 'knockdown' && dist < 9 && this.rollFrame(0.32, dt)) {
+        inp.moveRight = this.strafeDir;
+        inp.moveForward = -0.6;
+        inp.dashPressed = true;
+        return inp;
+      }
+      if (this.rollFrame(self.state === 'ki_exhausted' ? 0.48 : 0.26, dt)) {
+        inp.attackPressed = true;
+      }
+      if (self.state !== 'hitstun') return inp;
     }
     if (self.state === 'knockback') {
       this.resetBlastCharge();
@@ -863,10 +891,17 @@ export class FighterAI {
       const eta = pDist / spd;
 
       if (!proj.isEnergyBall && !proj.isSkill && eta <= 0.15) {
-        // 极限窗口按 U 原路反弹（同一气弹第 2 次弹反会被直接打散，杜绝无限乒乓！）
+        // BT3 单次弹体感知：每颗普通气弹只判定一次弹反，保留极高水准但不做 0 帧 100% 脚本必反！
         this.resetBlastCharge();
+        if (!proj.aiSeen) {
+          proj.aiSeen = true;
+          if (Math.random() < 0.84) {
+            inp.guard = true;
+            inp.guardPressed = true;
+            return inp;
+          }
+        }
         inp.guard = true;
-        inp.guardPressed = true;
         return inp;
       }
       if (!proj.isEnergyBall && proj.isSkill && eta <= 0.36) {
@@ -1022,7 +1057,7 @@ export class FighterAI {
     // 6) 近身防御与帧级反制（Z-Counter / 识破弹反）
     if ((target.state === 'attack' || target.state === 'heavy_attack') && dist < 5.2) {
       this.resetBlastCharge();
-      if (self.state === 'hitstun' && self.vanishCooldown <= 0 && (self.ki >= 25 || self.sparking)) {
+      if (self.state === 'hitstun' && self.stateTimer >= 0.14 && self.vanishCooldown <= 0 && (self.ki >= 45 || self.sparking)) {
         inp.guardPressed = true;
         return inp;
       }
@@ -1101,8 +1136,13 @@ export class FighterAI {
       return inp;
     }
 
-    // 9) 破防/硬直黄金输出窗口：毫不留情砸终极奥义 / 必杀技！
-    if (target.state === 'guard_broken' || target.state === 'blind' || target.state === 'time_stopped') {
+    // 9) 破防/气竭/硬直黄金输出窗口：毫不留情砸终极奥义 / 必杀技！
+    if (
+      target.state === 'guard_broken' ||
+      target.state === 'ki_exhausted' ||
+      target.state === 'blind' ||
+      target.state === 'time_stopped'
+    ) {
       const fin = this.findBestOffenseSlot(self, self.sparking && dist < 40, dist);
       if (fin && dist < 40) {
         inp.skillSlotPressed = fin;
@@ -1118,17 +1158,18 @@ export class FighterAI {
       return inp;
     }
 
-    // 10) 融合版果断变身 & 角色专属反制钓招（不再死守 blastStock>=3 错过升阶压制！）
+    // 10) 融合版果断变身（兼顾算力维持风险）& 角色专属反制钓招
     if ((self.isClaude || self.isDeepSeek) && self.canTransform('next').ok) {
       const safe = dist > 8.5 || target.state === 'knockback' || target.state === 'knockdown';
-      if (safe) {
+      const stockSafe = !self.isTransformed() || self.blastStock >= 2 || self.hp < self.profile.maxHp * 0.45;
+      if (safe && stockSafe) {
         inp.transformAction = 'next';
         return inp;
       }
     }
     if ((self.isClaude || self.isDeepSeek) && self.blastStock >= 1 && dist > 6.5) {
       const b1 = this.findSafeBlast1Slot(self);
-      if (b1 && Math.random() < 0.055) {
+      if (b1 && this.rollFrame(0.055, dt)) {
         inp.skillSlotPressed = b1;
         return inp;
       }
@@ -1151,7 +1192,7 @@ export class FighterAI {
       }
     }
 
-    // 12) 空蓝 / 低气保全：按角色自身必杀最低气耗蓄气（兼容 300/400 Token 重型形态）并冲 Sparking!
+    // 12) 空蓝 / 低气保全（修复 ki 120..199 决策死角；冲 Sparking! 先校验持有 >=1 颗算力！）
     const targetKi = this.getMinBlast2KiCost(self);
     const lowKi = self.ki < 120 && !self.sparking;
     if (lowKi && dist < 18) {
@@ -1162,7 +1203,8 @@ export class FighterAI {
       inp.dash = true;
       return inp;
     }
-    if ((self.ki < targetKi || (self.ki >= 480 && !self.sparking)) && dist >= 18) {
+    const wantSparkCharge = self.ki >= 480 && !self.sparking && self.blastStock >= 1;
+    if ((self.ki < targetKi && dist >= 14) || (wantSparkCharge && dist >= 18)) {
       inp.charge = true;
       return inp;
     }
@@ -1298,16 +1340,16 @@ export class FighterAI {
       }
     }
 
-    // 15) 常态高价值必杀技与 Sparking 终极奥义收割（补齐 super_ai 在中远距从未主动释放 Blast 2 的漏项）
+    // 15) 常态高价值必杀技与 Sparking 终极奥义收割（dt 归一化！）
     if (self.sparking && dist > 5.5 && dist < 40 && !target.isBusyLocked()) {
       const ult = this.getSkillInfo(self, 'ultimate');
-      const wantUlt = self.sparkingGauge < 28 || Math.random() < 0.025;
+      const wantUlt = self.sparkingGauge < 28 || this.rollFrame(0.025, dt);
       if (ult.ready && wantUlt) {
         inp.skillSlotPressed = 'ultimate';
         return inp;
       }
     }
-    if (dist > 7.5 && dist < 36 && !target.isBusyLocked() && Math.random() < (isSteady ? 0.015 : isRushdown ? 0.022 : 0.018)) {
+    if (dist > 7.5 && dist < 36 && !target.isBusyLocked() && this.rollFrame(isSteady ? 0.015 : isRushdown ? 0.022 : 0.018, dt)) {
       const offSlot = this.findBestOffenseSlot(self, false, dist);
       if (offSlot) {
         inp.skillSlotPressed = offSlot;

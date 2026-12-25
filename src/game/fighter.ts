@@ -57,6 +57,8 @@ export interface ActiveRushChase {
   vanishChaseAfter: boolean;
   isSonnetUlt: boolean;
   isOpusHammer: boolean;
+  pendingKiCost?: number; // BT3 两段式扣气：命中进演出时才扣另一半！
+  pendingSparkCost?: number;
 }
 
 const FORM_ORDER: FormId[] = ['haiku', 'sonnet', 'opus', 'fable'];
@@ -173,10 +175,19 @@ export class Fighter {
   public vanishChaseFreeFirst = false;
   public zCounterWindow = 0;
   public zCounterChain = 0;
-  public guardPerfectTimer = 0; // 按下防御瞬间极限反弹窗口（200ms）
+  public guardPerfectTimer = 0; // 按下防御瞬间极限反弹窗口（对齐 BT3，误按进冷却）
+  public guardPerfectLockTimer = 0; // 误按防连按惩罚冷却
   public guardDeflectTimer = 0; // 按住防御左右摇杆拍飞窗口（380ms）
   public guardDeflectCooldown = 0;
   public guardLastStrafeSign = 0;
+  // BT3 独立冻帧、确定性受击横颤、同反应连吃保护、气竭硬直 (0xBE / 0xEA)
+  public freezeTimer = 0;
+  public freezeDelay = 0;
+  public shakeTimer = 0;
+  public lastReactKey = '';
+  public lastReactCount = 0;
+  public kiExhausted = false;
+  public kiRecoverGoal = 110;
   public lightCharging = false; // 长按 J 蓄力中（期间拥有霸体！）
   public lightChargeTime = 0;
   public dashSmashCharging = false; // BT3 BtlAct_DashSmashHandler：边高速追踪冲刺边蓄重拳！
@@ -340,9 +351,9 @@ export class Fighter {
       const oh = this.overheatedTimer > 0;
       // 同阶对称性微调（基于同 AI 跑批标定，让 0/1/2 三阶胜率收敛在 45%~55%）
       const symAtk =
-        this.deepSeekFormId === 'flash' ? 1.07 : this.deepSeekFormId === 'pro' ? 0.9 : this.deepSeekFormId === 'r' ? 1.06 : 1.0;
+        this.deepSeekFormId === 'flash' ? 1.1 : this.deepSeekFormId === 'pro' ? 0.76 : this.deepSeekFormId === 'r' ? 1.06 : 1.0;
       const symTaken =
-        this.deepSeekFormId === 'flash' ? 0.97 : this.deepSeekFormId === 'pro' ? 1.1 : this.deepSeekFormId === 'r' ? 0.87 : 1.0;
+        this.deepSeekFormId === 'flash' ? 0.94 : this.deepSeekFormId === 'pro' ? 1.28 : this.deepSeekFormId === 'r' ? 0.87 : 1.0;
       return {
         attackMul: r.damageOutput * tierAtkMul * symAtk * (cot ? 1.1 : 1.0) * (oh ? 1.15 : 1.0),
         damageTakenMul: df.combat.damageTakenMul * tierTakenMul * symTaken * (cot ? 0.92 : 1.0) * (oh ? 1.1 : 1.0),
@@ -673,9 +684,17 @@ export class Fighter {
     this.zCounterWindow = 0;
     this.zCounterChain = 0;
     this.guardPerfectTimer = 0;
+    this.guardPerfectLockTimer = 0;
     this.guardDeflectTimer = 0;
     this.guardDeflectCooldown = 0;
     this.guardLastStrafeSign = 0;
+    this.freezeTimer = 0;
+    this.freezeDelay = 0;
+    this.shakeTimer = 0;
+    this.lastReactKey = '';
+    this.lastReactCount = 0;
+    this.kiExhausted = false;
+    this.kiRecoverGoal = 110;
     this.lightCharging = false;
     this.lightChargeTime = 0;
     this.activeRush = null;
@@ -710,10 +729,13 @@ export class Fighter {
   public isBusyLocked(): boolean {
     return (
       this.state === 'hitstun' ||
+      this.state === 'gut_stun' ||
+      this.state === 'ki_exhausted' ||
       this.state === 'guard_broken' ||
       this.state === 'knockback' ||
       this.state === 'knockdown' ||
       this.state === 'getup' ||
+      this.state === 'roll_recovery' ||
       this.state === 'time_stopped' ||
       this.state === 'transform' ||
       this.state === 'skill_cast' ||
@@ -785,13 +807,15 @@ export class Fighter {
     return out.copy(this.pos).addScaledVector(this.forward, 1.15).add(new THREE.Vector3(0, 2.05, 0));
   }
 
-  /** 主动增加 Token / 饭团进度（命中对手与聚气时调用） */
+  /** 主动增加 Token / 饭团进度（命中对手与聚气时调用；变身后收集算力更快！） */
   public addTokenProgress(delta: number): void {
     if (this.blastStock >= 5) {
       this.blastStockGauge = 1;
       return;
     }
-    this.blastStockGauge += delta;
+    const tier = this.getFormTier();
+    const formGainMul = tier === 3 ? 1.65 : tier === 2 ? 1.45 : tier === 1 ? 1.25 : 1.0;
+    this.blastStockGauge += delta * formGainMul;
     while (this.blastStockGauge >= 1 && this.blastStock < 5) {
       this.blastStockGauge -= 1;
       this.addBlastStock(1);
@@ -849,20 +873,18 @@ export class Fighter {
     return true;
   }
 
-  /** BT3 连段补正 */
-  public getProration(isSkill = false): number {
-    let p = 1.0;
-    if (this.comboCount >= 16) p = 0.55;
-    else if (this.comboCount >= 11) p = 0.7;
-    else if (this.comboCount >= 6) p = 0.85;
-    if (isSkill && this.comboCount > 0) p *= 0.85;
-    return p;
+  /** BT3 连段补正（btl_char_member.c）：1~4 击不衰减，第 5 击起每击平滑 -3%，下限 50%；移除技能起手 0.85 惩罚 */
+  public getProration(_isSkill = false): number {
+    const extraHits = this.comboCount - 4;
+    if (extraHits <= 0) return 1.0;
+    return Math.max(0.5, 1.0 - extraHits * 0.03);
   }
 
   public registerHitDealt(dmg: number, source: 'melee' | 'blast' | 'skill' = 'melee'): void {
     this.comboCount += 1;
     this.comboDamage += Math.round(dmg);
-    this.comboDisplayTimer = 2.6;
+    // BT3 动态连击保持计时器：1.2s ~ 3.0s
+    this.comboDisplayTimer = Math.min(3.0, Math.max(1.2, 1.0 + this.comboDamage * 0.0025));
 
     // sonnet 押韵被动：近战与气弹交替命中，每次 +4%（最高 5 层）
     if (this.formId === 'sonnet' && (source === 'melee' || source === 'blast')) {
@@ -899,15 +921,18 @@ export class Fighter {
       isSkill?: boolean;
       noStockGain?: boolean;
       attackerYaw?: number;
+      reactKey?: string;
+      gutStun?: boolean;
+      guardKiCost?: number;
     }
-  ): { dealt: number; guarded: boolean; guardBroken: boolean; emptyKiDevolved: boolean; isBackHit: boolean } {
+  ): { dealt: number; guarded: boolean; guardBroken: boolean; emptyKiDevolved: boolean; isBackHit: boolean; kiExhaustedTriggered: boolean } {
     if (this.state === 'ko' || this.invulnTimer > 0) {
-      return { dealt: 0, guarded: false, guardBroken: false, emptyKiDevolved: false, isBackHit: false };
+      return { dealt: 0, guarded: false, guardBroken: false, emptyKiDevolved: false, isBackHit: false, kiExhaustedTriggered: false };
     }
 
-    // BT3 BtlHit_IsFromBehind：攻击者朝向与受击者朝向夹角 < 90° => 背面命中（直接破防 + 伤害 +20%！）
+    // BT3 BtlHit_IsFromBehind：攻击者朝向与受击者朝向夹角 < 90° => 背面命中（近战/气弹/光束全部生效，直接破防 +20% 伤！）
     let isBackHit = false;
-    if (opts?.attackerYaw !== undefined && !opts?.isSkill) {
+    if (opts?.attackerYaw !== undefined) {
       let diff = this.yaw - opts.attackerYaw;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
@@ -920,8 +945,8 @@ export class Fighter {
     let mult = stats.damageTakenMul;
     if (isBackHit) mult *= 1.2;
     if (this.timeStopTimer > 0) mult *= 0.7;
-    // 破防（GUARD BREAK!）期间额外 +20% 承伤加成！
-    if (this.state === 'guard_broken') mult *= 1.2;
+    // 破防（GUARD BREAK!）或气竭（0xEA）期间额外 +20% 承伤加成！
+    if (this.state === 'guard_broken' || this.state === 'ki_exhausted') mult *= 1.2;
     if (opts?.isSkill && this.markedTimer > 0) {
       mult *= 1.15;
       this.markedTimer = 0;
@@ -930,27 +955,40 @@ export class Fighter {
     const guardable = opts?.guardable !== false && !isBackHit;
     const guarded = this.state === 'guard' && guardable;
     const chipRatio = opts?.chipRatio ?? 0.25;
+    let kiExhaustedTriggered = false;
 
-    // BT3 BtlHit_ApplyGuard result 5：防御挡招需支付少量 Token（不再完全零成本龟防！）
-    if (guarded) {
-      this.addKi(opts?.isHeavyOrSkill ? -10 : -4);
+    // BT3 BtlHit_ApplyGuard result 5：防御挡招支付 Token；若 Token 归零立即进气竭喘息态 (0xBE -> 0xEA)！
+    if (guarded && !this.sparking) {
+      const cost = opts?.guardKiCost ?? (opts?.isHeavyOrSkill ? 14 : 6);
+      this.addKi(-cost);
+      if (this.ki <= 0.1) {
+        this.ki = 0;
+        this.kiExhausted = true;
+        this.kiRecoverGoal = 110;
+        this.state = 'ki_exhausted';
+        this.stateTimer = 2.6;
+        kiExhaustedTriggered = true;
+      }
     }
 
     if (guarded && opts?.guardCrush) {
       // 破防！
-      const finalDmg = dmg * mult * 0.45;
-      this.hp = Math.max(0, this.hp - finalDmg);
+      const finalDmg = Math.min(Math.max(0, this.hp - 1), dmg * mult * 0.45);
+      this.hp = Math.max(1, this.hp - finalDmg);
       this.hitFlash = 1.0;
+      this.shakeTimer = 0.14;
       this.state = 'guard_broken';
       this.stateTimer = Math.max(1.15, stunSec);
       this.accumulateStockFromDamage(finalDmg);
-      if (this.hp <= 0) this.triggerKO(knockVel);
-      return { dealt: finalDmg, guarded: false, guardBroken: true, emptyKiDevolved: false, isBackHit };
+      return { dealt: finalDmg, guarded: false, guardBroken: true, emptyKiDevolved: false, isBackHit, kiExhaustedTriggered };
     }
 
-    const finalDmg = guarded ? dmg * mult * chipRatio : dmg * mult;
-    this.hp = Math.max(0, this.hp - finalDmg);
+    // BT3 flags = 0xC：防御削血绝不致死（最低保底 1 HP）！
+    const rawFinal = guarded ? dmg * mult * chipRatio : dmg * mult;
+    const finalDmg = guarded ? Math.min(Math.max(0, this.hp - 1), rawFinal) : rawFinal;
+    this.hp = Math.max(guarded ? 1 : 0, this.hp - finalDmg);
     this.hitFlash = guarded ? 0.35 : 1.0;
+    this.shakeTimer = guarded ? 0.06 : 0.11;
     if (!guarded) {
       this.lastHitFlashTrigger += 1;
     }
@@ -978,30 +1016,47 @@ export class Fighter {
         this.stateTimer = 0.25;
       }
       if (this.hp <= 0) this.triggerKO(knockVel);
-      return { dealt: finalDmg, guarded: false, guardBroken: false, emptyKiDevolved, isBackHit };
+      return { dealt: finalDmg, guarded: false, guardBroken: false, emptyKiDevolved, isBackHit, kiExhaustedTriggered };
     }
 
     if (!guarded) {
       const armored = this.hasSuperArmor(opts?.isHeavyOrSkill);
       if (!armored) {
-        if (knockVel) {
-          this.vel.copy(knockVel).multiplyScalar(stats.knockbackTakenMul);
+        // BT3 同反应连吃保护 & 不可覆盖吹飞/眩晕保护
+        const isLockedReact = this.state === 'knockback' || this.state === 'gut_stun';
+        const reactKey = opts?.reactKey ?? (opts?.gutStun ? 'gut' : opts?.isHeavyOrSkill ? 'heavy' : 'light');
+        if (!knockVel && !opts?.isSkill && this.state === 'hitstun' && this.lastReactKey === reactKey) {
+          this.lastReactCount += 1;
+        } else if (!knockVel && !opts?.isSkill) {
+          this.lastReactKey = reactKey;
+          this.lastReactCount = 1;
+        }
+        const forceBlowAway = !knockVel && !opts?.isSkill && this.lastReactCount >= 3 && reactKey !== 'light';
+        const effKnock =
+          knockVel ??
+          (forceBlowAway
+            ? new THREE.Vector3(-Math.sin(this.yaw) * 20, 6, -Math.cos(this.yaw) * 20)
+            : null);
+
+        if (effKnock) {
+          this.lastReactCount = 0;
+          this.vel.copy(effKnock).multiplyScalar(stats.knockbackTakenMul);
           this.state = 'knockback';
           this.groundBounceCount = 0;
           this.knockdownAsymSign = Math.random() < 0.5 ? 1 : -1;
-          // 面朝受力反方向（即朝向攻击者），配合双手双脚朝前向后高速倒飞！
-          if (Math.hypot(knockVel.x, knockVel.z) > 1.5) {
-            this.yaw = Math.atan2(-knockVel.x, -knockVel.z);
+          if (Math.hypot(effKnock.x, effKnock.z) > 1.5) {
+            this.yaw = Math.atan2(-effKnock.x, -effKnock.z);
           }
           this.stateTimer = Math.max(0.55, stunSec);
         } else if (
+          !isLockedReact &&
           this.state !== 'super_fire' &&
           this.state !== 'ult_fire' &&
           this.state !== 'transform' &&
           this.state !== 'rush_cinematic'
         ) {
-          this.state = 'hitstun';
-          this.stateTimer = stunSec;
+          this.state = opts?.gutStun ? 'gut_stun' : 'hitstun';
+          this.stateTimer = opts?.gutStun ? Math.max(0.72, stunSec) : stunSec;
         }
       }
       if (this.hp <= 0) {
@@ -1011,7 +1066,7 @@ export class Fighter {
       this.vel.addScaledVector(knockVel, 0.22);
     }
 
-    return { dealt: finalDmg, guarded, guardBroken: false, emptyKiDevolved, isBackHit };
+    return { dealt: finalDmg, guarded, guardBroken: false, emptyKiDevolved, isBackHit, kiExhaustedTriggered };
   }
 
   private triggerKO(knockVel: THREE.Vector3 | null): void {
@@ -1155,8 +1210,24 @@ export class Fighter {
     }
     this.zCounterWindow = Math.max(0, this.zCounterWindow - dt);
     this.guardPerfectTimer = Math.max(0, this.guardPerfectTimer - dt);
+    this.guardPerfectLockTimer = Math.max(0, this.guardPerfectLockTimer - dt);
     this.guardDeflectTimer = Math.max(0, this.guardDeflectTimer - dt);
     this.guardDeflectCooldown = Math.max(0, this.guardDeflectCooldown - dt);
+    this.shakeTimer = Math.max(0, this.shakeTimer - dt);
+    if (this.freezeDelay > 0) {
+      this.freezeDelay = Math.max(0, this.freezeDelay - dt);
+    } else if (this.freezeTimer > 0) {
+      this.freezeTimer = Math.max(0, this.freezeTimer - dt);
+    }
+    if (this.state === 'ki_exhausted') {
+      this.addKi(dt * 42);
+      if (this.ki >= this.kiRecoverGoal || this.stateTimer <= 0) {
+        this.kiExhausted = false;
+        this.ki = Math.max(this.ki, Math.min(this.maxKi, this.kiRecoverGoal * 0.85));
+        this.state = 'idle';
+        this.stateTimer = 0;
+      }
+    }
 
     if (this.autoDodgeTimer > 0) {
       this.autoDodgeTimer -= dt;
@@ -1218,9 +1289,11 @@ export class Fighter {
       }
     }
 
-    // 血条滞后尾迹
+    // 血条滞后尾迹（对齐 BT3 分段加速：缺口越大掉得越快！）
     if (this.hpTrail > this.hp) {
-      this.hpTrail = Math.max(this.hp, this.hpTrail - dt * 240);
+      const gap = this.hpTrail - this.hp;
+      const drainSpeed = gap > 220 ? 480 : gap > 110 ? 340 : 210;
+      this.hpTrail = Math.max(this.hp, this.hpTrail - dt * drainSpeed);
     } else {
       this.hpTrail = this.hp;
     }
@@ -1263,11 +1336,19 @@ export class Fighter {
       }
     }
 
-    // Sparking 爆气衰减（延长至 ~20s！）
+    // Sparking 爆气衰减（对齐 BT3 flag 0xBB：必杀/乱舞/变身/对波演出期间暂停衰减！）
+    const pauseSparkDrain =
+      this.state === 'super_charge' ||
+      this.state === 'super_fire' ||
+      this.state === 'ult_charge' ||
+      this.state === 'ult_fire' ||
+      this.state === 'rush_cinematic' ||
+      this.state === 'transform' ||
+      this.state === 'clash';
     if (this.sparking) {
       if (infiniteSparking) {
         this.sparkingGauge = 100;
-      } else {
+      } else if (!pauseSparkDrain) {
         this.sparkingGauge -= dt * 5.0 * stats.sparkingDrainMul;
         if (this.sparkingGauge <= 0) {
           this.sparking = false;
@@ -1510,10 +1591,31 @@ export class Fighter {
           oz = -0.08 + Math.sin(elapsed * 48) * 0.035;
           break;
         case 'hitstun':
+        case 'gut_stun':
         case 'guard_broken':
-          ox = (Math.random() - 0.5) * 0.065;
-          oz = -0.08;
+        case 'ki_exhausted': {
+          // BT3 确定性正交横摆受击震颤（奇偶步交替，绝不无规律抖碎！）
+          if (this.shakeTimer > 0) {
+            const odd = (Math.floor(this.shakeTimer * 48) & 1) ? 1 : -1;
+            ox = odd * 0.085;
+          }
+          if (this.state === 'gut_stun') {
+            rx = 0.28;
+            oz = -0.14;
+            oy -= 0.08;
+          } else if (this.state === 'ki_exhausted') {
+            rx = 0.22 + Math.sin(elapsed * 7) * 0.08;
+            oy -= 0.1 + Math.sin(elapsed * 7) * 0.04;
+          } else {
+            oz = -0.08;
+          }
           break;
+        }
+        case 'roll_recovery': {
+          rx = elapsed * 20;
+          oy = 0.18;
+          break;
+        }
         case 'knockback': {
           // 抛物线物理后仰倒飞：依据垂直速度动态俯仰（平滑过渡，绝不立正转圈！）
           const hSpd = Math.max(4, Math.hypot(this.vel.x, this.vel.z));

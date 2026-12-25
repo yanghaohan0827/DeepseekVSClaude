@@ -126,9 +126,40 @@ export class SparkingEngine {
   private roundTimer = 180;
   private winner: FighterId | null = null;
 
-  // 打击感系统
+  // 打击感系统（4 槽并发 dt 驱动震屏队列，对齐 BT3 btl_cam.c CamShake_Add/Tick/Calc）
   private hitstop = 0;
-  private shakeIntensity = 0;
+  private shakeSlots: Array<{ strength: number; remaining: number; total: number }> = [];
+  private get shakeIntensity(): number {
+    let best = 0;
+    for (const s of this.shakeSlots) {
+      const val = s.total > 0 ? s.strength * (s.remaining / s.total) : 0;
+      if (val > best) best = val;
+    }
+    return best;
+  }
+  private set shakeIntensity(v: number) {
+    if (v <= 0.01) {
+      this.shakeSlots = [];
+      return;
+    }
+    const dur = THREE.MathUtils.clamp(0.18 + v * 0.24, 0.16, 0.52);
+    if (this.shakeSlots.length < 4) {
+      this.shakeSlots.push({ strength: v, remaining: dur, total: dur });
+    } else {
+      let repIdx = 0;
+      let repScore = Infinity;
+      for (let i = 0; i < this.shakeSlots.length; i++) {
+        const sc = this.shakeSlots[i].strength * this.shakeSlots[i].remaining;
+        if (sc < repScore) {
+          repScore = sc;
+          repIdx = i;
+        }
+      }
+      this.shakeSlots[repIdx] = { strength: v, remaining: dur, total: dur };
+    }
+  }
+  private lastFrameDt = 0.016;
+  private camSideBias = 1.9;
   private skyDarkenTarget = 0;
   private skyTintHex = '#ff7a2b';
   private camPos = new THREE.Vector3(0, 4, 18);
@@ -183,13 +214,22 @@ export class SparkingEngine {
     }
   })();
   private suspendKeys = false;
-  // 140ms 输入缓冲队列：在硬直/动作末段提前按下的指令不会丢失，收招瞬间无缝衔接！
-  private inputBuffer: {
-    kind: 'attack' | 'skill' | 'guard' | 'transform';
-    skillSlot?: SkillSlot;
-    transformAction?: 'next' | 'skip' | 'revert' | 'revert_all';
-    expiresAt: number;
-  } | null = null;
+  // 多槽 160ms 输入缓冲队列：覆盖攻/防/冲/气弹/技能/变身，仅在真正可执行动作时弹出（修复 guard 死分支与吞键！）
+  private inputBuffers: Record<
+    'attack' | 'guard' | 'dash' | 'blast' | 'skill' | 'transform',
+    {
+      expiresAt: number;
+      skillSlot?: SkillSlot;
+      transformAction?: 'next' | 'skip' | 'revert' | 'revert_all';
+    } | null
+  > = {
+    attack: null,
+    guard: null,
+    dash: null,
+    blast: null,
+    skill: null,
+    transform: null,
+  };
 
   // 经典 Beam Clash / 大球对拼 / Speed Impact 冲撞高速连打状态
   private clashActive = false;
@@ -199,8 +239,15 @@ export class SparkingEngine {
   private clashMashCount = 0;
   private clashCooldown = 0;
   private clashFlurryTimer = 0;
+  private clashElapsed = 0;
   private clashPlayerBallIdx = -1;
   private clashEnemyBallIdx = -1;
+  private clashPlayerPower = 1.0;
+  private clashEnemyPower = 1.0;
+  private clashPlayerMashEff = 1.0;
+  private clashEnemyMashEff = 1.0;
+  private clashPlayerDmg = 180;
+  private clashEnemyDmg = 180;
   private playerBeam: ActiveBeam | null = null;
   private enemyBeam: ActiveBeam | null = null;
 
@@ -1223,33 +1270,61 @@ export class SparkingEngine {
     const guardHeld = rawGuardHeld && !chargeHeld;
     const attackHeld = (this.keys.has(kb.light) || this.virtualHolds.attack) && !chargeHeld && !guardHeld;
 
-    // 140ms 输入缓冲：收集玩家提前按下的指令，收招瞬间自动衔接！
+    // 多槽 160ms 输入缓冲：收集玩家提前按下的指令，真正可执行瞬间才消费弹出！
     const bufNow = performance.now();
-    const bufMs = 140;
+    const bufMs = 160;
     if (this.queued.skillSlot) {
-      this.inputBuffer = { kind: 'skill', skillSlot: this.queued.skillSlot, expiresAt: bufNow + bufMs };
-    } else if (this.queued.attack) {
-      this.inputBuffer = { kind: 'attack', expiresAt: bufNow + bufMs };
-    } else if (this.queued.guardPressed) {
-      this.inputBuffer = { kind: 'guard', expiresAt: bufNow + bufMs };
-    } else if (this.queued.transformAction) {
-      this.inputBuffer = { kind: 'transform', transformAction: this.queued.transformAction, expiresAt: bufNow + bufMs };
+      this.inputBuffers.skill = { skillSlot: this.queued.skillSlot, expiresAt: bufNow + bufMs };
+    }
+    if (this.queued.attack) {
+      this.inputBuffers.attack = { expiresAt: bufNow + bufMs };
+    }
+    if (this.queued.guardPressed) {
+      this.inputBuffers.guard = { expiresAt: bufNow + bufMs };
+    }
+    if (this.queued.dashPressed) {
+      this.inputBuffers.dash = { expiresAt: bufNow + bufMs };
+    }
+    if (this.queued.blastPressed) {
+      this.inputBuffers.blast = { expiresAt: bufNow + bufMs };
+    }
+    if (this.queued.transformAction) {
+      this.inputBuffers.transform = { transformAction: this.queued.transformAction, expiresAt: bufNow + bufMs };
     }
 
-    // 若玩家处于可立即出招状态且存在未过期缓冲，自动补发
-    if (this.fighters && this.phase === 'fight' && !this.player.isBusyLocked() && this.inputBuffer && this.inputBuffer.expiresAt >= bufNow) {
-      if (this.inputBuffer.kind === 'skill' && this.inputBuffer.skillSlot && !this.queued.skillSlot) {
-        this.queued.skillSlot = this.inputBuffer.skillSlot;
-        this.inputBuffer = null;
-      } else if (this.inputBuffer.kind === 'attack' && !this.queued.attack && this.player.state === 'idle') {
-        this.queued.attack = true;
-        this.inputBuffer = null;
-      } else if (this.inputBuffer.kind === 'transform' && this.inputBuffer.transformAction && !this.queued.transformAction && this.player.state === 'idle') {
-        this.queued.transformAction = this.inputBuffer.transformAction;
-        this.inputBuffer = null;
+    // 过期清理
+    for (const key of ['attack', 'guard', 'dash', 'blast', 'skill', 'transform'] as const) {
+      const b = this.inputBuffers[key];
+      if (b && b.expiresAt < bufNow) this.inputBuffers[key] = null;
+    }
+
+    if (this.fighters && this.phase === 'fight') {
+      const pf = this.player;
+      const idleFree = !pf.isBusyLocked() && pf.state === 'idle';
+      if (this.inputBuffers.guard && !this.queued.guardPressed && (idleFree || pf.state === 'guard' || pf.state === 'hitstun' || pf.state === 'knockback' || pf.state === 'knockdown')) {
+        this.queued.guardPressed = true;
+        this.inputBuffers.guard = null;
       }
-    } else if (this.inputBuffer && this.inputBuffer.expiresAt < bufNow) {
-      this.inputBuffer = null;
+      if (this.inputBuffers.dash && !this.queued.dashPressed && (idleFree || pf.state === 'move' || pf.state === 'attack' || pf.state === 'heavy_attack' || pf.state === 'knockback' || pf.state === 'knockdown')) {
+        this.queued.dashPressed = true;
+        this.inputBuffers.dash = null;
+      }
+      if (this.inputBuffers.skill && !this.queued.skillSlot && (!pf.isBusyLocked() || (pf.state === 'guard' && pf.isClaude))) {
+        this.queued.skillSlot = this.inputBuffers.skill.skillSlot ?? null;
+        this.inputBuffers.skill = null;
+      }
+      if (this.inputBuffers.attack && !this.queued.attack && idleFree && pf.attackCooldown <= 0) {
+        this.queued.attack = true;
+        this.inputBuffers.attack = null;
+      }
+      if (this.inputBuffers.blast && !this.queued.blastPressed && idleFree && pf.blastCooldown <= 0) {
+        this.queued.blastPressed = true;
+        this.inputBuffers.blast = null;
+      }
+      if (this.inputBuffers.transform && !this.queued.transformAction && idleFree) {
+        this.queued.transformAction = this.inputBuffers.transform.transformAction ?? null;
+        this.inputBuffers.transform = null;
+      }
     }
 
     const inp: FighterInput = {
@@ -1306,7 +1381,7 @@ export class SparkingEngine {
     for (let i = this.scheduledEvents.length - 1; i >= 0; i--) {
       const ev = this.scheduledEvents[i];
       const owner = this.fighters?.[ev.ownerId];
-      if (owner && owner.state === 'time_stopped') continue;
+      if (owner && (owner.state === 'time_stopped' || (owner.freezeTimer > 0 && owner.freezeDelay <= 0))) continue;
       ev.delay -= dt;
       if (ev.delay <= 0) {
         this.scheduledEvents.splice(i, 1);
@@ -1318,14 +1393,18 @@ export class SparkingEngine {
   }
 
   private registerClashMash(): void {
+    // 前 0.35s 开场特写期不吃连打（对齐 BT3 btl_clash.c）
+    if (this.clashElapsed < 0.35) return;
     this.clashMashCount += 1;
-    const eff = this.playerBeam?.mashEfficiency ?? 1.0;
-    // 高变身档位在对波/拼拳中拥有明显推力优势（每阶 +22%）
+    const eff = this.clashPlayerMashEff;
     const pTierMul = 1 + this.player.getFormTier() * 0.22;
     const eTierMul = 1 + this.enemy.getFormTier() * 0.22;
     const formAdv = THREE.MathUtils.clamp(pTierMul / eTierMul, 0.65, 1.65);
-    const pow = (this.playerBeam?.clashPower ?? 1.0) / Math.max(0.5, this.enemyBeam?.clashPower ?? 1.0);
-    this.clashProgress = Math.min(0.98, this.clashProgress + 0.068 * eff * pow * formAdv);
+    const pow = this.clashPlayerPower / Math.max(0.5, this.clashEnemyPower);
+    // BT3 非线性阻尼位移：接近极端时越难一秒推死
+    const lead = (this.clashProgress - 0.5) * 2;
+    const damp = Math.max(0.35, 1 - Math.abs(lead) * 0.55);
+    this.clashProgress = Math.min(0.98, this.clashProgress + 0.056 * eff * pow * formAdv * damp);
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
     this.sound.playHit(false);
     this.effects.setSpeedLines(0.9, this.player.getThemeColors().core);
@@ -1352,15 +1431,16 @@ export class SparkingEngine {
   };
 
   private step(dt: number, bgmDt = dt): void {
+    this.lastFrameDt = bgmDt;
     if (this.paused && this.phase !== 'menu') {
       return;
     }
 
-    // 顿帧 Hitstop
+    // 顿帧 Hitstop：仅短停逻辑，粒子特效以 0.65x 继续流动避免发卡（对齐 BT3 表现）
     if (this.hitstop > 0) {
       this.hitstop -= dt;
       this.updateCamera(dt);
-      this.effects.update(dt * 0.15, this.elapsed);
+      this.effects.update(dt * 0.65, this.elapsed);
       return;
     }
 
@@ -1605,7 +1685,7 @@ export class SparkingEngine {
     }
 
     this.hudTimer += dt;
-    if (this.hudTimer >= 0.05) {
+    if (this.hudTimer >= 0.016) {
       this.hudTimer = 0;
       this.emitHud();
     }
@@ -1852,14 +1932,17 @@ export class SparkingEngine {
       this.sound.stopCharge();
     }
 
-    // 时停冻结：完全定身
-    if (self.state === 'time_stopped') {
+    // 时停冻结或 BT3 逐角色独立冻帧（变身冻对手 / 防反独立帧差）
+    if (self.state === 'time_stopped' || (self.freezeTimer > 0 && self.freezeDelay <= 0)) {
       return;
     }
 
-    // 按下防御键 U 瞬间开启 200ms 极限反弹气功弹窗口（不受常规冷却限制）
+    // 按下防御键 U 瞬间开启严格 130ms 极限反弹窗（BT3 防连按惩罚：误按进入 360ms 锁死冷却！）
     if (inp.guardPressed && self.state !== 'ko' && self.state !== 'clash') {
-      self.guardPerfectTimer = 0.20;
+      if (self.guardPerfectLockTimer <= 0) {
+        self.guardPerfectTimer = 0.13;
+        self.guardPerfectLockTimer = 0.36;
+      }
     }
 
     // 持续 3D 跨高度肉体突进追击（解决"突进技能只能突进很短一段时间"）
@@ -1898,19 +1981,19 @@ export class SparkingEngine {
       return;
     }
 
-    // Z-Counter 瞬移反击（受击瞬间或防御前摇按 U！）
+    // Z-Counter 瞬移反击（BT3 收紧窗口与气耗：仅在受击硬直刚发生/前半段或 Z 窗有效，耗 45 Token！）
     if (
       inp.guardPressed &&
-      (self.state === 'hitstun' || self.state === 'knockback' || self.zCounterWindow > 0) &&
+      (self.zCounterWindow > 0 || (self.state === 'hitstun' && self.stateTimer >= 0.14) || (self.state === 'knockback' && self.stateTimer >= 0.42)) &&
       self.vanishCooldown <= 0 &&
       self.state !== 'ko' &&
       self.state !== 'clash'
     ) {
-      const baseCost = self.getFormDef()?.basics.defense.zCounter.kiCost ?? 25;
+      const baseCost = Math.max(45, self.getFormDef()?.basics.defense.zCounter.kiCost ?? 45);
       const cost = self.formId === 'haiku' ? Math.round(baseCost * 0.8) : baseCost;
       if (self.ki >= cost || self.sparking) {
         if (!self.sparking) self.addKi(-cost);
-        else self.sparkingGauge = Math.max(0, self.sparkingGauge - 4);
+        else self.sparkingGauge = Math.max(0, self.sparkingGauge - 9);
         if (isPlayer) this.sound.stopCharge();
         this.performVanish(self, foe);
         self.zCounterChain += 1;
@@ -2015,12 +2098,40 @@ export class SparkingEngine {
         self.state = 'getup';
         self.stateTimer = 0.42;
         self.invulnTimer = Math.max(self.invulnTimer, 0.46);
-      } else if (self.stateTimer <= 0) {
+      } else if (self.state === 'roll_recovery' && self.stateTimer <= 0) {
+        self.state = 'idle';
+      } else if (self.stateTimer <= 0 && self.state !== 'ki_exhausted') {
         self.state = 'idle';
       }
-      // BT3 受击/倒地/破防狂按加速挣脱（每次按键缩短 0.08s ≈ 3~5 帧！）
+      // BT3 倒地 4 向翻滚受身（0xE2~0xE5）：倒地中按方向+按键立即带无敌翻滚起身躲压制！
       if (
-        (self.state === 'hitstun' || self.state === 'knockdown' || self.state === 'guard_broken') &&
+        self.state === 'knockdown' &&
+        (Math.abs(inp.moveForward) > 0.25 || Math.abs(inp.moveRight) > 0.25) &&
+        (inp.attackPressed || inp.dashPressed || inp.guardPressed)
+      ) {
+        const toFoe = foe.pos.clone().sub(self.pos).setY(0);
+        if (toFoe.lengthSq() < 0.01) toFoe.set(0, 0, 1);
+        else toFoe.normalize();
+        const rightV = new THREE.Vector3(-toFoe.z, 0, toFoe.x);
+        const rollDir = toFoe.clone().multiplyScalar(inp.moveForward).addScaledVector(rightV, inp.moveRight).normalize();
+        self.state = 'roll_recovery';
+        self.stateTimer = 0.28;
+        self.invulnTimer = Math.max(self.invulnTimer, 0.3);
+        self.vel.copy(rollDir.multiplyScalar(18));
+        this.sound.playVanish();
+        this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, colors.outer, 0.2);
+      }
+      // BT3 气竭喘息硬直 (0xEA)：连打按键 ×4 加速回气解锁！
+      if (
+        self.state === 'ki_exhausted' &&
+        (inp.attackPressed || inp.blastPressed || inp.guardPressed || inp.dashPressed)
+      ) {
+        self.addKi(28);
+        self.stateTimer = Math.max(0, self.stateTimer - 0.12);
+      }
+      // BT3 受击/倒地/破防/腹击狂按加速挣脱（每次按键缩短 0.08s ≈ 3~5 帧！）
+      if (
+        (self.state === 'hitstun' || self.state === 'gut_stun' || self.state === 'knockdown' || self.state === 'guard_broken') &&
         (inp.attackPressed || inp.blastPressed || inp.guardPressed || inp.dashPressed)
       ) {
         self.stateTimer = Math.max(0, self.stateTimer - 0.08);
@@ -2204,14 +2315,16 @@ export class SparkingEngine {
         return;
       }
 
-      // 续接下一段 J（每 5 段必收招打飞并进入明确冷却，杜绝两套普攻无限连死！）
-      const hitInString = self.comboStep > 0 && self.comboStep % 5 === 0;
-      if (inp.attackPressed && !hitInString && self.stateTimer < 0.16) {
+      // 续接下一段 J（命中确认放宽取消窗 0.18s，挥空收紧 0.10s；Sparking 允许突破 5 段延至 8 段！）
+      const maxStr = self.sparking ? 8 : 5;
+      const hitInString = self.comboStep > 0 && self.comboStep % maxStr === 0;
+      const cancelWin = self.attackHasHit ? 0.18 : 0.1;
+      if (inp.attackPressed && !hitInString && self.stateTimer < cancelWin) {
         this.startAttack(self, foe);
       } else if (self.stateTimer <= 0) {
         if (hitInString) {
           self.comboStep = 0;
-          self.attackCooldown = self.sparking ? 0.52 : 0.72;
+          self.attackCooldown = self.sparking ? 0.42 : 0.72;
         } else {
           self.attackCooldown = Math.max(self.attackCooldown, 0.22);
         }
@@ -2231,7 +2344,11 @@ export class SparkingEngine {
           this.resolveHeavyHit(self, foe);
         }
       }
-      // 重击命中后同样支持耗气冲刺取消（Dash Cancel）！
+      // 重击命中后同样支持耗气冲刺取消（Dash Cancel）与直接取消进必杀技（BT3 QueueComboFinish）！
+      if (self.attackHasHit && inp.skillSlotPressed) {
+        if (self.isClaude && tryCastClaudeSkill(self, foe, inp.skillSlotPressed, this.createSkillHost())) return;
+        if (self.isDeepSeek && tryCastDeepSeekSkill(self, foe, inp.skillSlotPressed, this.createSkillHost())) return;
+      }
       if (self.attackHasHit && inp.dashPressed && this.tryDashCancel(self, foe, inp)) {
         return;
       }
@@ -2293,7 +2410,7 @@ export class SparkingEngine {
           this.lightChargeFired = true;
           this.lightDownAt = 0;
         }
-        this.startDashSmashRelease(self, foe, holdMs, autoImpact);
+        this.startDashSmashRelease(self, foe, holdMs, autoImpact, inp.moveForward);
         return;
       }
       this.applyPhysics(self, dt);
@@ -2336,7 +2453,7 @@ export class SparkingEngine {
         self.lightChargeTime = 0;
         this.lightChargeFired = true;
         this.lightDownAt = 0;
-        this.startChargedLightSmash(self, foe, holdMs);
+        this.startChargedLightSmash(self, foe, holdMs, inp.moveForward);
         return;
       }
       this.applyPhysics(self, dt);
@@ -2346,7 +2463,7 @@ export class SparkingEngine {
       self.lightCharging = false;
       self.lightChargeTime = 0;
       if (holdMs >= 200) {
-        this.startChargedLightSmash(self, foe, holdMs);
+        this.startChargedLightSmash(self, foe, holdMs, inp.moveForward);
         return;
       }
       // 极短蓄力松手：干脆补出轻攻击，绝不吞按键！
@@ -2540,26 +2657,33 @@ export class SparkingEngine {
         self.rockTimer = 0.11;
       }
       if (!self.sparking && self.ki >= self.maxKi - 1) {
-        // 满 Token 冲入 Sparking! 临界霸体态视觉光环脉冲！
-        self.sparkChargeRingTimer -= chargeDt;
-        if (self.sparkChargeRingTimer <= 0) {
-          self.sparkChargeRingTimer = 0.16;
-          this.effects.spawnShockwaveRing(self.chestPos, '#ffdf6b', 0.42, 26, 0.22, true);
-        }
-        self.sparkingChargeHold += chargeDt;
-        if (self.sparkingChargeHold >= 1.0) {
+        // BT3 进入 Sparking! 必须持有至少 1 颗算力/饭团（练习无限豁免）！
+        const canSpark = infTok || infSp || self.blastStock >= 1;
+        if (!canSpark) {
           self.sparkingChargeHold = 0;
           self.sparkChargeRingTimer = 0;
-          self.sparking = true;
-          self.sparkingGauge = 100;
-          if (isPlayer) this.sound.stopCharge();
-          this.sound.playSparkingBurst();
-          this.effects.spawnShockwaveRing(self.pos, colors.outer, 0.8, 36, 0.5);
-          this.effects.spawnShockwaveRing(self.chestPos, colors.core, 0.8, 28, 0.4, true);
-          this.effects.setSpeedLines(1.0, colors.core);
-          this.callbacks.onFlash(colors.core, 0.5);
-          this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
-          this.showBanner('SPARKING!', '', colors.outer, 1.05);
+        } else {
+          self.sparkChargeRingTimer -= chargeDt;
+          if (self.sparkChargeRingTimer <= 0) {
+            self.sparkChargeRingTimer = 0.16;
+            this.effects.spawnShockwaveRing(self.chestPos, '#ffdf6b', 0.42, 26, 0.22, true);
+          }
+          self.sparkingChargeHold += chargeDt;
+          if (self.sparkingChargeHold >= 1.0) {
+            self.sparkingChargeHold = 0;
+            self.sparkChargeRingTimer = 0;
+            if (!infTok && !infSp) self.spendBlastStock(1);
+            self.sparking = true;
+            self.sparkingGauge = 100;
+            if (isPlayer) this.sound.stopCharge();
+            this.sound.playSparkingBurst();
+            this.effects.spawnShockwaveRing(self.pos, colors.outer, 0.8, 36, 0.5);
+            this.effects.spawnShockwaveRing(self.chestPos, colors.core, 0.8, 28, 0.4, true);
+            this.effects.setSpeedLines(1.0, colors.core);
+            this.callbacks.onFlash(colors.core, 0.5);
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
+            this.showBanner('SPARKING!', '', colors.outer, 1.05);
+          }
         }
       } else {
         self.sparkingChargeHold = 0;
@@ -2657,43 +2781,48 @@ export class SparkingEngine {
     this.applyPhysics(self, dt);
   }
 
-  /** 长按普通攻击 J 蓄力重击（真实秒数 0.15~1.02s 线性增伤增距，≥1.02s 满蓄破防碎盾；干脆前冲不僵硬！） */
-  private startChargedLightSmash(self: Fighter, foe: Fighter, holdMs: number): void {
+  /** 长按普通攻击 J 蓄力重击（支持方向派生 Up_K 挑飞 / Down_K 下砸；BT3 Just-Frame 满蓄突进+无敌！） */
+  private startChargedLightSmash(self: Fighter, foe: Fighter, holdMs: number, moveForward = 0): void {
     const ratio = Math.min(1, Math.max(0, (holdMs - 150) / 870));
     const stats = self.getEffectiveStats();
     self.state = 'heavy_attack';
     self.isHyperDashing = false;
     self.isBurstSmash = false;
-    self.activeDerivation = holdMs >= 520 ? 'K_hold' : 'K_tap';
+    // 打通玩家主动 Up_K（浮空挑飞）与 Down_K（下砸弹地）！
+    if (moveForward > 0.35) self.activeDerivation = 'Up_K';
+    else if (moveForward < -0.35) self.activeDerivation = 'Down_K';
+    else self.activeDerivation = holdMs >= 520 ? 'K_hold' : 'K_tap';
     self.activeDerivationHoldRatio = ratio;
     self.activeDerivationDamage = (40 + ratio * 38) * stats.attackMul;
     self.stateTimer = 0.32;
     self.attackHasHit = false;
-    // 出招期间同样保持霸体！
     self.superArmorTimer = Math.max(self.superArmorTimer, 0.34);
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
 
-    const isFull = holdMs >= 850;
-    // BT3 BtlAct_SmashChargeHandler (flag 0x84)：满蓄释放赋予短暂高速扑脸突进与无敌帧！
-    if (isFull) {
+    // BT3 BtlAct_SmashChargeHandler (flag 0x84)：仅刚满蓄的黄金窗口（820~1040ms）松手触发 Just-Frame 爆发突进与无敌！
+    const isJustFull = holdMs >= 820 && holdMs <= 1040;
+    if (isJustFull) {
       self.dashLungeTimer = 0.14;
       self.invulnTimer = Math.max(self.invulnTimer, 0.14);
       self.vel.copy(self.forward.multiplyScalar(32));
     } else {
       self.vel.copy(self.forward.multiplyScalar(11));
     }
-    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, isFull ? '#ffdf6b' : self.getThemeColors().core, 0.24);
+    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, isJustFull ? '#ffdf6b' : self.getThemeColors().core, 0.24);
+    this.sound.playWhoosh(true, self === this.player ? -0.2 : 0.2, 1);
     this.sound.playDash();
   }
 
-  /** BT3 BtlAct_DashSmashHandler 挥拳释放：按实际蓄力比例结算伤害与破防，撞身自动刹停轰飞！ */
-  private startDashSmashRelease(self: Fighter, foe: Fighter, holdMs: number, autoImpact: boolean): void {
+  /** BT3 BtlAct_DashSmashHandler 挥拳释放：支持方向派生与撞身刹停！ */
+  private startDashSmashRelease(self: Fighter, foe: Fighter, holdMs: number, autoImpact: boolean, moveForward = 0): void {
     const ratio = Math.min(1, Math.max(0, (holdMs - 150) / 700));
     const isFull = holdMs >= 850;
     const stats = self.getEffectiveStats();
     self.state = 'heavy_attack';
     self.isBurstSmash = false;
-    self.activeDerivation = isFull ? 'K_hold' : 'Dash_K';
+    if (moveForward > 0.35) self.activeDerivation = 'Up_K';
+    else if (moveForward < -0.35) self.activeDerivation = 'Down_K';
+    else self.activeDerivation = isFull ? 'K_hold' : 'Dash_K';
     self.activeDerivationHoldRatio = ratio;
     self.activeDerivationDamage = (42 + ratio * 38) * stats.attackMul;
     self.stateTimer = 0.34;
@@ -2702,17 +2831,16 @@ export class SparkingEngine {
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
 
     if (autoImpact) {
-      // 撞身命中瞬间刹停并立即判定命中，干净利落零拖泥带水！
       self.vel.multiplyScalar(0.15);
       self.attackHasHit = true;
       this.resolveHeavyHit(self, foe);
     } else {
-      // 空中松手挥拳：保留强冲刺惯性（BT3 风格继续冲一段直到命中刹停！）
       self.dashLungeTimer = isFull ? 0.16 : 0.1;
       self.vel.copy(self.forward.multiplyScalar(self.isHyperDashing ? 34 : 28));
     }
     self.isHyperDashing = false;
     this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, isFull ? '#ffdf6b' : self.getThemeColors().outer, 0.28);
+    this.sound.playWhoosh(true, self === this.player ? -0.2 : 0.2, 1);
     this.sound.playDash();
   }
 
@@ -2747,10 +2875,23 @@ export class SparkingEngine {
         return;
       }
 
-      // 首击防住且非破防 -> 中断
+      // 首击防住且非破防 -> BT3 BtlHit_CheckRush：攻击者弹开，防御方硬扣 100 Token（归零进气竭喘息 0xEA！）
       if (foe.state === 'guard' && !rush.guardCrush) {
         this.sound.playGuard();
         this.effects.spawnShockwaveRing(foe.chestPos, '#fff5cc', 0.5, 18, 0.25, true);
+        if (!foe.sparking) {
+          foe.addKi(-100);
+          if (foe.ki <= 0.1) {
+            foe.ki = 0;
+            foe.kiExhausted = true;
+            foe.kiRecoverGoal = 110;
+            foe.state = 'ki_exhausted';
+            foe.stateTimer = 2.4;
+            this.triggerGuardBreakFx(foe.chestPos, '#9beaff');
+            this.showBanner('EXHAUSTED!', `${foe.profile.name} Token 耗尽气竭`, '#ff8855', 1.0);
+          }
+        }
+        foe.vel.addScaledVector(self.forward, 12);
         self.state = 'skill_cast';
         self.stateTimer = rush.recoverySec;
         return;
@@ -2758,12 +2899,20 @@ export class SparkingEngine {
 
       // 破防分支（如终章重锤）：触发玻璃破碎特效！
       if (foe.state === 'guard' && rush.guardCrush) {
-        const res = foe.takeDamage(45, 1.15, null, { guardCrush: true, isHeavyOrSkill: true, isSkill: true });
+        const res = foe.takeDamage(45, 1.15, null, { guardCrush: true, isHeavyOrSkill: true, isSkill: true, attackerYaw: self.yaw });
         self.registerHitDealt(res.dealt, 'skill');
         this.triggerGuardBreakFx(foe.chestPos, rush.colorOuter);
         self.state = 'skill_cast';
         self.stateTimer = 0.35;
         return;
+      }
+
+      // BT3 BtlAct_SuperRushSequenceHandler：命中进演出才扣除剩余 50% 气耗！
+      if (rush.pendingSparkCost && rush.pendingSparkCost > 0 && self.sparking) {
+        self.sparkingGauge = Math.max(0, self.sparkingGauge - rush.pendingSparkCost);
+        if (self.sparkingGauge <= 0) self.sparking = false;
+      } else if (rush.pendingKiCost && rush.pendingKiCost > 0) {
+        self.addKi(-rush.pendingKiCost);
       }
 
       // 多段瞬移乱舞连打！
@@ -2775,6 +2924,7 @@ export class SparkingEngine {
       self.state = 'rush_cinematic';
       self.stateTimer = rushDur;
       self.invulnTimer = Math.max(self.invulnTimer, rushDur);
+      foe.invulnTimer = 0;
 
       for (let h = 0; h < totalHits - 1; h++) {
         this.schedule(h * stepDt, self.profile.id, () => {
@@ -2886,6 +3036,7 @@ export class SparkingEngine {
     } else {
       self.vel.copy(self.forward.multiplyScalar(9));
     }
+    this.sound.playWhoosh(self.comboStep === 5, self === this.player ? -0.18 : 0.18, 0.9);
   }
 
   private startHeavyDerivation(self: Fighter, foe: Fighter, trigger: DerivationTrigger, holdRatio: number): void {
@@ -3085,9 +3236,23 @@ export class SparkingEngine {
       chipRatio: hit.chipRatio,
       isHeavyOrSkill: hit.isHeavy,
       attackerYaw: hit.attackerYaw,
+      gutStun: !hit.knock && hit.isHeavy && !hit.guardCrush,
+      reactKey: hit.trigger,
     });
-    self.registerHitDealt(res.dealt, 'melee');
-    if (hit.isPlayer) this.statDamageDealt += res.dealt;
+    // 修复 Bug：防御格挡绝不计入连击数、押韵层数与伤害衰减！
+    if (!res.guarded) {
+      self.registerHitDealt(res.dealt, 'melee');
+      if (hit.isPlayer) this.statDamageDealt += res.dealt;
+    } else {
+      // 逐角色独立冻帧：防御反击帧优势（对齐 BT3 BtlHit_ApplyGuard result 7/8）
+      self.freezeDelay = 0.025;
+      self.freezeTimer = Math.max(self.freezeTimer, 0.04);
+      foe.freezeTimer = Math.max(foe.freezeTimer, 0.06);
+      if (res.kiExhaustedTriggered) {
+        this.triggerGuardBreakFx(foe.chestPos, '#9beaff');
+        this.showBanner('EXHAUSTED!', `${foe.profile.name} Token 耗尽气竭`, '#ff8855', 1.0);
+      }
+    }
 
     if (!res.guarded) {
       if (!hit.isHeavy) {
@@ -3365,6 +3530,13 @@ export class SparkingEngine {
   private fireKiBlast(self: Fighter, foe: Fighter, inp: FighterInput): void {
     const formDef = self.getFormDef();
     const colors = self.getThemeColors();
+    // BT3 BlastLimit：严格限制同屏在场普通/蓄力气弹上限（常态 3 发，Sparking 5 发）
+    const activeOwnBlasts = this.effects.projectiles.filter(
+      (pr) => pr.owner === self.profile.id && !pr.isSkill && !pr.isEnergyBall && !pr.deflected
+    ).length;
+    const blastLimit = self.sparking ? 5 : 3;
+    if (activeOwnBlasts >= blastLimit) return;
+
     // 严格封顶 1.2s（1200ms），避免无限长按无上限！
     const clampedHold = Math.min(1200, Math.max(0, inp.blastHoldMs));
     const isCharged = clampedHold >= 420;
@@ -3521,11 +3693,14 @@ export class SparkingEngine {
       if (f.state === 'knockback') {
         const heavySlam = prevVy < -22;
         if (prevVy < -14 && f.groundBounceCount < 1) {
-          // 现实单次阻尼回弹：砸地弹起一小段再滑停倒地！
+          // 现实单次阻尼回弹 + BT3 砸地伤害（未受身时触发 25 伤！）
           f.groundBounceCount += 1;
           f.vel.y = Math.min(12.5, -prevVy * 0.34);
           f.vel.x *= 0.66;
           f.vel.z *= 0.66;
+          if (heavySlam) {
+            f.takeDamage(25, 0.55, null, { guardable: false, noStockGain: true });
+          }
           this.effects.spawnShockwaveRing(
             new THREE.Vector3(f.pos.x, newGroundY + 0.14, f.pos.z),
             heavySlam ? '#ffd796' : '#ffe8ba',
@@ -3620,7 +3795,7 @@ export class SparkingEngine {
       }
     }
 
-    // 竞技场半径边界反弹
+    // 竞技场半径边界反弹（BT3 0xE8 wall_splat：击飞撞边沿回弹中心并加短暂受击僵直，方便追击！）
     const maxR = this.arena.radius - 1.5;
     const horizDist = Math.hypot(f.pos.x, f.pos.z);
     if (horizDist > maxR) {
@@ -3632,8 +3807,11 @@ export class SparkingEngine {
         const nz = f.pos.z / maxR;
         const dot = f.vel.x * nx + f.vel.z * nz;
         if (dot > 0) {
-          f.vel.x -= 1.6 * dot * nx;
-          f.vel.z -= 1.6 * dot * nz;
+          f.vel.x = -nx * Math.max(12, Math.abs(dot) * 0.72);
+          f.vel.z = -nz * Math.max(12, Math.abs(dot) * 0.72);
+          f.stateTimer = Math.max(f.stateTimer, 0.45);
+          this.effects.spawnShockwaveRing(f.chestPos, '#bde9ff', 0.45, 22, 0.28, true);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.34);
         }
       }
     }
@@ -3929,12 +4107,12 @@ export class SparkingEngine {
     }
   }
 
-  /** 检查双方是否同时高速冲刺 / 爆气冲刺 / 肉身突进技能正面相撞 => 触发高速连打！ */
+  /** 检查双方是否同时高速冲刺 / 冲刺蓄拳 / 肉身突进技能正面相撞 => 区分必杀拼拳与轻冲对撞！ */
   private checkRushClash(p: Fighter, e: Fighter): boolean {
     if (this.clashActive || this.clashCooldown > 0) return false;
-    const isChargingRush = (f: Fighter) =>
-      Boolean(f.activeRush) || (f.state === 'dash' && f.vel.length() > 26);
-    if (!isChargingRush(p) || !isChargingRush(e)) return false;
+    const isStrongRush = (f: Fighter) =>
+      Boolean(f.activeRush) || f.dashSmashCharging || (f.state === 'dash' && f.isHyperDashing && f.vel.length() > 28);
+    if (!isStrongRush(p) || !isStrongRush(e)) return false;
 
     const toE = e.chestPos.clone().sub(p.chestPos);
     const dist = toE.length();
@@ -3942,8 +4120,8 @@ export class SparkingEngine {
     const dirPE = toE.divideScalar(dist);
     const pDir = p.vel.lengthSq() > 1 ? p.vel.clone().normalize() : p.forward;
     const eDir = e.vel.lengthSq() > 1 ? e.vel.clone().normalize() : e.forward;
-    // 确保两人真的相向对冲，而不是擦肩或同向追跑
     if (pDir.dot(dirPE) > 0.25 && eDir.dot(dirPE) < -0.25) {
+      // 仅当至少一方不是普通冲刺，或双方均在高速爆冲/冲刺蓄拳时触发高速互殴！
       this.startClash('rush');
       return true;
     }
@@ -3961,6 +4139,8 @@ export class SparkingEngine {
     ) {
       return;
     }
+    // BT3 BtlMove_PushOut：先检查垂直高度重叠，高空错位飞过绝不横向弹开！
+    if (Math.abs(a.pos.y - b.pos.y) > 2.25) return;
     const diff = b.pos.clone().sub(a.pos);
     diff.y = 0;
     const d = diff.length();
@@ -3969,9 +4149,16 @@ export class SparkingEngine {
         ? 2.25
         : 1.95;
     if (d < minDist && d > 0.001) {
-      const push = diff.normalize().multiplyScalar((minDist - d) * 0.5);
-      a.pos.sub(push);
-      b.pos.add(push);
+      const n = diff.divideScalar(d);
+      const overlap = minDist - d;
+      // 按双方相对靠近速度比例分摊推挤量（静止方几乎不动！）
+      const approachA = Math.max(0.01, a.vel.dot(n));
+      const approachB = Math.max(0.01, -b.vel.dot(n));
+      const total = approachA + approachB;
+      const shareA = approachA / total;
+      const shareB = approachB / total;
+      a.pos.addScaledVector(n, -overlap * shareA);
+      b.pos.addScaledVector(n, overlap * shareB);
     }
   }
 
@@ -3996,7 +4183,7 @@ export class SparkingEngine {
         proj.mesh.rotation.x += dt * 1.4;
       }
 
-      // 气弹追踪分流：普通气弹温和可控，技能气弹拥有明显更强的追踪角速度与转弯锥角！
+      // 气弹追踪分流（BT3 收紧追踪锥角与过头脱锁阈值）
       if (proj.homingDegPerSec > 0 && attacker.blindTimer <= 0) {
         const toTarget = target.chestPos.clone().sub(proj.pos);
         const dist = toTarget.length();
@@ -4004,12 +4191,12 @@ export class SparkingEngine {
           const curDir = proj.vel.clone().normalize();
           const desiredDir = toTarget.divideScalar(dist);
           const forwardDot = curDir.dot(desiredDir);
-          const minDot = proj.isSkill ? -0.15 : 0.35;
+          const minDot = proj.isSkill ? 0.25 : 0.55;
           if (forwardDot > minDot) {
             const angle = Math.acos(Math.min(1, Math.max(-1, forwardDot)));
             const effDegPerSec = proj.isSkill
-              ? Math.min(185, proj.homingDegPerSec * 1.15)
-              : Math.min(62, proj.homingDegPerSec * 0.55);
+              ? Math.min(115, proj.homingDegPerSec * 0.92)
+              : Math.min(48, proj.homingDegPerSec * 0.5);
             const maxStep = THREE.MathUtils.degToRad(effDegPerSec) * dt;
             if (angle > 0.001) {
               const t = Math.min(1, maxStep / angle);
@@ -4017,30 +4204,70 @@ export class SparkingEngine {
               proj.vel.copy(curDir.multiplyScalar(proj.speed));
             }
           } else {
-            // 已经掠过对手侧翼/身后 => 停止追踪，闪避成功！
             proj.homingDegPerSec = 0;
           }
         }
       }
 
+      // 0) 气弹 vs 气弹分级对消（BT3 eft_detect.c EftDet_ClashPass）
+      if (!proj.deflected) {
+        let destroyedByClash = false;
+        for (let j = i - 1; j >= 0; j--) {
+          const other = this.effects.projectiles[j];
+          if (!other || other.deflected || other.owner === proj.owner) continue;
+          if (proj.isEnergyBall && other.isEnergyBall) continue; // 双巨球留给 Beam Clash
+          if (proj.pos.distanceTo(other.pos) <= proj.radius + other.radius + 0.45) {
+            const lvA = proj.blastLevel ?? 1;
+            const lvB = other.blastLevel ?? 1;
+            const mid = proj.pos.clone().lerp(other.pos, 0.5);
+            if (lvA > lvB) {
+              this.effects.spawnHitSpark(mid, proj.color, false);
+              this.effects.removeProjectile(j);
+              i -= 1; // 调整外层索引防止跳过
+            } else if (lvB > lvA) {
+              this.effects.spawnHitSpark(mid, other.color, false);
+              this.effects.removeProjectile(i);
+              destroyedByClash = true;
+              break;
+            } else {
+              this.effects.spawnHitSpark(mid, '#fff5cc', false);
+              this.effects.spawnShockwaveRing(mid, proj.color, 0.3, 12, 0.2, true);
+              this.effects.removeProjectile(i);
+              this.effects.removeProjectile(j);
+              i -= 1;
+              destroyedByClash = true;
+              break;
+            }
+          }
+        }
+        if (destroyedByClash) continue;
+      }
+
       const hitDist = proj.isEnergyBall ? proj.radius + 1.4 : proj.radius + 1.2;
       const deflectDist = hitDist + 0.95;
       const distToTarget = proj.pos.distanceTo(target.chestPos);
+      // 来弹方向是否在受击者正面半球（BT3 BtlColl_IsFacing：背面来弹一律不可弹反/拍飞/防御！）
+      const incomingFromFront = proj.vel.x * target.forward.x + proj.vel.z * target.forward.z < 0.15;
+      const canAutoDeflectPose =
+        target.state === 'idle' || target.state === 'move' || target.state === 'dash' || target.state === 'guard';
 
-      // 0) 爆气（Sparking）状态自动弹飞常规小气功弹（技能气弹不可被弹飞！）
-      if (!proj.isEnergyBall && !proj.isSkill && !proj.deflected && target.sparking && distToTarget < deflectDist) {
+      // 0.2) 爆气（Sparking）状态自动弹飞常规小气功弹（仅空闲/移动/冲刺/防御姿态且清空伤害防炸楼！）
+      if (!proj.isEnergyBall && !proj.isSkill && !proj.deflected && target.sparking && canAutoDeflectPose && incomingFromFront && distToTarget < deflectDist) {
         proj.deflected = true;
+        proj.damage = 0;
+        proj.causesHitstun = false;
         proj.owner = target.profile.id;
         const side = new THREE.Vector3(Math.random() - 0.5, 0.85, Math.random() - 0.5).normalize();
         proj.vel.copy(side.multiplyScalar(proj.speed * 1.15));
         proj.homingDegPerSec = 0;
-        proj.life = 0.45;
+        proj.life = 0.42;
         this.effects.spawnDeflectSpark(proj.pos, target.getThemeColors().core, false);
         this.sound.playDeflect(false);
         continue;
       }
 
-      // 0.5) 气弹碰撞可破坏建筑（小气弹磨血，强化大气弹/巨球重创倒塌！）
+      // 0.5) 气弹碰撞可破坏建筑（已弹飞废弹不再炸楼！）
+      if (proj.deflected) continue;
       let hitBuilding = false;
       for (const b of this.arena.destructibles) {
         if (b.state === 'falling' || b.state === 'destroyed') continue;
@@ -4066,15 +4293,14 @@ export class SparkingEngine {
       }
       if (hitBuilding) continue;
 
-      // 1) 极限时间按下防御 U：把非技能气功弹原路打回去！（最多弹反 2 次，第 2 次直接打散！）
-      if (!proj.isEnergyBall && !proj.isSkill && !proj.deflected && target.guardPerfectTimer > 0 && distToTarget < deflectDist) {
+      // 1) 极限时间按下防御 U：仅正面来弹可反弹（对齐 BT3，算力奖励收敛至 +0.12！）
+      if (!proj.isEnergyBall && !proj.isSkill && !proj.deflected && incomingFromFront && target.guardPerfectTimer > 0 && distToTarget < deflectDist) {
         target.guardPerfectTimer = 0;
         const nextReflects = (proj.reflectCount ?? 0) + 1;
         proj.reflectCount = nextReflects;
         const tCol = target.getThemeColors().core;
         if (target === p) this.statReflects += 1;
         if (nextReflects >= 2) {
-          // 第 2 次弹反：直接将气弹打散销毁，杜绝无限乒乓弹反！
           this.effects.spawnDeflectSpark(proj.pos, tCol, true);
           this.effects.spawnShockwaveRing(proj.pos, proj.color, 0.45, 22, 0.28, true);
           this.sound.playDeflect(true);
@@ -4091,8 +4317,7 @@ export class SparkingEngine {
         proj.damage = proj.damage * Math.min(2.2, 1.25);
         proj.homingDegPerSec = Math.max(proj.homingDegPerSec, 95);
         proj.life = 2.6;
-        // BT3 对齐：极限弹反奖励半颗算力/饭团！
-        target.addTokenProgress(0.5);
+        target.addTokenProgress(0.12);
         this.effects.spawnDeflectSpark(proj.pos, tCol, true);
         this.sound.playDeflect(true);
         this.hitstop = Math.max(this.hitstop, 0.055);
@@ -4101,11 +4326,12 @@ export class SparkingEngine {
         continue;
       }
 
-      // 2) 按住防御 U 并左右摇动摇杆/方向键：打飞非技能气功弹！（Deflect）
+      // 2) 按住防御 U 并左右摇动摇杆/方向键：仅正面来弹可拍飞！（对齐 BT3：奖励 +0.06 算力）
       if (
         !proj.isEnergyBall &&
         !proj.isSkill &&
         !proj.deflected &&
+        incomingFromFront &&
         target.state === 'guard' &&
         target.guardDeflectTimer > 0 &&
         target.guardDeflectCooldown <= 0 &&
@@ -4113,6 +4339,7 @@ export class SparkingEngine {
       ) {
         target.guardDeflectCooldown = 0.14;
         proj.deflected = true;
+        proj.damage = 0;
         proj.owner = target.profile.id;
         const right = new THREE.Vector3(Math.cos(target.yaw), 0, -Math.sin(target.yaw));
         const sideSign = target.guardLastStrafeSign !== 0 ? target.guardLastStrafeSign : Math.random() < 0.5 ? 1 : -1;
@@ -4121,8 +4348,7 @@ export class SparkingEngine {
         proj.homingDegPerSec = 0;
         proj.life = 0.5;
         target.addKi(12);
-        // BT3 TryDeflect：拍飞气弹大幅奖励算力进度（约 3 次 = 1 颗算力/饭团）
-        target.addTokenProgress(0.32);
+        target.addTokenProgress(0.06);
         if (target === p) this.statDeflects += 1;
         this.effects.spawnDeflectSpark(proj.pos, target.getThemeColors().outer, false);
         this.sound.playDeflect(false);
@@ -4145,11 +4371,13 @@ export class SparkingEngine {
             ? dir.clone().multiplyScalar(28).add(new THREE.Vector3(0, 8, 0))
             : null;
         const stun = proj.isEnergyBall ? 1.2 : proj.causesHitstun ? 0.8 : 0.16;
+        const projYaw = Math.atan2(proj.vel.x, proj.vel.z);
         const res = target.takeDamage(proj.damage, stun, knock, {
           guardable: proj.guardable,
           chipRatio: proj.chipRatio,
           isHeavyOrSkill: proj.isEnergyBall || proj.causesHitstun || proj.isSkill,
           isSkill: proj.isSkill,
+          attackerYaw: projYaw,
         });
 
         if (!proj.isEnergyBall && target.state !== 'ko' && target.state !== 'super_fire' && target.state !== 'ult_fire') {
@@ -4158,7 +4386,12 @@ export class SparkingEngine {
           const pushSpeed = res.guarded ? 1.6 : proj.causesHitstun ? 8.0 : 3.8;
           target.vel.copy(pushDir.multiplyScalar(pushSpeed));
         }
-        attacker.registerHitDealt(res.dealt, proj.isSkill ? 'skill' : 'blast');
+        if (!res.guarded) {
+          attacker.registerHitDealt(res.dealt, proj.isSkill ? 'skill' : 'blast');
+        } else if (res.kiExhaustedTriggered) {
+          this.triggerGuardBreakFx(target.chestPos, '#9beaff');
+          this.showBanner('EXHAUSTED!', `${target.profile.name} Token 耗尽气竭`, '#ff8855', 1.0);
+        }
 
         if (proj.isEnergyBall) {
           this.effects.spawnDomeBurst(proj.pos, 10.5, proj.color, 0.65);
@@ -4249,6 +4482,21 @@ export class SparkingEngine {
       beam.length = Math.min(beam.maxLength, beam.length + dt * 115);
       this.effects.updateBeamTransform(beam);
 
+      // BT3 EftHit_Clash：必杀光束直接吞噬湮灭路径上的敌方普通气弹（不再被小气弹穿透打断！）
+      for (let pi = this.effects.projectiles.length - 1; pi >= 0; pi--) {
+        const pr = this.effects.projectiles[pi];
+        if (pr.owner === beam.owner || pr.isEnergyBall) continue;
+        const tp = pr.pos.clone().sub(beam.origin);
+        const pl = tp.dot(beam.dir);
+        if (pl > 0 && pl <= beam.length + 1.0) {
+          const clp = beam.origin.clone().addScaledVector(beam.dir, pl);
+          if (clp.distanceTo(pr.pos) <= beam.width + pr.radius + 0.8) {
+            this.effects.spawnHitSpark(pr.pos, beam.color, false);
+            this.effects.removeProjectile(pi);
+          }
+        }
+      }
+
       // 光束持续轰击可破坏建筑/山体（大招轰穿更猛！）
       for (const b of this.arena.destructibles) {
         if (b.state === 'falling' || b.state === 'destroyed') continue;
@@ -4287,20 +4535,37 @@ export class SparkingEngine {
           } else if (beam.hitCooldown <= 0 && !beam.finisherFired) {
             beam.hitCooldown = 0.085;
             const dmg = beam.damagePerSec * 0.09;
+            const beamYaw = Math.atan2(beam.dir.x, beam.dir.z);
             const res = target.takeDamage(dmg, 0.26, null, {
               chipRatio: 0.35,
               isHeavyOrSkill: true,
               isSkill: true,
+              attackerYaw: beamYaw,
             });
-            caster.registerHitDealt(res.dealt, 'skill');
+            if (!res.guarded) {
+              caster.registerHitDealt(res.dealt, 'skill');
+            } else if (res.kiExhaustedTriggered) {
+              this.triggerGuardBreakFx(target.chestPos, '#9beaff');
+              this.showBanner('EXHAUSTED!', `${target.profile.name} Token 耗尽气竭`, '#ff8855', 1.0);
+            }
 
-            // 温和吸附在光束射线轴线上并轻微后推，确保整发伤害稳定吃满！
+            // 温和吸附在光束射线轴线上并裁剪地形高度防止拖穿地面/建筑！
             if (!res.guarded && target.state !== 'ko') {
               const lockDist = Math.min(beam.maxLength - 2.5, Math.max(2.5, projLen + 0.18));
               const lockPos = beam.origin.clone().addScaledVector(beam.dir, lockDist);
-              target.pos.x = THREE.MathUtils.lerp(target.pos.x, lockPos.x, 0.55);
-              target.pos.z = THREE.MathUtils.lerp(target.pos.z, lockPos.z, 0.55);
-              target.pos.y = THREE.MathUtils.lerp(target.pos.y, Math.max(0, lockPos.y - 1.15), 0.55);
+              const nx = THREE.MathUtils.lerp(target.pos.x, lockPos.x, 0.55);
+              const nz = THREE.MathUtils.lerp(target.pos.z, lockPos.z, 0.55);
+              const gY = this.arena.getGroundHeight(nx, nz);
+              const maxR = this.arena.radius - 1.8;
+              const hD = Math.hypot(nx, nz);
+              if (hD > maxR) {
+                target.pos.x = (nx / hD) * maxR;
+                target.pos.z = (nz / hD) * maxR;
+              } else {
+                target.pos.x = nx;
+                target.pos.z = nz;
+              }
+              target.pos.y = THREE.MathUtils.lerp(target.pos.y, Math.max(gY, lockPos.y - 1.15), 0.55);
               target.vel.multiplyScalar(0.15);
             } else if (res.guarded) {
               target.vel.addScaledVector(beam.dir, 0.8);
@@ -4320,21 +4585,33 @@ export class SparkingEngine {
     this.clashKind = kind;
     this.clashActive = true;
     this.clashProgress = 0.5;
-    this.clashTimer = kind === 'rush' ? 4.2 : 6.0;
+    this.clashTimer = kind === 'rush' ? 3.8 : 5.4;
+    this.clashElapsed = 0;
     this.clashMashCount = 0;
     this.clashFlurryTimer = 0;
+
+    // 锁定双方专属拼波强度、连打效率与原始技能伤害（供 stepClash AI/玩家与反噬结算共用！）
+    const pBall = this.clashPlayerBallIdx >= 0 ? this.effects.projectiles[this.clashPlayerBallIdx] : null;
+    const eBall = this.clashEnemyBallIdx >= 0 ? this.effects.projectiles[this.clashEnemyBallIdx] : null;
+    this.clashPlayerPower = this.playerBeam?.clashPower ?? pBall?.clashPower ?? 1.0;
+    this.clashEnemyPower = this.enemyBeam?.clashPower ?? eBall?.clashPower ?? 1.0;
+    this.clashPlayerMashEff = this.playerBeam?.mashEfficiency ?? 1.0;
+    this.clashEnemyMashEff = this.enemyBeam?.mashEfficiency ?? 1.0;
+    this.clashPlayerDmg = this.playerBeam ? Math.round(this.playerBeam.damagePerSec * 1.15) : pBall ? Math.round(pBall.damage) : 160;
+    this.clashEnemyDmg = this.enemyBeam ? Math.round(this.enemyBeam.damagePerSec * 1.15) : eBall ? Math.round(eBall.damage) : 160;
 
     const p = this.player;
     const e = this.enemy;
     p.activeRush = null;
     e.activeRush = null;
+    p.dashSmashCharging = false;
+    e.dashSmashCharging = false;
     p.vel.set(0, 0, 0);
     e.vel.set(0, 0, 0);
     p.state = 'clash';
     e.state = 'clash';
 
     if (kind === 'rush') {
-      // 双方拉到中点正面对峙 2.2m 间距展开高速互殴连打！
       const mid = p.pos.clone().lerp(e.pos, 0.5);
       const axis = e.pos.clone().sub(p.pos).setY(0);
       if (axis.lengthSq() < 0.01) axis.set(1, 0, 0);
@@ -4358,27 +4635,32 @@ export class SparkingEngine {
     const pCol = p.getThemeColors();
     const eCol = e.getThemeColors();
     this.clashTimer -= dt;
+    this.clashElapsed += dt;
 
-    // AI 根据难度自动顶波/拼拳；高变身档位拥有显著推力优势（每阶 +22%）！
+    // 接入双方专属 clashPower / mashEfficiency + 变身档位推力优势 + BT3 非线性阻尼！
     const pTierMul = 1 + p.getFormTier() * 0.22;
     const eTierMul = 1 + e.getFormTier() * 0.22;
     const tierPush = (t: AiTier | GameMode): number =>
       t === 'super_ai' ? 0.34 : t === 'hard' ? 0.24 : t === 'easy' ? 0.1 : 0.16;
-    if (this.mode === 'ai_vs_ai') {
-      const pPush = tierPush(this.aiVsAiP1Tier) * pTierMul * (0.65 + Math.random() * 0.72);
-      const ePush = tierPush(this.aiVsAiP2Tier) * eTierMul * (0.65 + Math.random() * 0.72);
-      this.clashProgress = Math.min(0.96, Math.max(0.04, this.clashProgress + (pPush - ePush) * dt * 1.45));
-    } else {
-      const formAdv = THREE.MathUtils.clamp(eTierMul / pTierMul, 0.55, 1.75);
-      const aiPush =
-        (this.mode === 'super_ai'
-          ? 0.36
-          : this.mode === 'hard'
-            ? 0.23
-            : this.mode === 'easy'
-              ? 0.09
-              : 0.14) * formAdv;
-      this.clashProgress = Math.max(0.02, this.clashProgress - aiPush * dt);
+    const lead = (this.clashProgress - 0.5) * 2;
+    const damp = Math.max(0.32, 1 - Math.abs(lead) * 0.58);
+    if (this.clashElapsed >= 0.35) {
+      if (this.mode === 'ai_vs_ai') {
+        const pPush = tierPush(this.aiVsAiP1Tier) * pTierMul * this.clashPlayerPower * this.clashPlayerMashEff * (0.65 + Math.random() * 0.72);
+        const ePush = tierPush(this.aiVsAiP2Tier) * eTierMul * this.clashEnemyPower * this.clashEnemyMashEff * (0.65 + Math.random() * 0.72);
+        this.clashProgress = Math.min(0.96, Math.max(0.04, this.clashProgress + (pPush - ePush) * dt * 1.35 * damp));
+      } else {
+        const formAdv = THREE.MathUtils.clamp((eTierMul * this.clashEnemyPower * this.clashEnemyMashEff) / Math.max(0.4, pTierMul * this.clashPlayerPower * this.clashPlayerMashEff), 0.52, 1.85);
+        const aiPush =
+          (this.mode === 'super_ai'
+            ? 0.36
+            : this.mode === 'hard'
+              ? 0.23
+              : this.mode === 'easy'
+                ? 0.09
+                : 0.14) * formAdv * damp;
+        this.clashProgress = Math.max(0.02, this.clashProgress - aiPush * dt);
+      }
     }
 
     const pOrigin = p.chestPos.clone().addScaledVector(p.forward, 1.3);
@@ -4415,14 +4697,33 @@ export class SparkingEngine {
       // 使用当前变身形态色绘制对波光球！
       this.effects.updateClashOrb(true, clashPoint, pCol.outer, eCol.outer, this.elapsed);
 
-      // 侧视剧场对波镜头
+      // BT3 btl_clash.c 多机位快切分镜：开场轮流给双方特写 → 均势偏摆中景 → 占优侧仰近景 → 终结推镜！
       const mid = p.chestPos.clone().lerp(e.chestPos, 0.5);
       const axis = e.pos.clone().sub(p.pos).setY(0).normalize();
       const side = new THREE.Vector3(-axis.z, 0, axis.x);
       const dist = Math.max(13, p.pos.distanceTo(e.pos) * 0.92);
-      const targetCam = mid.clone().addScaledVector(side, dist).add(new THREE.Vector3(0, 3.2, 0));
-      this.camPos.lerp(targetCam, Math.min(1, dt * 6));
-      this.camLook.lerp(clashPoint, Math.min(1, dt * 8));
+      let targetCam: THREE.Vector3;
+      let targetLook: THREE.Vector3 = clashPoint;
+      if (this.clashElapsed < 0.55) {
+        targetCam = p.chestPos.clone().addScaledVector(p.forward, 3.8).addScaledVector(side, 2.1).add(new THREE.Vector3(0, 0.5, 0));
+        targetLook = p.chestPos;
+      } else if (this.clashElapsed < 1.1) {
+        targetCam = e.chestPos.clone().addScaledVector(e.forward, 3.8).addScaledVector(side, -2.1).add(new THREE.Vector3(0, 0.5, 0));
+        targetLook = e.chestPos;
+      } else if (this.clashTimer < 0.55 || this.clashProgress > 0.82 || this.clashProgress < 0.18) {
+        const winActor = this.clashProgress >= 0.5 ? p : e;
+        targetCam = winActor.chestPos.clone().addScaledVector(winActor.forward, 3.2).addScaledVector(side, 1.5).add(new THREE.Vector3(0, 0.3, 0));
+        targetLook = winActor.chestPos;
+      } else if (Math.abs(this.clashProgress - 0.5) > 0.22) {
+        const leadActor = this.clashProgress >= 0.5 ? p : e;
+        targetCam = leadActor.chestPos.clone().addScaledVector(side, this.clashProgress >= 0.5 ? 7.8 : -7.8).add(new THREE.Vector3(0, 1.9, 0));
+        targetLook = clashPoint;
+      } else {
+        targetCam = mid.clone().addScaledVector(side, dist).add(new THREE.Vector3(0, 3.2, 0));
+        targetLook = p.chestPos.clone().lerp(e.chestPos, 0.5 + (this.clashProgress - 0.5) * 0.65);
+      }
+      this.camPos.lerp(targetCam, Math.min(1, dt * 8.5));
+      this.camLook.lerp(targetLook, Math.min(1, dt * 10));
     } else {
       // 高速冲撞连打（Speed Impact）热血互殴演出！
       const mid = p.chestPos.clone().lerp(e.chestPos, 0.5);
@@ -4456,19 +4757,25 @@ export class SparkingEngine {
     this.effects.update(dt, this.elapsed);
     this.applyCameraShake();
 
-    if (this.clashTimer <= 0 || this.clashProgress >= 0.94 || this.clashProgress <= 0.06) {
+    // 保底至少拉锯 1.6s 再允许决出胜负（消除脚本/超快连点 0.3s 秒杀！）
+    const canFinishByMargin = this.clashElapsed >= 1.6 && (this.clashProgress >= 0.94 || this.clashProgress <= 0.06);
+    if (this.clashTimer <= 0 || canFinishByMargin) {
       const playerWon = this.clashProgress >= 0.5;
       if (playerWon) this.statClashesWon += 1;
       const winF = playerWon ? p : e;
       const loseF = playerWon ? e : p;
       const winCol = winF.getThemeColors();
-      const margin = Math.min(1, Math.abs(this.clashProgress - 0.5) * 2);
+      const winOrigDmg = playerWon ? this.clashPlayerDmg : this.clashEnemyDmg;
+      const loseOrigDmg = playerWon ? this.clashEnemyDmg : this.clashPlayerDmg;
 
-      // 动态差额伤害：险胜较低，碾压拉满！
+      // BT3 btl_clash.c：对波败者承受「胜招全伤 + 败招 50% 反噬」；拼拳胜者返还一半气量（+100 Ki）！
       const clashDmg =
         this.clashKind === 'rush'
-          ? 140 + margin * 80 // 140 ~ 220
-          : 180 + margin * 140; // 180 ~ 320
+          ? THREE.MathUtils.clamp(140 + this.clashMashCount * 12, 140, 260)
+          : THREE.MathUtils.clamp(Math.round(winOrigDmg + loseOrigDmg * 0.5), 180, 440);
+      if (this.clashKind === 'rush') {
+        winF.addKi(100);
+      }
 
       this.clashActive = false;
       this.clashCooldown = 1.2;
@@ -4717,37 +5024,73 @@ export class SparkingEngine {
       return;
     }
 
-    // 经典 3D 过肩追尾锁定镜头！（大地图远距适度拉远 + 追击瞬移微拉镜）
+    // 经典 3D 过肩追尾锁定镜头（动态切肩 + 挡墙自动转正 + 致盲脱锁 + 后脑防穿模平面！）
     const toEnemy = e.pos.clone().sub(p.pos).setY(0);
     const dist = Math.max(2, toEnemy.length());
     toEnemy.normalize();
     const right = new THREE.Vector3(-toEnemy.z, 0, toEnemy.x);
 
+    // 1) 动态左右切肩：随角色横移速度自然滑向外侧肩后，左绕圈不再挡脸！
+    const sideTarget =
+      this.chaseCamTimer > 0
+        ? 1.15
+        : THREE.MathUtils.clamp(1.9 - p.vel.dot(right) * 0.14, -1.9, 1.9);
+    this.camSideBias = THREE.MathUtils.lerp(this.camSideBias, sideTarget, Math.min(1, dt * 4.5));
+
     const followDist = this.chaseCamTimer > 0
       ? 5.0
-      : THREE.MathUtils.clamp(6.8 + dist * 0.16, 6.8, 14.5);
+      : THREE.MathUtils.clamp(6.8 + dist * 0.16, 6.8, 16.5);
     const desiredCam = p.pos
       .clone()
       .addScaledVector(toEnemy, -followDist)
-      .addScaledVector(right, this.chaseCamTimer > 0 ? 1.2 : 1.9)
+      .addScaledVector(right, this.camSideBias)
       .add(new THREE.Vector3(0, 3.0 + Math.max(0, (p.pos.y - e.pos.y) * 0.12), 0));
 
-    const desiredLook = p.chestPos.clone().lerp(e.chestPos, 0.62);
+    // 致盲脱锁期间降低对敌注视权重，改为沿自身朝向自由望前！
+    let desiredLook =
+      p.blindTimer > 0
+        ? p.chestPos.clone().addScaledVector(p.forward, 8.0)
+        : p.chestPos.clone().lerp(e.chestPos, 0.62);
     const verticalLift = THREE.MathUtils.clamp((p.pos.y - e.pos.y) * 0.22, -1.6, 3.8);
     desiredCam.y += verticalLift;
     const safeCam = this.arena.clampCameraFromObstacles(desiredLook, desiredCam);
+    // 2) 挡墙拉近自动对准对手（TurnToOpponent）
+    const obsClip = safeCam.distanceTo(desiredCam);
+    if (obsClip > 0.6 && p.blindTimer <= 0) {
+      desiredLook = desiredLook.clone().lerp(e.chestPos, Math.min(0.85, obsClip * 0.15));
+    }
+    // 3) 后脑安全距钳制（KeepBehindHead）：防止贴墙穿入玩家大头！
+    const headDist = safeCam.distanceTo(p.chestPos);
+    if (headDist < 2.2) {
+      const pushOut = safeCam.clone().sub(p.chestPos);
+      if (pushOut.lengthSq() < 0.01) pushOut.copy(toEnemy).negate();
+      safeCam.copy(p.chestPos).add(pushOut.normalize().multiplyScalar(2.2));
+    }
     this.camPos.lerp(safeCam, Math.min(1, dt * 8.2));
     this.camLook.lerp(desiredLook, Math.min(1, dt * 9.5));
     this.applyCameraShake();
   }
 
   private applyCameraShake(): void {
-    const sx = (Math.random() - 0.5) * this.shakeIntensity;
-    const sy = (Math.random() - 0.5) * this.shakeIntensity;
-    const sz = (Math.random() - 0.5) * this.shakeIntensity * 0.5;
+    const dt = Math.max(0.001, Math.min(0.05, this.lastFrameDt));
+    let amp = 0;
+    for (let i = this.shakeSlots.length - 1; i >= 0; i--) {
+      const s = this.shakeSlots[i];
+      const cur = s.total > 0 ? s.strength * (s.remaining / s.total) : 0;
+      if (cur > amp) amp = cur;
+      s.remaining -= dt;
+      if (s.remaining <= 0) this.shakeSlots.splice(i, 1);
+    }
+    const sx = (Math.random() - 0.5) * amp;
+    const sy = (Math.random() - 0.5) * amp;
+    const sz = (Math.random() - 0.5) * amp * 0.5;
     this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z + sz);
     this.camera.lookAt(this.camLook);
-    this.shakeIntensity = Math.max(0, this.shakeIntensity - 0.045);
+    // BT3 CamShake_Calc：同时叠加微小俯仰/偏航旋转抖动，远距大招震感依然扎实！
+    if (amp > 0.005) {
+      this.camera.rotation.x += (Math.random() - 0.5) * amp * 0.028;
+      this.camera.rotation.y += (Math.random() - 0.5) * amp * 0.028;
+    }
   }
 
   /** 计算敌人在屏幕视野外时的边缘方向三角箭头位置与旋转角（无任何文字！） */
