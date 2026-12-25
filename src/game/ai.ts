@@ -109,7 +109,7 @@ export class FighterAI {
       const stockCost = sk.cost.blastStocks;
       const ultOk = !sk.isUltimate || self.sparking;
       const minKiOk = sk.instantSparking ? self.ki >= sk.instantSparking.minKiBeforeCast : true;
-      const kiOk = sk.isUltimate ? (self.sparking && self.ki >= kiCost) : (self.sparking || self.ki >= kiCost);
+      const kiOk = self.ki >= kiCost;
       const stockOk = self.blastStock >= stockCost;
       const ready = cd <= 0 && ultOk && minKiOk && kiOk && stockOk;
       return {
@@ -161,13 +161,31 @@ export class FighterAI {
     return null;
   }
 
+  /** 获取角色常态 Blast 2 所需的最低 Token 目标（避免 300/400 气耗的重型形态在 220 就停蓄，永远放不出大招） */
+  private getMinBlast2KiCost(self: Fighter): number {
+    const a = this.getSkillInfo(self, 'blast2_a').kiCost;
+    const b = this.getSkillInfo(self, 'blast2_b').kiCost;
+    const valid = [a, b].filter((c) => c > 0 && c < 900);
+    if (valid.length === 0) return 220;
+    return Math.min(420, Math.max(220, Math.min(...valid)));
+  }
+
   private findSafeBlast1Slot(self: Fighter): SkillSlot | null {
-    const hasDefenseBuff = self.autoDodgeCharges > 0 || self.tidalBarrierCharges > 0 || self.armorBuffTimer > 0;
+    const hasBuff =
+      self.autoDodgeCharges > 0 ||
+      self.armorBuffTimer > 0 ||
+      self.cotOverclockTimer > 0;
+    const hasCounter =
+      self.counterTimer > 0 ||
+      self.causalCounterTimer > 0 ||
+      self.tidalBarrierCharges > 0 ||
+      self.autoDodgeCharges > 0;
     for (const slot of ['blast1_a', 'blast1_b'] as SkillSlot[]) {
       const info = this.getSkillInfo(self, slot);
       if (!info.ready) continue;
       if (info.type === 'instant_sparking' && !self.sparking) return slot;
-      if ((info.type === 'buff' || info.type === 'counter') && !hasDefenseBuff) return slot;
+      if (info.type === 'buff' && !hasBuff) return slot;
+      if (info.type === 'counter' && !hasCounter) return slot;
     }
     return null;
   }
@@ -1107,7 +1125,8 @@ export class FighterAI {
       }
     }
 
-    // 12) 空蓝 / 低气保全：立刻利用地形拉开距离聚气进 Sparking!
+    // 12) 空蓝 / 低气保全：按角色自身必杀最低气耗蓄气（兼容 300/400 Token 重型形态）并冲 Sparking!
+    const targetKi = this.getMinBlast2KiCost(self);
     const lowKi = self.ki < 120 && !self.sparking;
     if (lowKi && dist < 18) {
       const avoid = this.computeObstacleAvoid(self, target.pos, destructibles);
@@ -1117,7 +1136,7 @@ export class FighterAI {
       inp.dash = true;
       return inp;
     }
-    if ((self.ki < 220 || (self.ki >= 480 && !self.sparking)) && dist >= 18) {
+    if ((self.ki < targetKi || (self.ki >= 480 && !self.sparking)) && dist >= 18) {
       inp.charge = true;
       return inp;
     }
@@ -1240,10 +1259,21 @@ export class FighterAI {
       }
     }
 
-    // 15) Sparking 状态下高价值收割
-    if (self.sparking && self.sparkingGauge < 28 && dist < 40 && !target.isBusyLocked()) {
+    // 15) 常态高价值必杀技与 Sparking 终极奥义收割（补齐 super_ai 在中远距从未主动释放 Blast 2 的漏项）
+    if (self.sparking && dist > 5.5 && dist < 40 && !target.isBusyLocked()) {
       const ult = this.getSkillInfo(self, 'ultimate');
-      if (ult.ready) inp.skillSlotPressed = 'ultimate';
+      const wantUlt = self.sparkingGauge < 28 || Math.random() < 0.025;
+      if (ult.ready && wantUlt) {
+        inp.skillSlotPressed = 'ultimate';
+        return inp;
+      }
+    }
+    if (dist > 7.5 && dist < 36 && !target.isBusyLocked() && Math.random() < (isSteady ? 0.015 : isRushdown ? 0.022 : 0.018)) {
+      const offSlot = this.findBestOffenseSlot(self, false);
+      if (offSlot) {
+        inp.skillSlotPressed = offSlot;
+        return inp;
+      }
     }
 
     return inp;
