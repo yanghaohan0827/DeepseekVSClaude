@@ -179,10 +179,33 @@ export class Fighter {
   public guardLastStrafeSign = 0;
   public lightCharging = false; // 长按 J 蓄力中（期间拥有霸体！）
   public lightChargeTime = 0;
+  public dashSmashCharging = false; // BT3 BtlAct_DashSmashHandler：边高速追踪冲刺边蓄重拳！
+  public dashSmashChargeTime = 0;
+  public dashTurnMul = 1.0; // BT3 0xF：急转弯速度倍率 1.0..1.5
+  public dashLastMoveDir = new THREE.Vector3();
+  public vanishStepTimer = 0; // BT3 0x20..0x23：7帧无敌残影闪侧（继承对手速度跟移）
+  public dashLungeTimer = 0; // BT3 0x84：满蓄重击爆发扑脸突进期
   public isHyperDashing = false; // 当前是否处于 O+K 超高速爆冲状态（供爆发冲刺重击判定）
   public isBurstSmash = false; // 当前重击是否为爆发冲刺绕背重击
   public sparkChargeRingTimer = 0;
   public activeRush: ActiveRushChase | null = null;
+  public tradePending: {
+    damage: number;
+    stunSec: number;
+    knock: THREE.Vector3 | null;
+    priority: number;
+    guardable: boolean;
+    guardCrush: boolean;
+    chipRatio: number;
+    isHeavy: boolean;
+    isBurst: boolean;
+    isFinisher: boolean;
+    trigger: string;
+    kiGain: number;
+    hitPos: THREE.Vector3;
+    attackerYaw: number;
+    isPlayer: boolean;
+  } | null = null;
 
   // 双击冲刺扑抓蒸馏状态
   public grabCooldown = 0;
@@ -556,6 +579,13 @@ export class Fighter {
     this.ki = 100;
     this.isHyperDashing = false;
     this.isBurstSmash = false;
+    this.dashSmashCharging = false;
+    this.dashSmashChargeTime = 0;
+    this.dashTurnMul = 1.0;
+    this.dashLastMoveDir.set(0, 0, 0);
+    this.vanishStepTimer = 0;
+    this.dashLungeTimer = 0;
+    this.tradePending = null;
     this.sparkChargeRingTimer = 0;
     this.blastStock = 1; // 双方公平开局统一 1 算力 / 1 饭团
     this.blastStockGauge = 0;
@@ -848,9 +878,9 @@ export class Fighter {
   }
 
   public hasSuperArmor(isHeavyOrSkill = false): boolean {
-    if (this.armorBuffTimer > 0 || this.superArmorTimer > 0) return true;
-    // 长按 J 蓄力重击期间：普通攻击不能轻易打断（霸体）！
-    if (this.lightCharging && !isHeavyOrSkill) return true;
+    if (this.armorBuffTimer > 0 || this.superArmorTimer > 0 || this.dashLungeTimer > 0) return true;
+    // 长按 J 蓄力重击 / 边冲边蓄重拳期间：普通攻击不能轻易打断（霸体）！
+    if ((this.lightCharging || this.dashSmashCharging) && !isHeavyOrSkill) return true;
     // 满 Token 继续按住聚气冲入 Sparking! 期间自带霸体（重击/必杀/扑抓仍可打断！）
     if (this.state === 'charge' && this.ki >= this.maxKi - 1 && !this.sparking && !isHeavyOrSkill) return true;
     if (this.sparking && !isHeavyOrSkill) return true;
@@ -868,14 +898,27 @@ export class Fighter {
       isHeavyOrSkill?: boolean;
       isSkill?: boolean;
       noStockGain?: boolean;
+      attackerYaw?: number;
     }
-  ): { dealt: number; guarded: boolean; guardBroken: boolean; emptyKiDevolved: boolean } {
+  ): { dealt: number; guarded: boolean; guardBroken: boolean; emptyKiDevolved: boolean; isBackHit: boolean } {
     if (this.state === 'ko' || this.invulnTimer > 0) {
-      return { dealt: 0, guarded: false, guardBroken: false, emptyKiDevolved: false };
+      return { dealt: 0, guarded: false, guardBroken: false, emptyKiDevolved: false, isBackHit: false };
+    }
+
+    // BT3 BtlHit_IsFromBehind：攻击者朝向与受击者朝向夹角 < 90° => 背面命中（直接破防 + 伤害 +20%！）
+    let isBackHit = false;
+    if (opts?.attackerYaw !== undefined && !opts?.isSkill) {
+      let diff = this.yaw - opts.attackerYaw;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      if (Math.abs(diff) < Math.PI * 0.5) {
+        isBackHit = true;
+      }
     }
 
     const stats = this.getEffectiveStats();
     let mult = stats.damageTakenMul;
+    if (isBackHit) mult *= 1.2;
     if (this.timeStopTimer > 0) mult *= 0.7;
     // 破防（GUARD BREAK!）期间额外 +20% 承伤加成！
     if (this.state === 'guard_broken') mult *= 1.2;
@@ -884,9 +927,14 @@ export class Fighter {
       this.markedTimer = 0;
     }
 
-    const guardable = opts?.guardable !== false;
+    const guardable = opts?.guardable !== false && !isBackHit;
     const guarded = this.state === 'guard' && guardable;
     const chipRatio = opts?.chipRatio ?? 0.25;
+
+    // BT3 BtlHit_ApplyGuard result 5：防御挡招需支付少量 Token（不再完全零成本龟防！）
+    if (guarded) {
+      this.addKi(opts?.isHeavyOrSkill ? -10 : -4);
+    }
 
     if (guarded && opts?.guardCrush) {
       // 破防！
@@ -897,7 +945,7 @@ export class Fighter {
       this.stateTimer = Math.max(1.15, stunSec);
       this.accumulateStockFromDamage(finalDmg);
       if (this.hp <= 0) this.triggerKO(knockVel);
-      return { dealt: finalDmg, guarded: false, guardBroken: true, emptyKiDevolved: false };
+      return { dealt: finalDmg, guarded: false, guardBroken: true, emptyKiDevolved: false, isBackHit };
     }
 
     const finalDmg = guarded ? dmg * mult * chipRatio : dmg * mult;
@@ -930,7 +978,7 @@ export class Fighter {
         this.stateTimer = 0.25;
       }
       if (this.hp <= 0) this.triggerKO(knockVel);
-      return { dealt: finalDmg, guarded: false, guardBroken: false, emptyKiDevolved };
+      return { dealt: finalDmg, guarded: false, guardBroken: false, emptyKiDevolved, isBackHit };
     }
 
     if (!guarded) {
@@ -963,7 +1011,7 @@ export class Fighter {
       this.vel.addScaledVector(knockVel, 0.22);
     }
 
-    return { dealt: finalDmg, guarded, guardBroken: false, emptyKiDevolved };
+    return { dealt: finalDmg, guarded, guardBroken: false, emptyKiDevolved, isBackHit };
   }
 
   private triggerKO(knockVel: THREE.Vector3 | null): void {
@@ -1080,6 +1128,8 @@ export class Fighter {
     this.hitFlash = Math.max(0, this.hitFlash - dt * 6.5);
     this.afterimageTimer = Math.max(0, this.afterimageTimer - dt);
     this.vanishBlinkTimer = Math.max(0, this.vanishBlinkTimer - dt);
+    this.vanishStepTimer = Math.max(0, this.vanishStepTimer - dt);
+    this.dashLungeTimer = Math.max(0, this.dashLungeTimer - dt);
     this.rockTimer = Math.max(0, this.rockTimer - dt);
 
     this.invulnTimer = Math.max(0, this.invulnTimer - dt);

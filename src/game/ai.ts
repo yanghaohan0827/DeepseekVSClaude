@@ -822,7 +822,21 @@ export class FighterAI {
       }
     }
 
-    // 1) 被击飞时：优先 Z-Vanish 反瞬移对踢，其次后半段必空中受身
+    // 0.5) 边冲边蓄重拳持续维持（靠近自动轰飞破防，绝不半途松手打空气！）
+    if (self.dashSmashCharging) {
+      inp.dash = true;
+      inp.hyperDash = self.isHyperDashing;
+      inp.attackHeld = true;
+      inp.moveForward = 1;
+      return inp;
+    }
+
+    // 1) 被击飞 / 晕眩 / 倒地：优先 Z-Vanish 对踢、空中受身，受击倒地狂按加速挣脱
+    if (self.state === 'hitstun' || self.state === 'knockdown' || self.state === 'guard_broken') {
+      this.resetBlastCharge();
+      this.superChargeHold = 0;
+      if (Math.random() < 0.26) inp.attackPressed = true;
+    }
     if (self.state === 'knockback') {
       this.resetBlastCharge();
       this.superChargeHold = 0;
@@ -1218,6 +1232,19 @@ export class FighterAI {
           inp.attackPressed = true; // 爆发冲刺绕背重击打断满槽蓄气！
           return inp;
         }
+      }
+      // BT3 边冲边蓄重拳：中距冲刺逼近对手龟防时直接边飞边蓄，贴脸自动碎盾破防！
+      if (
+        self.state === 'dash' &&
+        dist >= 6.5 &&
+        dist <= 16.5 &&
+        self.attackCooldown <= 0 &&
+        (target.state === 'guard' || this.beliefGuard > 0.34 || (isRushdown && Math.random() < 0.08))
+      ) {
+        inp.attackHeld = true;
+        inp.dash = true;
+        inp.hyperDash = self.isHyperDashing;
+        return inp;
       }
       // 超级 AI 主动使用爆发冲刺重击（O+K+J 绕背轰飞接追击；对手龟防时更高频！）
       if (self.isHyperDashing && dist <= 12 && dist >= 5.5 && (self.sparking || self.ki >= 110)) {

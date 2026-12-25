@@ -1004,7 +1004,9 @@ export class HudView {
             <div class="ml-combo-row"><kbd>${kI}</kbd><div class="ml-cr-main"><strong>点按气弹</strong><span class="ml-cr-meta">单发 ${Math.max(12, df.kiBlasts.tap.damagePerShot)} × 1 · 弹速 ${df.kiBlasts.tap.speedMps}m/s</span></div></div>
             <div class="ml-combo-row"><kbd>长按${kI}</kbd><div class="ml-cr-main"><strong>蓄力大气弹</strong><span class="ml-cr-meta">伤 ${df.kiBlasts.charged.damagePerShot} · 击飞/打倒</span></div></div>
             <div class="ml-combo-row"><kbd>长按${kJ}蓄满</kbd><div class="ml-cr-main"><strong>满蓄破防重击</strong><span class="ml-cr-meta">半蓄可防御 · 蓄满 ≥1.05s 碎盾破防</span></div></div>
-            <div class="ml-combo-row"><kbd>${kK}+长按${kJ}</kbd><div class="ml-cr-main"><strong>冲刺重击</strong><span class="ml-cr-meta">高惯性贴脸轰飞 · 远距击飞必开追击窗</span></div></div>
+            <div class="ml-combo-row"><kbd>${kK}+长按${kJ}</kbd><div class="ml-cr-main"><strong>冲刺蓄力重拳</strong><span class="ml-cr-meta">不断冲刺边飞边蓄（松手保留惯性 / 贴脸自动轰飞破防）</span></div></div>
+            <div class="ml-combo-row"><kbd>${kO}+${kK}+←→</kbd><div class="ml-cr-main"><strong>绕背弧线爆冲</strong><span class="ml-cr-meta">高速圆弧绕向对手侧后方（背面命中直接破防 +20% 伤害）</span></div></div>
+            <div class="ml-combo-row"><kbd>连段中${kU}+方向</kbd><div class="ml-cr-main"><strong>残影闪侧</strong><span class="ml-cr-meta">耗 35 Token · 7 帧无敌跟移贴侧，无缝续连</span></div></div>
             <div class="ml-combo-row"><kbd>移动中点按${kK}</kbd><div class="ml-cr-main"><strong>持续冲刺锁存</strong><span class="ml-cr-meta">保持摇杆/方向移动即维持冲刺（松开或防御/受击自动解除）</span></div></div>
             <div class="ml-combo-row"><kbd>${kO}+${kK}+${kJ}</kbd><div class="ml-cr-main"><strong>爆发冲刺重击</strong><span class="ml-cr-meta">耗 35 Token / 8 SP · 瞬切绕背强击飞（绕开正面防御）</span></div></div>
             <div class="ml-combo-row"><kbd>${kO}+${kK}+${kI}</kbd><div class="ml-cr-main"><strong>爆气瞬闪裂空连弹</strong><span class="ml-cr-meta">耗 45 Token / 10 SP · 瞬移斜上方侧翼连发 3 枚不可弹反强追踪气弹</span></div></div>
@@ -1129,7 +1131,9 @@ export class HudView {
             <div class="ml-sec-title">气功弹与追击派生（追击阶梯耗气 100/125/150 Token，第 4 次震开）</div>
             ${kbHtml}
             <div class="ml-combo-row"><kbd>长按${kJ}蓄满</kbd><div class="ml-cr-main"><strong>满蓄破防重击</strong><span class="ml-cr-meta">半蓄可防御 · 蓄满 ≥1.05s 碎盾破防</span></div></div>
-            <div class="ml-combo-row"><kbd>${kK}+长按${kJ}</kbd><div class="ml-cr-main"><strong>冲刺重击</strong><span class="ml-cr-meta">高惯性贴脸轰飞 · 远距击飞必开追击窗</span></div></div>
+            <div class="ml-combo-row"><kbd>${kK}+长按${kJ}</kbd><div class="ml-cr-main"><strong>冲刺蓄力重拳</strong><span class="ml-cr-meta">不断冲刺边飞边蓄（松手保留惯性 / 贴脸自动轰飞破防）</span></div></div>
+            <div class="ml-combo-row"><kbd>${kO}+${kK}+←→</kbd><div class="ml-cr-main"><strong>绕背弧线爆冲</strong><span class="ml-cr-meta">高速圆弧绕向对手侧后方（背面命中直接破防 +20% 伤害）</span></div></div>
+            <div class="ml-combo-row"><kbd>连段中${kU}+方向</kbd><div class="ml-cr-main"><strong>残影闪侧</strong><span class="ml-cr-meta">耗 35 Token · 7 帧无敌跟移贴侧，无缝续连</span></div></div>
             <div class="ml-combo-row"><kbd>移动中点按${kK}</kbd><div class="ml-cr-main"><strong>持续冲刺锁存</strong><span class="ml-cr-meta">保持摇杆/方向移动即维持冲刺（松开或防御/受击自动解除）</span></div></div>
             <div class="ml-combo-row"><kbd>${kO}+${kK}+${kJ}</kbd><div class="ml-cr-main"><strong>爆发冲刺重击</strong><span class="ml-cr-meta">耗 35 Token / 8 SP · 瞬切绕背强击飞（绕开正面防御）</span></div></div>
             <div class="ml-combo-row"><kbd>${kO}+${kK}+${kI}</kbd><div class="ml-cr-main"><strong>爆气瞬闪裂空连弹</strong><span class="ml-cr-meta">耗 45 Token / 10 SP · 瞬移斜上方侧翼连发 3 枚不可弹反强追踪气弹</span></div></div>
