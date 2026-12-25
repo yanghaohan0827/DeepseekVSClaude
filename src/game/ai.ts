@@ -57,7 +57,10 @@ interface AiSkillInfo {
 export class FighterAI {
   private decisionTimer = 0;
   private strafeDir = 1;
-  private tactic: 'approach' | 'strafe' | 'charge' | 'guard' | 'retreat' = 'approach';
+  private tactic: 'approach' | 'strafe' | 'charge' | 'guard' | 'retreat' | 'bait' = 'approach';
+  private superBeat: 'neutral' | 'mixup' | 'bait' | 'preserve' = 'neutral';
+  private superBeatTimer = 0.55;
+  private baitHold = 0;
   private attackTick = 0;
   private blastTick = 0;
   private superChargeHold = 0;
@@ -68,6 +71,12 @@ export class FighterAI {
   private superGuardBias = 0;
   private superBlastBias = 0;
   private superRushBias = 0;
+  private superGrabBias = 0;
+  // 滞后信念快照（~2.2s 更新一次，用于立回猜拳与读习惯）
+  private adaptTimer = 0;
+  private beliefGuard = 0.25;
+  private beliefAttack = 0.3;
+  private beliefGrab = 0.08;
 
   private getSkillInfo(self: Fighter, slot: SkillSlot): AiSkillInfo {
     if (self.isClaude) {
@@ -406,12 +415,31 @@ export class FighterAI {
       }
     }
 
-    // 1) 智能变身（补齐 DeepSeek + Claude 双方都会变身！）
-    if (!easy && (self.isClaude || self.isDeepSeek) && self.canTransform('next').ok && dist > 6) {
-      if (Math.random() < (hard ? 0.022 : 0.008)) {
+    // 1) 智能变身（安全间距或对手击飞后果断升阶，获取强压制与对波档位优势！）
+    if (!easy && (self.isClaude || self.isDeepSeek) && self.canTransform('next').ok) {
+      const safe = dist > 8.5 || target.state === 'knockback' || target.state === 'knockdown';
+      if (safe && Math.random() < (hard ? 0.09 : 0.025)) {
         inp.transformAction = 'next';
         return inp;
       }
+    }
+
+    // 1.5) 角色专属博弈：激活因果回响 / 故事改写 / 韵律感知后短暂停步钓对手出手！
+    if (!easy && (self.causalCounterTimer > 0 || self.counterTimer > 0) && dist < 12) {
+      inp.moveRight = this.strafeDir * 0.25;
+      return inp;
+    }
+
+    // 更新观察记忆（用于立回猜拳）
+    this.adaptTimer -= dt;
+    this.superGuardBias = THREE.MathUtils.lerp(this.superGuardBias, target.state === 'guard' ? 1 : 0, dt * 0.8);
+    this.superBlastBias = THREE.MathUtils.lerp(this.superBlastBias, target.state === 'blast' ? 1 : 0, dt * 0.8);
+    this.superGrabBias = THREE.MathUtils.lerp(this.superGrabBias, target.state === 'grab_lunge' ? 1 : 0, dt * 0.8);
+    if (this.adaptTimer <= 0) {
+      this.adaptTimer = 2.2;
+      this.beliefGuard = this.superGuardBias;
+      this.beliefAttack = target.state === 'attack' || target.state === 'heavy_attack' ? 0.65 : 0.25;
+      this.beliefGrab = this.superGrabBias;
     }
 
     // 2) 被击飞时的空中受身（hard 会稳定受身，pve 偶尔）
@@ -567,8 +595,10 @@ export class FighterAI {
 
       if (self.ki < (isSteady ? 190 : 110) && dist > (isSteady ? 9 : 12)) {
         this.tactic = 'charge';
+      } else if (!easy && self.isTransformed() && self.ki < 110 && !self.sparking) {
+        this.tactic = 'retreat'; // 空蓝保全变身形态！
       } else if (dist > 16) {
-        this.tactic = Math.random() < (easy ? 0.45 : isRushdown ? 0.88 : isSteady ? 0.5 : 0.68) ? 'approach' : self.ki < 350 ? 'charge' : 'strafe';
+        this.tactic = Math.random() < (easy ? 0.45 : isRushdown ? 0.72 : isSteady ? 0.42 : 0.56) ? 'approach' : self.ki < 350 ? 'charge' : 'strafe';
       } else if (dist < 4.8) {
         if (
           (target.state === 'attack' || target.state === 'heavy_attack') &&
@@ -580,9 +610,10 @@ export class FighterAI {
         }
       } else {
         const r = Math.random();
-        if (r < (isRushdown ? 0.68 : 0.42)) this.tactic = 'approach';
-        else if (r < 0.72) this.tactic = 'strafe';
-        else if (r < 0.88 && self.ki < 320) this.tactic = 'charge';
+        if (r < (isRushdown ? 0.52 : 0.32)) this.tactic = 'approach';
+        else if (r < 0.64) this.tactic = 'strafe';
+        else if (!easy && r < 0.8) this.tactic = 'bait';
+        else if (r < 0.9 && self.ki < 340) this.tactic = 'charge';
         else this.tactic = 'retreat';
       }
     }
@@ -606,7 +637,23 @@ export class FighterAI {
         break;
       case 'strafe':
         inp.moveRight = avoid.blocked ? avoid.avoidRight : this.strafeDir;
-        inp.moveForward = dist > 18 ? 0.55 : 0;
+        inp.moveForward = dist > 18 ? 0.55 : dist < 8.5 ? -0.45 : 0;
+        break;
+      case 'bait':
+        this.baitHold += dt;
+        if (target.state === 'attack' || target.state === 'heavy_attack' || target.state === 'grab_lunge') {
+          this.tactic = 'approach';
+          this.baitHold = 0;
+          inp.moveRight = avoid.blocked ? avoid.avoidRight : this.strafeDir;
+          inp.dash = hard;
+        } else if (this.baitHold < 0.32) {
+          inp.moveForward = 0.5;
+          inp.moveRight = this.strafeDir * 0.8;
+        } else {
+          inp.moveForward = -0.35;
+          if (self.ki < 460 && Math.random() < 0.4) inp.charge = true;
+        }
+        if (this.baitHold > 0.65) this.baitHold = 0;
         break;
       case 'retreat':
         inp.moveForward = -0.8;
@@ -623,15 +670,23 @@ export class FighterAI {
         break;
     }
 
-    // 近战连击（每一段普攻都可衔接重击打飞并追击！）
+    // 近战连击（立回混招猜拳：停手陷阱 / 猎杀残算力蒸馏 / 破龟防重击！）
+    if (!easy && self.grabCooldown <= 0 && dist <= 11.5 && dist > 4.2 && target.isTransformed() && target.getEffectiveStockValue() <= 1.15 && Math.random() < (hard ? 0.14 : 0.05)) {
+      inp.grabPressed = true;
+      return inp;
+    }
     if (dist < 4.6 && this.attackTick <= 0 && !inp.guard && !inp.charge) {
-      if (self.comboStep >= 1 && Math.random() < (hard ? (self.comboStep >= 3 ? 0.56 : 0.24) : easy ? 0.14 : 0.26)) {
+      if (!easy && this.beliefAttack > 0.45 && self.comboStep === 2 && Math.random() < (hard ? 0.32 : 0.14)) {
+        inp.guard = true; // J2 停手陷阱骗对手乱按！
+        this.attackTick = 0.2;
+      } else if (self.comboStep >= 1 && Math.random() < (hard ? (self.comboStep >= 3 || this.beliefGuard > 0.35 ? 0.52 : 0.24) : easy ? 0.14 : 0.26)) {
         inp.heavyPressed = true;
         inp.heavyReleased = true;
+        this.attackTick = hard ? 0.18 : easy ? 0.56 : 0.32;
       } else {
         inp.attackPressed = true;
+        this.attackTick = hard ? 0.16 : easy ? 0.56 : 0.32;
       }
-      this.attackTick = hard ? 0.16 : easy ? 0.56 : 0.32;
     }
 
     // 远距离气弹：pve/hard 适度真实长按蓄力发射击飞倒地强气弹（420~1200ms）
@@ -706,10 +761,36 @@ export class FighterAI {
       this.strafeDir = Math.random() < 0.5 ? -1 : 1;
     }
 
-    // 0) 动态读取玩家习惯（纯观察统计，零偷窥输入）
+    // 0) 动态读取玩家习惯（纯观察统计，零偷窥输入）+ 滞后记忆信念更新
     this.superGuardBias = THREE.MathUtils.lerp(this.superGuardBias, target.state === 'guard' ? 1 : 0, dt * 1.4);
     this.superBlastBias = THREE.MathUtils.lerp(this.superBlastBias, target.state === 'blast' ? 1 : 0, dt * 1.4);
     this.superRushBias = THREE.MathUtils.lerp(this.superRushBias, target.state === 'dash' ? 1 : 0, dt * 1.4);
+    this.superGrabBias = THREE.MathUtils.lerp(this.superGrabBias, target.state === 'grab_lunge' ? 1 : 0, dt * 1.4);
+    this.adaptTimer -= dt;
+    if (this.adaptTimer <= 0) {
+      this.adaptTimer = 2.0;
+      this.beliefGuard = this.superGuardBias;
+      this.beliefAttack = target.state === 'attack' || target.state === 'heavy_attack' ? 0.65 : 0.28;
+      this.beliefGrab = this.superGrabBias;
+    }
+    this.superBeatTimer -= dt;
+    const foeKillableTrans = target.isTransformed() && target.getEffectiveStockValue() <= 1.25;
+    if (this.superBeatTimer <= 0) {
+      if (self.isTransformed() && self.ki < 115 && !self.sparking) {
+        this.superBeat = 'preserve';
+        this.superBeatTimer = 0.7;
+      } else if (foeKillableTrans && dist < 18 && self.grabCooldown <= 0) {
+        this.superBeat = 'mixup';
+        this.superBeatTimer = 0.55;
+      } else if (dist > 15) {
+        this.superBeat = Math.random() < 0.45 ? 'neutral' : 'mixup';
+        this.superBeatTimer = 0.48 + Math.random() * 0.45;
+      } else {
+        const r = Math.random();
+        this.superBeat = r < 0.24 ? 'neutral' : r < 0.78 ? 'mixup' : 'bait';
+        this.superBeatTimer = 0.38 + Math.random() * 0.42;
+      }
+    }
 
     // 1) 被击飞时：优先 Z-Vanish 反瞬移对踢，其次后半段必空中受身
     if (self.state === 'knockback') {
@@ -993,19 +1074,25 @@ export class FighterAI {
       return inp;
     }
 
-    // 10) 战术技 & 变身时机管理（仅在安全距离 + Token 富裕时升阶）
-    if ((self.isClaude || self.isDeepSeek) && self.canTransform('next').ok && dist > 11 && target.state !== 'dash') {
-      if (self.blastStock >= 3 || (self.hp < 550 && self.blastStock >= 2)) {
+    // 10) 融合版果断变身 & 角色专属反制钓招（不再死守 blastStock>=3 错过升阶压制！）
+    if ((self.isClaude || self.isDeepSeek) && self.canTransform('next').ok) {
+      const safe = dist > 8.5 || target.state === 'knockback' || target.state === 'knockdown';
+      if (safe) {
         inp.transformAction = 'next';
         return inp;
       }
     }
-    if ((self.isClaude || self.isDeepSeek) && self.blastStock >= 1 && dist > 7) {
+    if ((self.isClaude || self.isDeepSeek) && self.blastStock >= 1 && dist > 6.5) {
       const b1 = this.findSafeBlast1Slot(self);
-      if (b1 && Math.random() < 0.04) {
+      if (b1 && Math.random() < 0.055) {
         inp.skillSlotPressed = b1;
         return inp;
       }
+    }
+    // 激活因果回响 / 故事改写 / 韵律感知后主动短暂停步钓对手出手！
+    if ((self.causalCounterTimer > 0 || self.counterTimer > 0) && dist < 12) {
+      inp.moveRight = this.strafeDir * 0.2;
+      return inp;
     }
 
     // 11) 主动争夺废墟掉落物（米饭回血/Token 续航/算力块充 Sparking，不留给玩家白嫖！）
@@ -1035,19 +1122,42 @@ export class FighterAI {
       return inp;
     }
 
-    // 13) 对付龟防玩家：主动真实蓄力 J 破防玻璃碎裂！
-    if (this.superGuardBias > 0.45 && dist < 4.8 && !target.isBusyLocked()) {
+    // 13) 对付龟防玩家：只要对手在防御就果断蓄满破防（若松防则立即取消抢攻，不呆站吃变招！）
+    if (this.superGuardBias > 0.55 && target.state === 'guard' && dist < 4.8 && !target.isBusyLocked()) {
       this.superChargeHold += dt;
       inp.attackHeld = true;
       inp.attackHoldMs = this.superChargeHold * 1000;
-      if (this.superChargeHold >= 1.12) {
+      if (this.superChargeHold >= 1.06) {
         inp.attackReleased = true;
         inp.attackHoldMs = this.superChargeHold * 1000;
         this.superChargeHold = 0;
       }
       return inp;
-    } else {
+    } else if (this.superChargeHold > 0) {
+      inp.attackReleased = true;
+      inp.attackHoldMs = this.superChargeHold * 1000;
       this.superChargeHold = 0;
+      return inp;
+    }
+
+    // 13.5) 诱骗与晃步拍（bait）：制造呼吸节奏，钓对手出招后抓后摇确反！
+    if (this.superBeat === 'bait' && dist >= 4.8 && dist <= 10.5 && !self.isBusyLocked()) {
+      if (target.state === 'attack' || target.state === 'heavy_attack' || target.state === 'dash') {
+        this.superBeat = 'mixup';
+        this.superBeatTimer = 0.7;
+        this.baitHold = 0;
+      } else {
+        this.baitHold += dt;
+        if (this.baitHold < 0.25) {
+          inp.moveForward = 0.55;
+          inp.moveRight = this.strafeDir * 0.85;
+        } else {
+          inp.moveForward = -0.35;
+          inp.charge = self.ki < 460 && Math.random() < 0.35;
+        }
+        if (this.baitHold > 0.55) this.baitHold = 0;
+        return inp;
+      }
     }
 
     // 14) 高效立体避障追踪压制
@@ -1078,9 +1188,17 @@ export class FighterAI {
           return inp;
         }
       }
-      // 超级 AI 主动使用爆发冲刺重击（O+K+J 绕背轰飞接追击）
-      if (self.isHyperDashing && dist <= 12 && dist >= 5.5 && (self.sparking || self.ki >= 140) && Math.random() < 0.14) {
-        inp.attackPressed = true;
+      // 超级 AI 主动使用爆发冲刺重击（O+K+J 绕背轰飞接追击；对手龟防时更高频！）
+      if (self.isHyperDashing && dist <= 12 && dist >= 5.5 && (self.sparking || self.ki >= 110)) {
+        const bp = this.beliefGuard > 0.32 ? 0.3 : 0.16;
+        if (Math.random() < bp) {
+          inp.attackPressed = true;
+          return inp;
+        }
+      }
+      // 猎杀变身残算力对手 / 破解龟防 => 积极扑抓蒸馏！
+      if (self.grabCooldown <= 0 && dist <= 11.5 && (foeKillableTrans || this.beliefGuard > 0.36) && Math.random() < (isDistiller ? 0.3 : 0.18)) {
+        inp.grabPressed = true;
         return inp;
       }
       // 中远距气弹压制：真实蓄力 0.56~1.05s 发射击飞强气弹，轰倒后顺势追击/拾取
@@ -1099,15 +1217,22 @@ export class FighterAI {
         this.blastTick = 0.52;
       }
     } else {
-      // 近战黄金距离：极限快攻 + 任意段位衔接重击打飞并追击！
+      // 近战黄金距离：融合混招猜拳（残算力蒸馏 / J2 停手陷阱 / 任意段位接重击追击！）
       if (this.attackTick <= 0) {
-        if (self.comboStep >= 1 && (self.comboStep >= 4 || Math.random() < (isRushdown ? 0.32 : 0.2))) {
+        if (self.grabCooldown <= 0 && (foeKillableTrans || this.beliefGuard > 0.38) && Math.random() < (isDistiller ? 0.3 : 0.18)) {
+          inp.grabPressed = true;
+          this.attackTick = 0.22;
+        } else if (this.beliefAttack > 0.45 && self.comboStep === 2 && Math.random() < 0.26) {
+          inp.guard = true; // J2 停手陷阱！
+          this.attackTick = 0.18;
+        } else if (self.comboStep >= 1 && (self.comboStep >= 4 || Math.random() < (isRushdown ? 0.34 : 0.22))) {
           inp.heavyPressed = true;
           inp.heavyReleased = true;
+          this.attackTick = 0.16;
         } else {
           inp.attackPressed = true;
+          this.attackTick = 0.12;
         }
-        this.attackTick = 0.14;
       }
       inp.moveForward = dist > 3.0 ? 0.8 : 0.1;
       if (target.state !== 'hitstun') {

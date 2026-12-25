@@ -208,6 +208,7 @@ export class SparkingEngine {
   private keys = new Set<string>();
   private lightDownAt = 0;
   private lightChargeFired = false;
+  private lightImmediateAttack = false;
   private lightChargeRingTimer = 0;
   private heavyDownAt = 0;
   private blastDownAt = 0;
@@ -690,17 +691,51 @@ export class SparkingEngine {
         }
         this.queued.guardPressed = true;
       } else if (btn === 'attack') {
-        this.lightDownAt = now;
-        this.lightChargeFired = false;
+        this.onLightDown(now);
       }
     } else if (btn === 'attack' && this.lightDownAt > 0) {
-      this.queued.attackReleased = true;
-      this.queued.attackHoldMs = now - this.lightDownAt;
-      this.lightDownAt = 0;
+      this.onLightUp(now - this.lightDownAt);
     } else if (btn === 'guard') {
       this.transformDownAt = 0;
       this.transformRevertFired = false;
     }
+  }
+
+  /** 统一的轻/重击按下处理：站立/冲刺起手先判点按还是长按蓄力，绝不先挥出一记轻拳！ */
+  private onLightDown(now: number): void {
+    this.lightDownAt = now;
+    this.lightChargeFired = false;
+    this.lightImmediateAttack = false;
+    if (this.phase === 'fight' && this.fighters) {
+      const p = this.player;
+      const inChase = p.vanishChaseWindow > 0 && p.vanishChaseDelay <= 0;
+      const inHyperBurst = p.state === 'dash' && (p.isHyperDashing || p.sparking);
+      const inCombo = p.state === 'attack';
+      if (inChase || inHyperBurst || inCombo) {
+        this.queued.attack = true;
+        this.lightImmediateAttack = true;
+      }
+    } else {
+      this.queued.attack = true;
+      this.lightImmediateAttack = true;
+    }
+  }
+
+  /** 统一的轻/重击松开处理：短按(<150ms)立即出轻击；长按蓄力中松手按真实蓄力值释放重击！ */
+  private onLightUp(holdMs: number): void {
+    this.lightDownAt = 0;
+    if (this.lightChargeFired) {
+      this.lightChargeFired = false;
+      this.lightImmediateAttack = false;
+      return;
+    }
+    const playerCharging = this.fighters ? this.player.lightCharging : false;
+    if (!this.lightImmediateAttack && !playerCharging && holdMs < 165) {
+      this.queued.attack = true;
+    }
+    this.queued.attackReleased = true;
+    this.queued.attackHoldMs = holdMs;
+    this.lightImmediateAttack = false;
   }
 
   public triggerVirtualPress(btn: 'attack' | 'heavy' | 'blast' | 'perception'): void {
@@ -711,10 +746,8 @@ export class SparkingEngine {
     this.sound.unlock();
     const now = performance.now();
     if (btn === 'attack') {
-      this.queued.attack = true;
-      this.lightDownAt = now;
-      this.lightChargeFired = false;
       this.virtualHolds.attack = true;
+      this.onLightDown(now);
     }
     if (btn === 'heavy') this.queued.heavyPressed = true;
       if (btn === 'blast') {
@@ -741,12 +774,12 @@ export class SparkingEngine {
   public triggerVirtualRelease(btn: 'attack' | 'heavy' | 'blast', holdMs: number): void {
     if (btn === 'attack') {
       this.virtualHolds.attack = false;
-      this.lightDownAt = 0;
-      if (!this.lightChargeFired) {
-        this.queued.attackReleased = true;
-        this.queued.attackHoldMs = holdMs;
+      if (this.lightDownAt > 0) {
+        this.onLightUp(holdMs);
+      } else {
+        this.lightChargeFired = false;
+        this.lightImmediateAttack = false;
       }
-      this.lightChargeFired = false;
     } else if (btn === 'heavy') {
       this.queued.heavyReleased = true;
       this.queued.heavyHoldMs = holdMs;
@@ -1016,9 +1049,7 @@ export class SparkingEngine {
     }
 
     if (e.code === kb.light) {
-      this.lightDownAt = now;
-      this.lightChargeFired = false;
-      this.queued.attack = true;
+      this.onLightDown(now);
     }
     if (e.code === kb.dash) {
       this.triggerDashTap(now);
@@ -1061,12 +1092,7 @@ export class SparkingEngine {
     this.keys.delete(e.code);
     const now = performance.now();
     if (e.code === kb.light && this.lightDownAt > 0) {
-      if (!this.lightChargeFired) {
-        this.queued.attackReleased = true;
-        this.queued.attackHoldMs = now - this.lightDownAt;
-      }
-      this.lightDownAt = 0;
-      this.lightChargeFired = false;
+      this.onLightUp(now - this.lightDownAt);
     }
     if (e.code === kb.ki && this.blastDownAt > 0) {
       const holdMs = now - this.blastDownAt;
@@ -2025,13 +2051,17 @@ export class SparkingEngine {
         isPlayer &&
         inp.attackHeld &&
         this.lightDownAt > 0 &&
-        performance.now() - this.lightDownAt >= 260 &&
+        performance.now() - this.lightDownAt >= 220 &&
         (self.attackHasHit || self.stateTimer < 0.2)
       ) {
-        const trig = `J${Math.min(5, Math.max(1, ((self.comboStep - 1) % 5) + 1))}_K` as DerivationTrigger;
-        this.lightChargeFired = true;
-        this.lightDownAt = 0;
-        this.startHeavyDerivation(self, foe, trig, 0.4);
+        // 连段中长按 J：不再强制进 0.4 半蓄重击，而是无缝切入真正可蓄满破防的蓄力态！
+        self.lightCharging = true;
+        self.lightChargeTime = (performance.now() - this.lightDownAt) / 1000;
+        this.lightChargeRingTimer = 0;
+        self.state = 'idle';
+        self.vel.multiplyScalar(0.35);
+        this.sound.playSuperCharge();
+        this.applyPhysics(self, dt);
         return;
       }
 
@@ -2061,8 +2091,8 @@ export class SparkingEngine {
     if (self.state === 'heavy_attack') {
       self.stateTimer -= dt;
       if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 16);
-      if (!self.attackHasHit && self.stateTimer < 0.25 && self.stateTimer > 0.04) {
-        if (self.pos.distanceTo(foe.pos) < 4.8 * stats.reachMul) {
+      if (!self.attackHasHit && self.stateTimer < 0.28 && self.stateTimer > 0.04) {
+        if (self.pos.distanceTo(foe.pos) < 4.9 * stats.reachMul) {
           self.attackHasHit = true;
           this.resolveHeavyHit(self, foe);
         }
@@ -2073,17 +2103,20 @@ export class SparkingEngine {
       }
       if (self.stateTimer <= 0) {
         self.comboStep = 0;
-        self.attackCooldown = Math.max(self.attackCooldown, 0.36);
+        self.attackCooldown = Math.max(self.attackCooldown, 0.22);
         self.state = 'idle';
       }
       this.applyPhysics(self, dt);
       return;
     }
 
-    // 长按 J 蓄力重击（蓄力期间自带霸体，不会被普通攻击轻易打断！）
+    // 长按 J 蓄力重击（使用真实秒数推进蓄力，绝不被 0.8x 拖慢；自带霸体！）
     if (self.lightCharging && inp.attackHeld) {
-      self.lightChargeTime += dt;
-      this.lightChargeRingTimer -= dt;
+      const chargeDt = dt / GLOBAL_GAME_SPEED;
+      self.lightChargeTime = isPlayer && this.lightDownAt > 0
+        ? (performance.now() - this.lightDownAt) / 1000
+        : self.lightChargeTime + chargeDt;
+      this.lightChargeRingTimer -= chargeDt;
       self.vel.multiplyScalar(0.84);
       if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 14);
       if (this.lightChargeRingTimer <= 0) {
@@ -2101,12 +2134,12 @@ export class SparkingEngine {
           this.effects.spawnHitSpark(self.chestPos, '#ffdf6b', true);
           this.shakeIntensity = Math.max(this.shakeIntensity, 0.16);
         }
-        if (full && self.lightChargeTime - dt < 0.85) {
+        if (full && self.lightChargeTime - chargeDt < 0.85) {
           this.sound.playDeflect(true);
           this.effects.spawnShockwaveRing(self.chestPos, '#ffdf6b', 0.5, 34, 0.28, true);
         }
       }
-      // 蓄满 1.35s 自动爆裂释放
+      // 蓄满 1.35s 自动爆裂释放（必定破防碎盾！）
       if (self.lightChargeTime >= 1.35) {
         const holdMs = self.lightChargeTime * 1000;
         self.lightCharging = false;
@@ -2122,10 +2155,13 @@ export class SparkingEngine {
       const holdMs = Math.max(inp.attackHoldMs, self.lightChargeTime * 1000);
       self.lightCharging = false;
       self.lightChargeTime = 0;
-      if (holdMs >= 260) {
+      if (holdMs >= 200) {
         this.startChargedLightSmash(self, foe, holdMs);
         return;
       }
+      // 极短蓄力松手：干脆补出轻攻击，绝不吞按键！
+      this.startAttack(self, foe);
+      return;
     }
 
     // 1) 变身指令（P / ↓+P / 长按 P / ↓+O+U）
@@ -2220,8 +2256,8 @@ export class SparkingEngine {
       return;
     }
 
-    // 6) 近战攻击 J：点按高速连击 / 长按 ≥280ms 进入蓄力重击（霸体+高伤+远距击飞！AI 同样可见真实蓄力前摇）
-    const startChargePlayer = isPlayer && this.lightDownAt > 0 && performance.now() - this.lightDownAt >= 280;
+    // 6) 近战攻击 J：点按（<150ms 松手）高速轻击 / 长按 ≥150ms 直接进蓄力重击（绝不先打轻拳！）
+    const startChargePlayer = isPlayer && this.lightDownAt > 0 && performance.now() - this.lightDownAt >= 150;
     const startChargeAi = !isPlayer && inp.attackHeld && self.attackCooldown <= 0;
     if (inp.attackHeld && (startChargePlayer || startChargeAi)) {
       self.lightCharging = true;
@@ -2410,22 +2446,24 @@ export class SparkingEngine {
     this.applyPhysics(self, dt);
   }
 
-  /** 长按普通攻击 J 蓄力重击（高伤 + 远击退 + 霸体 + 命中可追击；可被普通防御挡住） */
+  /** 长按普通攻击 J 蓄力重击（真实秒数 0.15~1.02s 线性增伤增距，≥1.02s 满蓄破防碎盾；干脆前冲不僵硬！） */
   private startChargedLightSmash(self: Fighter, foe: Fighter, holdMs: number): void {
-    const ratio = Math.min(1, Math.max(0, (holdMs - 280) / 870));
+    const ratio = Math.min(1, Math.max(0, (holdMs - 150) / 870));
     const stats = self.getEffectiveStats();
     self.state = 'heavy_attack';
-    self.activeDerivation = holdMs >= 720 ? 'K_hold' : 'K_tap';
+    self.isHyperDashing = false;
+    self.isBurstSmash = false;
+    self.activeDerivation = holdMs >= 520 ? 'K_hold' : 'K_tap';
     self.activeDerivationHoldRatio = ratio;
     self.activeDerivationDamage = (40 + ratio * 38) * stats.attackMul;
-    self.stateTimer = 0.38;
+    self.stateTimer = 0.32;
     self.attackHasHit = false;
     // 出招期间同样保持霸体！
-    self.superArmorTimer = Math.max(self.superArmorTimer, 0.38);
+    self.superArmorTimer = Math.max(self.superArmorTimer, 0.34);
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
 
-    // 取消远距离自动磁吸冲刺！蓄力重击原地释放，仅保留极小前踏步惯性（挥空就挥空，手感真实）
-    self.vel.copy(self.forward.multiplyScalar(4.5));
+    // 干脆短距前冲踏步，出手有砸脸冲击感而不远距磁吸
+    self.vel.copy(self.forward.multiplyScalar(11));
     this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, self.getThemeColors().core, 0.24);
     this.sound.playDash();
   }
