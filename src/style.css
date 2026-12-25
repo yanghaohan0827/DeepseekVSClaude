@@ -400,7 +400,34 @@ body,
   animation: pulsePop 0.2s ease-in-out infinite alternate;
 }
 
+.clash-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.clash-mul {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: 'Chakra Petch', monospace;
+  font-size: 12px;
+  font-weight: 900;
+  background: rgba(8, 16, 36, 0.85);
+  border: 1px solid rgba(155, 200, 255, 0.4);
+  color: #cfe6ff;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.8);
+}
+
+.clash-mul.adv {
+  border-color: #ffd85b;
+  background: rgba(255, 180, 40, 0.28);
+  color: #fff3a8;
+  box-shadow: 0 0 14px rgba(255, 200, 65, 0.55);
+}
+
 .clash-bar-shell {
+  flex: 1 1 auto;
   height: 26px;
   background: rgba(10, 14, 28, 0.88);
   border: 3px solid #fff;
@@ -2042,7 +2069,7 @@ html, body, #app {
   }
 
   .hud-actions {
-    top: 66px !important;
+    top: 86px !important;
     bottom: auto !important;
     right: max(10px, env(safe-area-inset-right)) !important;
   }
@@ -2912,7 +2939,7 @@ html.force-landscape .hp-shell {
 }
 
 html.force-landscape .hud-actions {
-  top: 60px !important;
+  top: 86px !important;
   bottom: auto !important;
   right: 12px !important;
 }

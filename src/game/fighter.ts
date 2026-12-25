@@ -311,9 +311,12 @@ export class Fighter {
       const slowMul = this.slowTimer > 0 ? 0.55 : 1.0;
       const cot = this.cotOverclockTimer > 0;
       const oh = this.overheatedTimer > 0;
+      // DeepSeek R 与 Claude Opus（同为 2 阶）长期攻防对称微调
+      const rSymAtk = this.deepSeekFormId === 'r' ? 1.04 : 1.0;
+      const rSymTaken = this.deepSeekFormId === 'r' ? 0.9 : 1.0;
       return {
-        attackMul: r.damageOutput * tierAtkMul * (cot ? 1.1 : 1.0) * (oh ? 1.15 : 1.0),
-        damageTakenMul: df.combat.damageTakenMul * tierTakenMul * (cot ? 0.92 : 1.0) * (oh ? 1.1 : 1.0),
+        attackMul: r.damageOutput * tierAtkMul * rSymAtk * (cot ? 1.1 : 1.0) * (oh ? 1.15 : 1.0),
+        damageTakenMul: df.combat.damageTakenMul * tierTakenMul * rSymTaken * (cot ? 0.92 : 1.0) * (oh ? 1.1 : 1.0),
         moveSpeed: df.movement.freeRunSpeedMps * 1.55 * tierSpdMul * slowMul * (cot ? 1.1 : 1.0),
         dashSpeed: df.movement.dragonDash.speedMps * 1.12 * tierSpdMul * slowMul * (cot ? 1.1 : 1.0),
         kiChargeMul: (df.combat.kiChargePerSec / 60) * tierChgMul * (cot ? 1.2 : 1.0),

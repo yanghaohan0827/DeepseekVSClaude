@@ -62,6 +62,7 @@ export interface HudActions {
   onSetTrainingSandbox: (patch: Partial<TrainingSandbox>) => void;
   onResetBuildings: () => void;
   onToggleMobileSkillShortcuts: (show: boolean) => void;
+  onSetUnlimitedTime: (enabled: boolean) => void;
   onSetAiPersonality: (p: AiPersonality) => void;
   onSetAudioSettings: (patch: Partial<AudioSettings>) => void;
   onReplayKo: () => void;
@@ -200,7 +201,7 @@ export class HudView {
     if (tsOverlay) tsOverlay.style.opacity = snap.timeStopActive ? '1' : '0';
 
     const timerEl = this.root.querySelector('#hud-timer');
-    if (timerEl) timerEl.textContent = String(snap.timer).padStart(3, '0');
+    if (timerEl) timerEl.textContent = snap.unlimitedTime ? '∞' : String(snap.timer).padStart(3, '0');
     const destEl = this.root.querySelector('#hud-destruct');
     if (destEl) destEl.textContent = `💥 ${snap.destructionPct}%`;
 
@@ -270,18 +271,24 @@ export class HudView {
       }
     }
 
-    // 对波 / 冲撞高速连打狂点条
+    // 对波 / 冲撞高速连打狂点条（两侧标出变身档位推力倍率！）
     const clashWrap = this.root.querySelector('#clash-wrap') as HTMLElement | null;
     if (clashWrap) {
       if (snap.clashActive) {
         const pct = Math.round(snap.clashProgress * 100);
         const label = snap.clashKind === 'rush' ? 'SPEED CLASH' : 'BEAM CLASH';
+        const pAdv = snap.clashPlayerMul > snap.clashEnemyMul;
+        const eAdv = snap.clashEnemyMul > snap.clashPlayerMul;
         clashWrap.innerHTML = `
           <div class="clash-overlay">
             <div class="clash-title">⚡ ${label} (${snap.clashMashCount})</div>
-            <div class="clash-bar-shell" style="background:linear-gradient(90deg, ${snap.enemy.primaryColor}, #102040);">
-              <div class="clash-bar-player" style="width:${pct}%;background:linear-gradient(90deg, ${snap.player.primaryColor}, #fff5a8);"></div>
-              <div class="clash-divider" style="left:${pct}%;"></div>
+            <div class="clash-bar-row">
+              <span class="clash-mul ${pAdv ? 'adv' : ''}">1P ×${snap.clashPlayerMul.toFixed(2)}</span>
+              <div class="clash-bar-shell" style="background:linear-gradient(90deg, ${snap.enemy.primaryColor}, #102040);">
+                <div class="clash-bar-player" style="width:${pct}%;background:linear-gradient(90deg, ${snap.player.primaryColor}, #fff5a8);"></div>
+                <div class="clash-divider" style="left:${pct}%;"></div>
+              </div>
+              <span class="clash-mul ${eAdv ? 'adv' : ''}">2P ×${snap.clashEnemyMul.toFixed(2)}</span>
             </div>
           </div>
         `;
@@ -993,9 +1000,10 @@ export class HudView {
             ${dashHtml}
           </div>
           <div class="ml-combo-section">
-            <div class="ml-sec-title">气弹与追击（追击消耗 1 格 Token）</div>
+            <div class="ml-sec-title">气弹与追击（追击阶梯耗气 100/125/150 Token，第 4 次震开）</div>
             <div class="ml-combo-row"><kbd>${kI}</kbd><div class="ml-cr-main"><strong>点按气弹</strong><span class="ml-cr-meta">单发 ${Math.max(12, df.kiBlasts.tap.damagePerShot)} × 1 · 弹速 ${df.kiBlasts.tap.speedMps}m/s</span></div></div>
             <div class="ml-combo-row"><kbd>长按${kI}</kbd><div class="ml-cr-main"><strong>蓄力大气弹</strong><span class="ml-cr-meta">伤 ${df.kiBlasts.charged.damagePerShot} · 击飞/打倒</span></div></div>
+            <div class="ml-combo-row"><kbd>长按${kJ}蓄满</kbd><div class="ml-cr-main"><strong>满蓄破防重击</strong><span class="ml-cr-meta">半蓄可防御 · 蓄满 ≥1.05s 碎盾破防</span></div></div>
             <div class="ml-combo-row"><kbd>追击↑/↓/←→+${kJ}</kbd><div class="ml-cr-main"><strong>Z 瞬移追击派生</strong><span class="ml-cr-meta">↑高速抽飞撞楼 / ↓垂直下砸造坑 / ←→横绕背踢</span></div></div>
           </div>
         `;
@@ -1113,9 +1121,10 @@ export class HudView {
             ${derivHtml}
           </div>
           <div class="ml-combo-section">
-            <div class="ml-sec-title">气功弹与追击派生</div>
+            <div class="ml-sec-title">气功弹与追击派生（追击阶梯耗气 100/125/150 Token，第 4 次震开）</div>
             ${kbHtml}
-            <div class="ml-combo-row"><kbd>追击↑/↓/←→+${kJ}</kbd><div class="ml-cr-main"><strong>Z 瞬移追击派生</strong><span class="ml-cr-meta">耗 1 格 Token · ↑抽飞撞楼 / ↓下砸造坑 / ←→横绕背踢</span></div></div>
+            <div class="ml-combo-row"><kbd>长按${kJ}蓄满</kbd><div class="ml-cr-main"><strong>满蓄破防重击</strong><span class="ml-cr-meta">半蓄可防御 · 蓄满 ≥1.05s 碎盾破防</span></div></div>
+            <div class="ml-combo-row"><kbd>追击↑/↓/←→+${kJ}</kbd><div class="ml-cr-main"><strong>Z 瞬移追击派生</strong><span class="ml-cr-meta">↑抽飞撞楼 / ↓下砸造坑 / ←→横绕背踢</span></div></div>
           </div>
         `;
       }
@@ -1246,6 +1255,14 @@ export class HudView {
             <div class="st-desc">独立白米饭碗挂件、饭团算力图标、干饭弹字与语音字幕（不影响战斗数值）</div>
           </div>
           <button class="toggle-btn ${snap.ricePersonaEnabled ? 'on' : ''}" id="set-rice">${snap.ricePersonaEnabled ? '开启' : '关闭'}</button>
+        </div>
+
+        <div class="setting-row">
+          <div>
+            <div class="st-label">∞ 无限战斗时间</div>
+            <div class="st-desc">开启后去掉 180 秒倒计时限制，仅通过 KO 决胜（自动保存）</div>
+          </div>
+          <button class="toggle-btn ${snap.unlimitedTime ? 'on' : ''}" id="set-unlimited-time">${snap.unlimitedTime ? '开启' : '关闭'}</button>
         </div>
       `;
     } else if (tab === 'display') {
@@ -1385,6 +1402,10 @@ export class HudView {
       const cur = this.latestSnap ?? snap;
       this.actions.onToggleRicePersona(!cur.ricePersonaEnabled);
     });
+    this.root.querySelector('#set-unlimited-time')?.addEventListener('click', () => {
+      const cur = this.latestSnap ?? snap;
+      this.actions.onSetUnlimitedTime(!cur.unlimitedTime);
+    });
     this.root.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.actions.onSetMobileControls((btn as HTMLElement).dataset.mc as MobileControlsMode);
@@ -1489,6 +1510,11 @@ export class HudView {
     if (mcSkillsBtn) {
       mcSkillsBtn.textContent = snap.showMobileSkillShortcuts ? '显示' : '隐藏';
       mcSkillsBtn.classList.toggle('on', snap.showMobileSkillShortcuts);
+    }
+    const utBtn = this.root.querySelector('#set-unlimited-time');
+    if (utBtn) {
+      utBtn.textContent = snap.unlimitedTime ? '开启' : '关闭';
+      utBtn.classList.toggle('on', snap.unlimitedTime);
     }
     this.root.querySelectorAll('.seg-btn').forEach((btn) => {
       btn.classList.toggle('active', (btn as HTMLElement).dataset.mc === snap.mobileControlsMode);
@@ -1618,7 +1644,7 @@ export class HudView {
 
         <div class="timer-box">
           <span class="timer-label">TIME</span>
-          <span class="timer-val" id="hud-timer">${snap.timer}</span>
+          <span class="timer-val" id="hud-timer">${snap.unlimitedTime ? '∞' : snap.timer}</span>
           <span class="timer-sub" id="hud-destruct">💥 0%</span>
         </div>
 

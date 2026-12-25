@@ -289,6 +289,9 @@ export interface HudSnapshot {
   clashKind: 'beam' | 'rush';
   clashProgress: number; // 0 = enemy wins, 0.5 = tie, 1 = player wins
   clashMashCount: number;
+  clashPlayerMul: number;
+  clashEnemyMul: number;
+  unlimitedTime: boolean;
   muted: boolean;
   playerBlindAlpha: number;
   timeStopActive: boolean;

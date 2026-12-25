@@ -778,18 +778,19 @@ export class FighterAI {
       }
     }
 
-    // 3) 玩家蓄力重击（lightCharging）：现已可被常规防御 U 挡住，super_ai 灵活选择稳防反制或侧闪抓后摇！
+    // 3) 玩家蓄力重击（lightCharging）：半蓄可稳防；接近满蓄（≥0.82s 会碎盾破防！）优先高速侧闪抓后摇！
     if (target.lightCharging && dist < 8.5) {
       this.resetBlastCharge();
-      if (dist < 4.8 && Math.random() < (isSteady ? 0.68 : 0.45)) {
+      const dangerBreak = target.lightChargeTime >= 0.82;
+      if (!dangerBreak && dist < 4.8 && Math.random() < (isSteady ? 0.68 : 0.45)) {
         inp.guard = true;
         inp.guardPressed = true;
         return inp;
       }
       inp.moveRight = this.strafeDir;
-      inp.moveForward = -0.3;
+      inp.moveForward = dangerBreak ? -0.6 : -0.3;
       inp.dash = true;
-      inp.hyperDash = self.ki > 60 || self.sparking;
+      inp.hyperDash = dangerBreak || self.ki > 60 || self.sparking;
       return inp;
     }
 
@@ -927,9 +928,10 @@ export class FighterAI {
       }
     }
 
-    // 8) 击飞对手后的精准方向追击（↑抽飞砸楼 / ↓下砸造坑 / ←→横绕背踢，留足保命气力！）
-    if (self.vanishChaseWindow > 0 && self.vanishChaseDelay <= 0 && target.state === 'knockback') {
-      if (self.sparking || self.ki >= 200 || (self.ki >= 100 && self.vanishChaseCount < 2)) {
+    // 8) 击飞对手后的精准方向追击（阶梯气耗 100/125/150 Token，第 4 次触发弹开，留足保命气力！）
+    if (self.vanishChaseWindow > 0 && self.vanishChaseDelay <= 0 && target.state === 'knockback' && self.vanishChaseCount < 4) {
+      const nextCost = 100 + self.vanishChaseCount * 25;
+      if (self.sparking || self.ki >= nextCost + 90 || (self.ki >= nextCost && self.vanishChaseCount < 2)) {
         inp.attackPressed = true;
         if (self.pos.y > 14) {
           inp.moveForward = -1; // 高空砸地制造大弹坑与倒地
@@ -1038,7 +1040,7 @@ export class FighterAI {
       this.superChargeHold += dt;
       inp.attackHeld = true;
       inp.attackHoldMs = this.superChargeHold * 1000;
-      if (this.superChargeHold >= 0.96) {
+      if (this.superChargeHold >= 1.12) {
         inp.attackReleased = true;
         inp.attackHoldMs = this.superChargeHold * 1000;
         this.superChargeHold = 0;

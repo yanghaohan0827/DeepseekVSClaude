@@ -175,6 +175,13 @@ export class SparkingEngine {
       return true;
     }
   })();
+  private unlimitedTime = (() => {
+    try {
+      return localStorage.getItem('sparking_ai_unlimited_time_v1') === '1';
+    } catch {
+      return false;
+    }
+  })();
   private suspendKeys = false;
   // 140ms 输入缓冲队列：在硬直/动作末段提前按下的指令不会丢失，收招瞬间无缝衔接！
   private inputBuffer: {
@@ -551,6 +558,17 @@ export class SparkingEngine {
     this.showMobileSkillShortcuts = show;
     try {
       localStorage.setItem('sparking_ai_mobile_skills_v1', show ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    this.sound.playUI();
+    this.emitHud();
+  }
+
+  public setUnlimitedTime(enabled: boolean): void {
+    this.unlimitedTime = enabled;
+    try {
+      localStorage.setItem('sparking_ai_unlimited_time_v1', enabled ? '1' : '0');
     } catch {
       // ignore
     }
@@ -1321,7 +1339,9 @@ export class SparkingEngine {
         this.sound.playSparkingBurst();
       }
     } else if (this.phase === 'fight') {
-      this.roundTimer = Math.max(0, this.roundTimer - dt);
+      if (!this.unlimitedTime) {
+        this.roundTimer = Math.max(0, this.roundTimer - dt);
+      }
       const isSpectate = this.mode === 'ai_vs_ai';
       const pAiTier: GameMode = isSpectate ? this.aiVsAiP1Tier : this.mode;
       const eAiTier: GameMode = isSpectate ? this.aiVsAiP2Tier : this.mode;
@@ -1355,7 +1375,7 @@ export class SparkingEngine {
       this.stepScheduledEvents(dt);
       this.updateFighter(p, e, pInput, dt, true);
       this.updateFighter(e, p, eInput, dt, false);
-      this.sound.updateAmbient(dt, p.sparking || e.sparking, this.roundTimer > 0 && this.roundTimer <= 30);
+      this.sound.updateAmbient(dt, p.sparking || e.sparking, !this.unlimitedTime && this.roundTimer > 0 && this.roundTimer <= 30);
 
       // 练习模式自动缓慢回血 + 沙盒开关
       if (this.mode === 'training') {
@@ -1420,8 +1440,8 @@ export class SparkingEngine {
       this.effects.update(dt, this.elapsed);
       this.updateCamera(dt);
 
-      // 判定胜负
-      if (p.hp <= 0 || e.hp <= 0 || this.roundTimer <= 0) {
+      // 判定胜负（无限时间模式下仅 KO 决胜）
+      if (p.hp <= 0 || e.hp <= 0 || (!this.unlimitedTime && this.roundTimer <= 0)) {
         this.finishBattle();
       }
     } else if (this.phase === 'clash') {
@@ -1885,14 +1905,14 @@ export class SparkingEngine {
       return;
     }
 
-    // 击飞后的 Z 瞬移追击窗口（纯净无提示！凭节奏观察卡点按 J，消耗 1 格气瞬移到身后踢飞！）
+    // 击飞后的 Z 瞬移追击窗口（阶梯气耗 100/125/150 Token；连续互踢满 4 次强制弹开回中距防拉锯！）
     if (self.vanishChaseWindow > 0 && foe.state === 'knockback') {
       if (self.vanishChaseDelay <= 0) {
-        const maxChases = 5;
+        const maxChases = 4;
         if (inp.attackPressed && self.vanishChaseCount < maxChases) {
-          const kiCost = 100;
+          const kiCost = 100 + self.vanishChaseCount * 25;
           if (self.sparking) {
-            self.sparkingGauge = Math.max(0, self.sparkingGauge - 20);
+            self.sparkingGauge = Math.max(0, self.sparkingGauge - (20 + self.vanishChaseCount * 5));
             if (self.sparkingGauge <= 0) self.sparking = false;
             this.performVanishChase(self, foe, inp.moveForward, inp.moveRight);
             return;
@@ -2067,18 +2087,23 @@ export class SparkingEngine {
       self.vel.multiplyScalar(0.84);
       if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 14);
       if (this.lightChargeRingTimer <= 0) {
-        this.lightChargeRingTimer = 0.16;
+        this.lightChargeRingTimer = 0.14;
         const full = self.lightChargeTime >= 0.85;
         this.effects.spawnShockwaveRing(
           self.chestPos,
-          full ? '#ffdf6b' : colors.outer,
+          full ? '#ff6a3c' : colors.outer,
           0.35,
-          full ? 24 : 16,
-          0.2,
+          full ? 28 : 16,
+          full ? 0.22 : 0.2,
           true
         );
+        if (full) {
+          this.effects.spawnHitSpark(self.chestPos, '#ffdf6b', true);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.16);
+        }
         if (full && self.lightChargeTime - dt < 0.85) {
           this.sound.playDeflect(true);
+          this.effects.spawnShockwaveRing(self.chestPos, '#ffdf6b', 0.5, 34, 0.28, true);
         }
       }
       // 蓄满 1.35s 自动爆裂释放
@@ -2584,8 +2609,9 @@ export class SparkingEngine {
     const deriv = formDef?.basics.derivations.find((d) => d.trigger === trigger);
     const colors = self.getThemeColors();
     const dmg = self.activeDerivationDamage * self.getProration(false);
-    // 防御可以防住重击（破防仅由双击扑抓蒸馏与特定高耗必杀技承担）
-    const guardCrush = false;
+    // 半蓄/常规重击依旧可防御；完全蓄满（≥1.05s）重击奖励碎盾破防！
+    const isFullChargedSmash = trigger === 'K_hold' && (self.activeDerivationHoldRatio ?? 0) >= 0.88;
+    const guardCrush = isFullChargedSmash;
 
     const dir = foe.pos.clone().sub(self.pos).setY(0).normalize();
     if (dir.lengthSq() < 0.01) dir.set(0, 0, 1);
@@ -2618,6 +2644,11 @@ export class SparkingEngine {
     }
 
     const hitPos = self.chestPos.clone().lerp(foe.chestPos, 0.6);
+    if (res.guardBroken) {
+      this.triggerGuardBreakFx(foe.chestPos, '#ffbe55');
+      this.showBanner('MAX SMASH!', '满蓄破防 · 护盾击碎', '#ffdf6b', 0.85);
+      return;
+    }
     if (res.guarded) {
       // 成功防御重击：金光盾环 + 强力击退拉开距离，不触发追击窗！
       foe.vel.addScaledVector(dir, 14);
@@ -2740,10 +2771,29 @@ export class SparkingEngine {
     if (self === this.player) this.statDamageDealt += res.dealt;
     this.chaseCamTimer = 0.24; // 瞬移追击微拉镜特写！
 
-    // 重新开启下一次完美追击时间窗（飞出 0.08s 后亮起 1.05s）
-    self.vanishChaseDelay = 0.08;
-    self.vanishChaseWindow = 1.05;
-    self.vanishChaseCueShown = false;
+    // 连续互踢达到第 4 次：触发「冲击弹开」结束追击循环回中距，避免无限拉锯耗空蓝条！
+    if (self.vanishChaseCount >= 4) {
+      const sep = foe.pos.clone().sub(self.pos).setY(0);
+      if (sep.lengthSq() < 0.01) sep.copy(flatFly);
+      else sep.normalize();
+      self.vel.copy(sep.clone().multiplyScalar(-18)).add(new THREE.Vector3(0, 6, 0));
+      foe.vel.copy(sep.clone().multiplyScalar(28)).add(new THREE.Vector3(0, 8, 0));
+      self.vanishChaseWindow = 0;
+      self.vanishChaseDelay = 0;
+      foe.vanishChaseWindow = 0;
+      foe.vanishChaseDelay = 0;
+      self.vanishChaseCount = 0;
+      foe.vanishChaseCount = 0;
+      this.effects.spawnShockwaveRing(foe.chestPos, '#fff5cc', 0.9, 44, 0.42, true);
+      this.showBanner('IMPACT BREAK', '连追上限 · 震开回中距', '#ffd86e', 0.85);
+      this.sound.playExplosion();
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
+    } else {
+      // 重新开启下一次完美追击时间窗（飞出 0.08s 后亮起 1.05s）
+      self.vanishChaseDelay = 0.08;
+      self.vanishChaseWindow = 1.05;
+      self.vanishChaseCueShown = false;
+    }
 
     this.sound.playVanish();
     this.sound.playHit(true);
@@ -4183,6 +4233,9 @@ export class SparkingEngine {
       clashKind: this.clashKind,
       clashProgress: this.clashProgress,
       clashMashCount: this.clashMashCount,
+      clashPlayerMul: Number((1 + p.getFormTier() * 0.22).toFixed(2)),
+      clashEnemyMul: Number((1 + e.getFormTier() * 0.22).toFixed(2)),
+      unlimitedTime: this.unlimitedTime,
       muted: this.sound.muted,
       playerBlindAlpha: p.blindTimer > 0 ? Math.min(0.92, p.blindTimer * 0.75) : 0,
       timeStopActive: p.timeStopTimer > 0 || e.timeStopTimer > 0,

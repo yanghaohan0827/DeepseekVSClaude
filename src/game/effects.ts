@@ -168,6 +168,35 @@ export class EffectsManager {
         orbit.rotation.set(i * 0.8, i * 1.1, 0);
         g.add(orbit);
       }
+    } else if (opts?.isSkill) {
+      // 不可弹反技能气弹专属辨识外观：高亮脉冲外环 + 锥形拖尾（一眼区分普通可反弹气弹！）
+      const ring = new THREE.Mesh(
+        new THREE.TorusGeometry(rad * 1.05, Math.max(0.06, rad * 0.11), 8, 24),
+        new THREE.MeshBasicMaterial({
+          color: '#ffdf6b',
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      ring.name = 'skillRing';
+      g.add(ring);
+      const tailGeo = new THREE.ConeGeometry(Math.max(0.2, rad * 0.52), Math.max(1.8, rad * 3.0), 10);
+      tailGeo.rotateX(-Math.PI / 2); // 尖端朝 -Z（尾迹），底端贴气弹中心
+      tailGeo.translate(0, 0, -Math.max(0.9, rad * 1.5));
+      const tail = new THREE.Mesh(
+        tailGeo,
+        new THREE.MeshBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.52,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      tail.name = 'skillTail';
+      g.add(tail);
     }
     g.position.copy(origin);
     this.group.add(g);
@@ -603,6 +632,11 @@ export class EffectsManager {
       p.life -= dt;
       p.pos.addScaledVector(p.vel, dt);
       p.mesh.position.copy(p.pos);
+      if (p.isSkill && !p.isEnergyBall && p.vel.lengthSq() > 0.1) {
+        p.mesh.lookAt(p.pos.x + p.vel.x, p.pos.y + p.vel.y, p.pos.z + p.vel.z);
+        const ring = p.mesh.getObjectByName('skillRing');
+        if (ring) ring.rotation.z += dt * 9.5;
+      }
       if (p.life <= 0) {
         this.removeProjectile(i);
       }

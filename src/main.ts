@@ -137,6 +137,7 @@ const hud = new HudView(uiRoot, {
   onSetTrainingSandbox: (patch) => engine.setTrainingSandbox(patch),
   onResetBuildings: () => engine.resetArenaBuildings(),
   onToggleMobileSkillShortcuts: (show) => engine.setShowMobileSkillShortcuts(show),
+  onSetUnlimitedTime: (enabled) => engine.setUnlimitedTime(enabled),
   onSetAiPersonality: (p) => engine.setAiPersonality(p),
   onSetAudioSettings: (patch) => engine.setAudioSettings(patch),
   onReplayKo: () => engine.replayKoMoment(),
