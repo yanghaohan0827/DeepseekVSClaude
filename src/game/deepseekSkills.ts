@@ -22,10 +22,7 @@ export function tryCastDeepSeekSkill(
   const skill = getDeepSeekSkill(formId, slot);
   if (!skill) return false;
 
-  const cd = self.skillCooldowns[skill.id] ?? 0;
-  if (cd > 0) return false;
-
-  // Sparking 前置检查
+  // Sparking 前置检查（全面去除技能 CD，只要有足够资源即可释放！）
   if (skill.sparkingRequired && !self.sparking) {
     if (host.isPlayer(self)) {
       host.showBanner('需要 SPARKING!', '满气长按 [O] 爆气后按 ↓+O+I', '#67e7ff', 0.95);
@@ -86,10 +83,6 @@ export function tryCastDeepSeekSkill(
       host.showBanner('高温过载!', 'Temp 100% · 攻击 +15% / 承伤 +10%', '#ff6454', 1.1);
     }
   }
-  if (skill.cooldownMs > 0) {
-    self.skillCooldowns[skill.id] = skill.cooldownMs / 1000;
-  }
-
   if (host.isPlayer(self)) host.sound.stopCharge();
   self.faceTowards(foe.pos, 1);
   self.vel.multiplyScalar(0.18);

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createBeamMaterial } from './shaders';
+import { createBeamMaterial, createEnergyOrbMaterial, createRibbonFlowMaterial } from './shaders';
 import type { FighterId } from './types';
 
 export interface Projectile {
@@ -25,6 +25,8 @@ export interface Projectile {
   deflected?: boolean;
   reflectCount?: number;
   aiSeen?: boolean;
+  trailTimer?: number;
+  orbMats?: THREE.ShaderMaterial[];
 }
 
 interface BurstEffect {
@@ -45,8 +47,13 @@ export interface ActiveBeam {
   owner: FighterId;
   group: THREE.Group;
   coreMat: THREE.ShaderMaterial;
+  midMat: THREE.ShaderMaterial;
   outerMat: THREE.ShaderMaterial;
-  headMesh: THREE.Mesh;
+  ribbonMat: THREE.ShaderMaterial;
+  helixGroup: THREE.Group;
+  muzzleGroup: THREE.Group;
+  shockRings: THREE.Mesh[];
+  headGroup: THREE.Group;
   origin: THREE.Vector3;
   dir: THREE.Vector3;
   length: number;
@@ -139,68 +146,135 @@ export class EffectsManager {
     const rad = opts?.radius ?? 0.65;
     const speed = opts?.speed ?? 42;
     const isBall = opts?.isEnergyBall ?? false;
+    const isCharged = Boolean(opts?.causesHitstun) && !opts?.isSkill && !isBall;
     const g = new THREE.Group();
+
+    // 沸腾等离子能量球内芯（扎实不透明高亮白芯）+ 湍流外晕罩
+    const coreMat = createEnergyOrbMaterial(coreHex, colorHex, true);
+    const outerMat = createEnergyOrbMaterial(coreHex, colorHex, false);
+    const orbMats: THREE.ShaderMaterial[] = [coreMat, outerMat];
+    const segs = isBall ? 24 : isCharged ? 16 : 12;
     const core = new THREE.Mesh(
-      new THREE.SphereGeometry(isBall ? rad * 0.62 : Math.max(0.24, rad * 0.45), isBall ? 24 : 12, isBall ? 18 : 10),
-      new THREE.MeshBasicMaterial({ color: coreHex })
+      new THREE.SphereGeometry(isBall ? rad * 0.7 : Math.max(0.26, rad * 0.56), segs, segs),
+      coreMat
     );
     const outer = new THREE.Mesh(
-      new THREE.SphereGeometry(isBall ? rad : Math.max(0.42, rad * 0.72), isBall ? 24 : 12, isBall ? 18 : 10),
-      new THREE.MeshBasicMaterial({
-        color: colorHex,
-        transparent: true,
-        opacity: isBall ? 0.55 : 0.65,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
+      new THREE.SphereGeometry(isBall ? rad * 1.12 : Math.max(0.46, rad * 0.88), segs, segs),
+      outerMat
     );
     g.add(core, outer);
+
     if (isBall) {
+      // 巨型能量球：外层薄脉冲能量壳 + 三重错角粗壮轨道环
+      const halo = new THREE.Mesh(
+        new THREE.SphereGeometry(rad * 1.32, 20, 16),
+        new THREE.MeshBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.24,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          side: THREE.BackSide,
+        })
+      );
+      halo.name = 'ballHalo';
+      g.add(halo);
       for (let i = 0; i < 3; i++) {
         const orbit = new THREE.Mesh(
-          new THREE.TorusGeometry(rad * (1.12 + i * 0.14), 0.08, 8, 40),
+          new THREE.TorusGeometry(rad * (1.16 + i * 0.16), Math.max(0.09, rad * 0.042), 10, 44),
           new THREE.MeshBasicMaterial({
-            color: i % 2 === 0 ? coreHex : colorHex,
+            color: i % 2 === 0 ? '#ffffff' : colorHex,
             transparent: true,
-            opacity: 0.85,
+            opacity: 0.9,
             blending: THREE.AdditiveBlending,
             depthWrite: false,
           })
         );
-        orbit.rotation.set(i * 0.8, i * 1.1, 0);
+        orbit.rotation.set(i * 0.85, i * 1.15, 0);
+        orbit.name = `orbit_${i}`;
         g.add(orbit);
       }
-    } else if (opts?.isSkill) {
-      // 不可弹反技能气弹专属辨识外观：高亮脉冲外环 + 锥形拖尾（一眼区分普通可反弹气弹！）
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(rad * 1.05, Math.max(0.06, rad * 0.11), 8, 24),
-        new THREE.MeshBasicMaterial({
-          color: '#ffdf6b',
-          transparent: true,
-          opacity: 0.9,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
-      ring.name = 'skillRing';
-      g.add(ring);
-      const tailGeo = new THREE.ConeGeometry(Math.max(0.2, rad * 0.52), Math.max(1.8, rad * 3.0), 10);
-      tailGeo.rotateX(-Math.PI / 2); // 尖端朝 -Z（尾迹），底端贴气弹中心
-      tailGeo.translate(0, 0, -Math.max(0.9, rad * 1.5));
-      const tail = new THREE.Mesh(
-        tailGeo,
+    } else {
+      // 所有非巨球气弹统一配双层尖锐彗星尾焰（内白芯 + 外主色焰，扎实又华丽！）
+      const tailLen = opts?.isSkill
+        ? Math.max(2.6, rad * 4.2)
+        : isCharged
+          ? Math.max(2.2, rad * 3.6)
+          : Math.max(1.35, rad * 2.4);
+      const outerTailGeo = new THREE.ConeGeometry(Math.max(0.24, rad * 0.68), tailLen, 10);
+      outerTailGeo.rotateX(-Math.PI / 2);
+      outerTailGeo.translate(0, 0, -tailLen * 0.5);
+      const outerTail = new THREE.Mesh(
+        outerTailGeo,
         new THREE.MeshBasicMaterial({
           color: colorHex,
           transparent: true,
-          opacity: 0.52,
+          opacity: opts?.isSkill ? 0.68 : isCharged ? 0.62 : 0.54,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
-      tail.name = 'skillTail';
-      g.add(tail);
+      outerTail.name = 'outerTail';
+      const innerTailGeo = new THREE.ConeGeometry(Math.max(0.13, rad * 0.34), tailLen * 0.72, 8);
+      innerTailGeo.rotateX(-Math.PI / 2);
+      innerTailGeo.translate(0, 0, -tailLen * 0.32);
+      const innerTail = new THREE.Mesh(
+        innerTailGeo,
+        new THREE.MeshBasicMaterial({
+          color: '#ffffff',
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      g.add(outerTail, innerTail);
+
+      if (opts?.isSkill) {
+        // 不可弹反技能气弹：高亮脉冲金环 + 交叉副环（清晰区分于可弹反普通弹！）
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(rad * 1.12, Math.max(0.065, rad * 0.12), 8, 28),
+          new THREE.MeshBasicMaterial({
+            color: '#ffdf6b',
+            transparent: true,
+            opacity: 0.94,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        ring.name = 'skillRing';
+        const ring2 = new THREE.Mesh(
+          new THREE.TorusGeometry(rad * 0.92, Math.max(0.045, rad * 0.08), 8, 24),
+          new THREE.MeshBasicMaterial({
+            color: '#ffffff',
+            transparent: true,
+            opacity: 0.75,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        ring2.rotation.y = Math.PI * 0.5;
+        ring2.name = 'skillRing2';
+        g.add(ring, ring2);
+      } else if (isCharged) {
+        // 蓄力强气弹：配一圈倾斜高速能量环
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(rad * 1.18, Math.max(0.055, rad * 0.09), 8, 24),
+          new THREE.MeshBasicMaterial({
+            color: coreHex,
+            transparent: true,
+            opacity: 0.88,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        ring.rotation.x = 0.6;
+        ring.name = 'skillRing';
+        g.add(ring);
+      }
     }
     g.position.copy(origin);
+    g.lookAt(origin.x + dir.x, origin.y + dir.y, origin.z + dir.z);
     this.group.add(g);
 
     const proj: Projectile = {
@@ -223,6 +297,8 @@ export class EffectsManager {
       chipRatio: opts?.chipRatio ?? 0.25,
       isSkill: opts?.isSkill ?? false,
       blastLevel: isBall ? 5 : opts?.isSkill ? 3 : opts?.causesHitstun ? 2 : 1,
+      trailTimer: 0,
+      orbMats,
     };
     this.projectiles.push(proj);
     return proj;
@@ -495,46 +571,119 @@ export class EffectsManager {
     }
   ): ActiveBeam {
     const g = new THREE.Group();
-    const width = opts?.width ?? (isUlt ? 1.85 : 1.05);
-    const coreMat = createBeamMaterial('#ffffff', coreHex);
-    const outerMat = createBeamMaterial(coreHex, outerHex);
+    const width = opts?.width ?? (isUlt ? 1.95 : 1.15);
+    // 三层扎实柱体：不透明炽白内芯 + 沸腾等离子中层 + 奔涌宽厚外焰
+    const coreMat = createBeamMaterial('#ffffff', coreHex, true);
+    const midMat = createBeamMaterial('#ffffff', outerHex, false);
+    const outerMat = createBeamMaterial(coreHex, outerHex, false);
+    const ribbonMat = createRibbonFlowMaterial(outerHex, '#ffffff', isUlt ? 24.0 : 18.0);
 
-    // 柱体沿 +Y 朝向，单位长度方便缩放
-    const outerGeo = new THREE.CylinderGeometry(width, width * 0.9, 1, 20, 1, true);
+    const outerGeo = new THREE.CylinderGeometry(width * 1.18, width * 1.02, 1, 22, 6, true);
     outerGeo.translate(0, 0.5, 0);
-    const coreGeo = new THREE.CylinderGeometry(width * 0.58, width * 0.52, 1, 16, 1, true);
+    const midGeo = new THREE.CylinderGeometry(width * 0.82, width * 0.74, 1, 18, 4, true);
+    midGeo.translate(0, 0.5, 0);
+    const coreGeo = new THREE.CylinderGeometry(width * 0.48, width * 0.42, 1, 16, 4, true);
     coreGeo.translate(0, 0.5, 0);
 
-    const outerMesh = new THREE.Mesh(outerGeo, outerMat);
-    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
-    g.add(outerMesh, coreMesh);
+    g.add(
+      new THREE.Mesh(outerGeo, outerMat),
+      new THREE.Mesh(midGeo, midMat),
+      new THREE.Mesh(coreGeo, coreMat)
+    );
 
-    const headMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(width * 1.35, 16, 12),
+    // 双螺旋缠绕能量电弧带（沿单位高度 +Y 盘旋 2.5 圈！）
+    const helixGroup = new THREE.Group();
+    for (let strand = 0; strand < 2; strand++) {
+      const pts: THREE.Vector3[] = [];
+      const steps = 28;
+      const phase = strand * Math.PI;
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const ang = t * Math.PI * 5.0 + phase;
+        const r = width * (1.28 + Math.sin(t * Math.PI) * 0.14);
+        pts.push(new THREE.Vector3(Math.cos(ang) * r, t, Math.sin(ang) * r));
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const tubeGeo = new THREE.TubeGeometry(curve, 36, Math.max(0.08, width * 0.085), 5, false);
+      helixGroup.add(new THREE.Mesh(tubeGeo, ribbonMat));
+    }
+    g.add(helixGroup);
+
+    // 发射口多层反向聚能环 + 炽白闪核球
+    const muzzleGroup = new THREE.Group();
+    const muzzleCore = new THREE.Mesh(
+      new THREE.SphereGeometry(width * 1.15, 16, 12),
       new THREE.MeshBasicMaterial({
         color: '#ffffff',
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    g.add(headMesh);
-
-    // 发射口光环
-    const muzzleRing = new THREE.Mesh(
-      new THREE.RingGeometry(width * 0.9, width * 1.9, 28),
+    const muzzleRingA = new THREE.Mesh(
+      new THREE.RingGeometry(width * 1.0, width * 2.15, 32),
       new THREE.MeshBasicMaterial({
         color: outerHex,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.9,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
       })
     );
-    muzzleRing.rotation.x = Math.PI / 2;
-    g.add(muzzleRing);
+    muzzleRingA.rotation.x = Math.PI / 2;
+    const muzzleRingB = new THREE.Mesh(
+      new THREE.TorusGeometry(width * 1.48, Math.max(0.07, width * 0.08), 8, 28),
+      new THREE.MeshBasicMaterial({
+        color: '#ffffff',
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    muzzleRingB.rotation.x = Math.PI / 2;
+    muzzleGroup.add(muzzleCore, muzzleRingA, muzzleRingB);
+    g.add(muzzleGroup);
+
+    // 沿波身循环高速推进的 3 枚音障激波环
+    const shockRings: THREE.Mesh[] = [];
+    for (let k = 0; k < 3; k++) {
+      const sr = new THREE.Mesh(
+        new THREE.TorusGeometry(width * 1.38, Math.max(0.08, width * 0.075), 8, 28),
+        new THREE.MeshBasicMaterial({
+          color: k % 2 === 0 ? '#ffffff' : coreHex,
+          transparent: true,
+          opacity: 0.82,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      );
+      sr.rotation.x = Math.PI / 2;
+      g.add(sr);
+      shockRings.push(sr);
+    }
+
+    // 光束头部复合炸裂球（扎实纯白内球 + 外焰膨大晕球）
+    const headGroup = new THREE.Group();
+    headGroup.add(
+      new THREE.Mesh(
+        new THREE.SphereGeometry(width * 1.25, 16, 12),
+        new THREE.MeshBasicMaterial({ color: '#ffffff' })
+      ),
+      new THREE.Mesh(
+        new THREE.SphereGeometry(width * 1.95, 16, 12),
+        new THREE.MeshBasicMaterial({
+          color: outerHex,
+          transparent: true,
+          opacity: 0.56,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        })
+      )
+    );
+    g.add(headGroup);
 
     this.group.add(g);
 
@@ -542,8 +691,13 @@ export class EffectsManager {
       owner,
       group: g,
       coreMat,
+      midMat,
       outerMat,
-      headMesh,
+      ribbonMat,
+      helixGroup,
+      muzzleGroup,
+      shockRings,
+      headGroup,
       origin: origin.clone(),
       dir: dir.clone().normalize(),
       length: 2.0,
@@ -568,9 +722,15 @@ export class EffectsManager {
     beam.group.position.copy(beam.origin);
     beam.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), beam.dir);
     beam.group.scale.set(1, beam.length, 1);
-    // 反向缩放头部球避免被拉成椭圆
-    beam.headMesh.scale.set(1, 1 / Math.max(beam.length, 1), 1);
-    beam.headMesh.position.set(0, 1, 0);
+    const invLen = 1 / Math.max(beam.length, 1);
+    // 反向 Y 缩放避免头部、发射口与激波环被纵向拉长成扁柱
+    beam.headGroup.scale.set(1, invLen, 1);
+    beam.headGroup.position.set(0, 1, 0);
+    beam.muzzleGroup.scale.set(1, invLen, 1);
+    for (const sr of beam.shockRings) {
+      sr.scale.y = invLen;
+      sr.scale.z = 1;
+    }
   }
 
   public updateClashOrb(active: boolean, pos: THREE.Vector3, playerColor: string, enemyColor: string, elapsed: number): void {
@@ -583,38 +743,50 @@ export class EffectsManager {
     }
     if (!this.clashOrb) {
       const g = new THREE.Group();
-      const core = new THREE.Mesh(
-        new THREE.SphereGeometry(2.0, 24, 18),
-        new THREE.MeshBasicMaterial({ color: '#ffffff' })
-      );
-      const aura1 = new THREE.Mesh(
-        new THREE.SphereGeometry(2.9, 20, 16),
+      const coreMat = createEnergyOrbMaterial('#ffffff', playerColor, true);
+      const auraMat = createEnergyOrbMaterial(playerColor, enemyColor, false);
+      const core = new THREE.Mesh(new THREE.SphereGeometry(2.15, 24, 18), coreMat);
+      const aura1 = new THREE.Mesh(new THREE.SphereGeometry(3.25, 22, 16), auraMat);
+      const ringA = new THREE.Mesh(
+        new THREE.TorusGeometry(3.8, 0.18, 10, 44),
         new THREE.MeshBasicMaterial({
           color: playerColor,
           transparent: true,
-          opacity: 0.52,
+          opacity: 0.9,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
-      const aura2 = new THREE.Mesh(
-        new THREE.SphereGeometry(3.4, 20, 16),
+      const ringB = new THREE.Mesh(
+        new THREE.TorusGeometry(4.2, 0.16, 10, 44),
         new THREE.MeshBasicMaterial({
           color: enemyColor,
           transparent: true,
-          opacity: 0.42,
+          opacity: 0.9,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
-      g.add(core, aura1, aura2);
+      ringB.rotation.set(Math.PI * 0.45, Math.PI * 0.35, 0);
+      g.userData = { coreMat, auraMat, ringA, ringB };
+      g.add(core, aura1, ringA, ringB);
       this.clashOrb = g;
       this.group.add(g);
     }
     this.clashOrb.position.copy(pos);
     const pulse = 1.0 + Math.sin(elapsed * 42) * 0.18;
     this.clashOrb.scale.setScalar(pulse);
-    this.clashOrb.rotation.y += 0.25;
+    this.clashOrb.rotation.y += 0.22;
+    const ud = this.clashOrb.userData as {
+      coreMat?: THREE.ShaderMaterial;
+      auraMat?: THREE.ShaderMaterial;
+      ringA?: THREE.Mesh;
+      ringB?: THREE.Mesh;
+    };
+    if (ud.coreMat) ud.coreMat.uniforms.uTime.value = elapsed;
+    if (ud.auraMat) ud.auraMat.uniforms.uTime.value = elapsed;
+    if (ud.ringA) ud.ringA.rotation.x += 0.2;
+    if (ud.ringB) ud.ringB.rotation.z -= 0.26;
   }
 
   public removeBeam(beam: ActiveBeam): void {
@@ -629,27 +801,85 @@ export class EffectsManager {
   }
 
   public update(dt: number, elapsed: number): void {
-    // 更新射弹
+    // 更新射弹（含等离子 Shader 时间、尾焰定向、轨道环旋转与轻量尾星粒子！）
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life -= dt;
       p.pos.addScaledVector(p.vel, dt);
       p.mesh.position.copy(p.pos);
-      if (p.isSkill && !p.isEnergyBall && p.vel.lengthSq() > 0.1) {
+      if (p.orbMats) {
+        for (const m of p.orbMats) m.uniforms.uTime.value = elapsed;
+      }
+      if (p.isEnergyBall) {
+        const o0 = p.mesh.getObjectByName('orbit_0');
+        const o1 = p.mesh.getObjectByName('orbit_1');
+        const o2 = p.mesh.getObjectByName('orbit_2');
+        if (o0) o0.rotation.z += dt * 4.2;
+        if (o1) o1.rotation.x += dt * 5.0;
+        if (o2) o2.rotation.y -= dt * 3.8;
+      } else if (p.vel.lengthSq() > 0.1) {
         p.mesh.lookAt(p.pos.x + p.vel.x, p.pos.y + p.vel.y, p.pos.z + p.vel.z);
         const ring = p.mesh.getObjectByName('skillRing');
-        if (ring) ring.rotation.z += dt * 9.5;
+        if (ring) ring.rotation.z += dt * 11;
+        const ring2 = p.mesh.getObjectByName('skillRing2');
+        if (ring2) ring2.rotation.x -= dt * 9;
+        const ot = p.mesh.getObjectByName('outerTail');
+        if (ot) {
+          const flutter = 0.92 + Math.sin(elapsed * 48 + i) * 0.14;
+          ot.scale.set(1, 1, flutter);
+        }
+      }
+      // 蓄力强弹 / 技能弹 / 巨型能量球：轻量尾星拖尾（控量保证手机端 60fps）
+      if ((p.isEnergyBall || p.isSkill || p.causesHitstun) && !p.deflected && this.bursts.length < 180) {
+        p.trailTimer = (p.trailTimer ?? 0) - dt;
+        if (p.trailTimer <= 0) {
+          p.trailTimer = p.isEnergyBall ? 0.05 : 0.06;
+          const tailMat = new THREE.MeshBasicMaterial({
+            color: p.color,
+            transparent: true,
+            opacity: 0.72,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          const s = p.isEnergyBall ? p.radius * 0.34 : Math.max(0.16, p.radius * 0.36);
+          const spark = new THREE.Mesh(new THREE.OctahedronGeometry(s, 0), tailMat);
+          spark.position.copy(p.pos).add(new THREE.Vector3((Math.random() - 0.5) * s, (Math.random() - 0.5) * s, (Math.random() - 0.5) * s));
+          this.group.add(spark);
+          this.bursts.push({
+            mesh: spark,
+            life: p.isEnergyBall ? 0.28 : 0.18,
+            maxLife: p.isEnergyBall ? 0.28 : 0.18,
+            type: 'afterimage',
+            material: tailMat,
+          });
+        }
       }
       if (p.life <= 0) {
         this.removeProjectile(i);
       }
     }
 
-    // 更新光束 shader 时间与剩余时长（到期强制清理，绝不异常留存！）
+    // 更新光束 shader 时间、双螺旋电弧旋转、音障激波环高速推进与到期强制清理
     for (let i = this.beams.length - 1; i >= 0; i--) {
       const b = this.beams[i];
       b.coreMat.uniforms.uTime.value = elapsed;
+      b.midMat.uniforms.uTime.value = elapsed;
       b.outerMat.uniforms.uTime.value = elapsed;
+      b.ribbonMat.uniforms.uTime.value = elapsed;
+      b.helixGroup.rotation.y += dt * (b.isUlt ? 9.5 : 7.0);
+      b.muzzleGroup.rotation.y -= dt * 11.0;
+      const headPulse = 0.92 + Math.sin(elapsed * 56) * 0.18;
+      const invLen = 1 / Math.max(b.length, 1);
+      b.headGroup.scale.set(headPulse, headPulse * invLen, headPulse);
+      for (let k = 0; k < b.shockRings.length; k++) {
+        const sr = b.shockRings[k];
+        const prog = (elapsed * (b.isUlt ? 2.4 : 2.0) + k / b.shockRings.length) % 1;
+        sr.position.y = prog * 0.94;
+        const grow = 0.95 + prog * 0.65;
+        sr.scale.set(grow, invLen * grow, grow);
+        const srm = sr.material as THREE.MeshBasicMaterial;
+        srm.opacity = (1 - prog * 0.72) * 0.88;
+      }
       b.hitCooldown = Math.max(0, b.hitCooldown - dt);
       b.life -= dt;
       if (b.life <= 0) {

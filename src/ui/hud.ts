@@ -928,7 +928,6 @@ export class HudView {
                 <span>帧数 <b>${s.frames.startup}/${s.frames.active}/${s.frames.recovery}f</b></span>
                 <span>${guardTxt}</span>
                 ${s.clash.enabled ? '<span class="ml-tag-clash">可拼波</span>' : ''}
-                ${s.cooldownMs > 0 ? `<span>冷却 <b>${(s.cooldownMs / 1000).toFixed(0)}s</b></span>` : ''}
                 ${s.range.maxDistanceM > 0 ? `<span>射程 <b>${s.range.maxDistanceM}m</b></span>` : ''}
               </div>
               ${rules ? `<ul class="ml-sk-desc">${rules}</ul>` : ''}
@@ -1052,7 +1051,6 @@ export class HudView {
             const tags = s.hit?.tags ?? [];
             const extraBits: string[] = [];
             if (s.beamClash?.enabled) extraBits.push('可拼波');
-            if (s.requirement.internalCooldownMs) extraBits.push(`冷却 ${(s.requirement.internalCooldownMs / 1000).toFixed(0)}s`);
             if (tags.includes('homing')) extraBits.push('追踪');
             if (tags.includes('blind')) extraBits.push('致盲');
             if (tags.includes('time_stop')) extraBits.push('时停');

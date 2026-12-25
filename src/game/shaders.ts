@@ -682,27 +682,39 @@ export function createSkyDomeMaterial(): THREE.ShaderMaterial {
 }
 
 /**
- * 必杀光束流动脉冲着色器
+ * 必杀光束流动脉冲着色器（多层 FBM 等离子湍流 + 锐利纯白高能内芯 + 厚重外焰边界）
  */
-export function createBeamMaterial(coreHex: string, outerHex: string): THREE.ShaderMaterial {
+export function createBeamMaterial(coreHex: string, outerHex: string, isSolidCore = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
-    transparent: true,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    transparent: !isSolidCore,
+    depthWrite: isSolidCore,
+    blending: isSolidCore ? THREE.NormalBlending : THREE.AdditiveBlending,
     side: THREE.DoubleSide,
     uniforms: {
       uTime: { value: 0.0 },
       uCore: { value: new THREE.Color(coreHex) },
       uOuter: { value: new THREE.Color(outerHex) },
       uIntensity: { value: 1.0 },
+      uIsCore: { value: isSolidCore ? 1.0 : 0.0 },
     },
     vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uIsCore;
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vViewDir;
       void main() {
         vUv = uv;
-        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vec3 p = position;
+        // 外焰柱体沿长度方向高速鼓动呼吸，营造厚实奔涌的冲击波感
+        if (uIsCore < 0.5) {
+          float wave = sin(uv.y * 18.0 - uTime * 34.0) * 0.08 + cos(uv.y * 34.0 - uTime * 52.0 + uv.x * 12.56) * 0.04;
+          p.xz *= 1.0 + wave;
+        } else {
+          float corePulse = 1.0 + sin(uv.y * 24.0 - uTime * 40.0) * 0.04;
+          p.xz *= corePulse;
+        }
+        vec4 wp = modelMatrix * vec4(p, 1.0);
         vNormal = normalize(mat3(modelMatrix) * normal);
         vViewDir = normalize(cameraPosition - wp.xyz);
         gl_Position = projectionMatrix * viewMatrix * wp;
@@ -713,17 +725,144 @@ export function createBeamMaterial(coreHex: string, outerHex: string): THREE.Sha
       uniform vec3 uCore;
       uniform vec3 uOuter;
       uniform float uIntensity;
+      uniform float uIsCore;
       varying vec2 vUv;
       varying vec3 vNormal;
       varying vec3 vViewDir;
 
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
+          mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
       void main() {
-        float edge = pow(abs(dot(normalize(vNormal), normalize(vViewDir))), 0.65);
-        float streak = 0.72 + 0.28 * sin(vUv.y * 28.0 - uTime * 38.0 + sin(vUv.x * 18.0) * 2.0);
-        float pulse = 0.85 + 0.15 * sin(uTime * 45.0);
-        vec3 col = mix(uOuter, uCore, smoothstep(0.35, 0.85, edge)) * streak * pulse * 1.9 * uIntensity;
-        float alpha = clamp((0.38 + 0.62 * edge) * uIntensity, 0.0, 1.0);
-        gl_FragColor = vec4(col, alpha);
+        float edge = pow(abs(dot(normalize(vNormal), normalize(vViewDir))), uIsCore > 0.5 ? 0.45 : 0.72);
+        // 纵向高速流线等离子噪声
+        float n1 = noise(vec2(vUv.x * 8.0, vUv.y * 10.0 - uTime * 16.0));
+        float n2 = noise(vec2(vUv.x * 16.0 + 2.3, vUv.y * 22.0 - uTime * 28.0));
+        float streak = 0.76 + 0.48 * (n1 * 0.6 + n2 * 0.4);
+        // 高速前冲的明亮激波带
+        float surge = smoothstep(0.65, 0.98, sin(vUv.y * 16.0 - uTime * 36.0) * 0.5 + 0.5);
+        if (uIsCore > 0.5) {
+          vec3 col = mix(uOuter, vec3(1.0), smoothstep(0.25, 0.78, edge)) * (1.08 + surge * 0.28) * uIntensity;
+          gl_FragColor = vec4(col, 1.0);
+        } else {
+          float fresnel = pow(1.0 - abs(dot(normalize(vNormal), normalize(vViewDir))), 1.25);
+          vec3 col = mix(uOuter, uCore, smoothstep(0.32, 0.88, edge + surge * 0.18)) * streak * (1.45 + fresnel * 0.55) * uIntensity;
+          // 发射口略亮、边缘干脆收束
+          float alpha = clamp((0.36 + 0.64 * edge) * (0.72 + 0.28 * n1 + surge * 0.2) * uIntensity, 0.0, 0.96);
+          gl_FragColor = vec4(col, alpha);
+        }
+      }
+    `,
+  });
+}
+
+/**
+ * 沸腾等离子能量球着色器（供普通/蓄力/技能气弹与巨型能量球、对波光球共用）
+ * 扎实的炽白内芯 + 表面高速翻涌能量纹 + Fresnel 耀眼外晕
+ */
+export function createEnergyOrbMaterial(coreHex: string, outerHex: string, isSolidCore = false): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: !isSolidCore,
+    depthWrite: isSolidCore,
+    blending: isSolidCore ? THREE.NormalBlending : THREE.AdditiveBlending,
+    uniforms: {
+      uTime: { value: 0.0 },
+      uCore: { value: new THREE.Color(coreHex) },
+      uOuter: { value: new THREE.Color(outerHex) },
+      uIsCore: { value: isSolidCore ? 1.0 : 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform float uTime;
+      uniform float uIsCore;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      varying vec3 vLocal;
+      void main() {
+        vLocal = position;
+        vec3 p = position;
+        if (uIsCore < 0.5) {
+          float boil = sin(p.x * 7.0 + uTime * 18.0) * cos(p.y * 7.0 - uTime * 15.0) * sin(p.z * 7.0 + uTime * 21.0);
+          p *= 1.0 + boil * 0.06;
+        }
+        vec4 wp = modelMatrix * vec4(p, 1.0);
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        vViewDir = normalize(cameraPosition - wp.xyz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uCore;
+      uniform vec3 uOuter;
+      uniform float uIsCore;
+      varying vec3 vNormalW;
+      varying vec3 vViewDir;
+      varying vec3 vLocal;
+
+      void main() {
+        float ndotv = abs(dot(normalize(vNormalW), normalize(vViewDir)));
+        float swirl = sin(vLocal.x * 9.0 + uTime * 14.0) * 0.5 + 0.5;
+        float swirl2 = cos(vLocal.y * 11.0 - uTime * 19.0 + vLocal.z * 8.0) * 0.5 + 0.5;
+        float energy = swirl * 0.55 + swirl2 * 0.45;
+        if (uIsCore > 0.5) {
+          // 扎实内芯：中心纯净亮白，靠边带饱和主色，充满体积感！
+          vec3 col = mix(uOuter * 1.15, mix(uCore, vec3(1.0), 0.72), smoothstep(0.18, 0.72, ndotv));
+          gl_FragColor = vec4(col, 1.0);
+        } else {
+          float rim = pow(1.0 - ndotv, 1.25);
+          vec3 col = mix(uOuter, uCore, smoothstep(0.38, 0.9, energy * 0.7 + ndotv * 0.35)) * (1.35 + rim * 0.75);
+          float alpha = clamp((0.35 + 0.65 * energy) * (0.45 + 0.55 * rim + 0.25 * ndotv), 0.0, 0.95);
+          gl_FragColor = vec4(col, alpha);
+        }
+      }
+    `,
+  });
+}
+
+/**
+ * 流光丝带 / 螺旋电弧 / 彗星尾焰渐变着色器
+ */
+export function createRibbonFlowMaterial(colorHex: string, coreHex = '#ffffff', speed = 18.0): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: { value: 0.0 },
+      uColor: { value: new THREE.Color(colorHex) },
+      uCore: { value: new THREE.Color(coreHex) },
+      uSpeed: { value: speed },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uCore;
+      uniform float uSpeed;
+      varying vec2 vUv;
+      void main() {
+        float flow = 0.55 + 0.45 * sin(vUv.x * 22.0 - uTime * uSpeed);
+        float tipFade = smoothstep(0.0, 0.25, vUv.x) * (1.0 - smoothstep(0.75, 1.0, vUv.x));
+        vec3 col = mix(uColor, uCore, smoothstep(0.65, 1.0, flow)) * 1.65;
+        gl_FragColor = vec4(col, clamp(flow * (0.35 + 0.65 * tipFade), 0.0, 0.95));
       }
     `,
   });

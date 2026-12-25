@@ -33,9 +33,7 @@ export function tryCastClaudeSkill(
   // 防御中允许发动的技能（如 opus 强音冲击）
   if (self.state === 'guard' && !skill.requirement.usableInGuard) return false;
 
-  // 前置校验
-  const cd = self.skillCooldowns[skill.id] ?? 0;
-  if (cd > 0) return false;
+  // 前置校验（全面去除技能 CD，只要有足够资源即可释放！）
   if (skill.requirement.sparkingOnly && !self.sparking) {
     if (host.isPlayer(self)) {
       host.showBanner('需要 SPARKING!', '满气长按 [O] 爆气后按 ↓+O+I', '#ffd466', 0.9);
@@ -85,10 +83,6 @@ export function tryCastClaudeSkill(
     if (self.addTemperature(22) && host.isPlayer(self)) {
       host.showBanner('高温过载!', 'Temp 100% · 攻击 +15% / 承伤 +10%', '#ff6454', 1.1);
     }
-  }
-
-  if (skill.requirement.internalCooldownMs) {
-    self.skillCooldowns[skill.id] = skill.requirement.internalCooldownMs / 1000;
   }
 
   if (host.isPlayer(self)) host.sound.stopCharge();

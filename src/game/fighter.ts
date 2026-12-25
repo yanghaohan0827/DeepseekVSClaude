@@ -1917,24 +1917,23 @@ export class Fighter {
       };
       const stockUnit = this.tokenUnit;
       const chips: HudSkillChip[] = form.skills.map((s) => {
-        const cd = this.skillCooldowns[s.id] ?? 0;
         let cost = '';
-        let ready = cd <= 0;
+        let ready = true;
         if (s.slot === 'ultimate') {
           cost = 'SP';
-          ready = ready && this.sparking;
+          ready = this.sparking;
         } else if (s.cost.blastStock) {
           cost = `${s.cost.blastStock}${stockUnit}`;
-          ready = ready && this.blastStock >= s.cost.blastStock && !(s.requirement.notWhileSparking && this.sparking);
+          ready = this.blastStock >= s.cost.blastStock && !(s.requirement.notWhileSparking && this.sparking);
         } else if (s.cost.ki) {
           const bars = Math.round(s.cost.ki / 100);
           cost = this.sparking ? `SP` : `${bars}T`;
-          ready = ready && (this.sparking || this.ki >= s.cost.ki);
+          ready = this.sparking || this.ki >= s.cost.ki;
         }
         return {
           key: slotKeys[s.slot],
           name: s.nameZh,
-          cost: cd > 0 ? `${Math.ceil(cd)}s` : cost,
+          cost,
           ready,
           highlight: s.slot === 'ultimate' && this.sparking,
           slot: s.slot,
@@ -1974,26 +1973,25 @@ export class Fighter {
       const stockUnit = this.tokenUnit;
       const chips: HudSkillChip[] = DEEPSEEK_SLOT_ORDER.map((dsSlot) => {
         const s = df.skills[dsSlot];
-        const cd = this.skillCooldowns[s.id] ?? 0;
         let cost = '';
-        let ready = cd <= 0;
+        let ready = true;
         if (s.isUltimate) {
           cost = 'SP';
-          ready = ready && this.sparking && this.ki >= s.cost.kiPoints;
+          ready = this.sparking;
         } else if (s.cost.blastStocks > 0) {
           cost = `${s.cost.blastStocks}${stockUnit}`;
-          ready = ready && this.blastStock >= s.cost.blastStocks;
+          ready = this.blastStock >= s.cost.blastStocks && !(s.instantSparking && this.sparking);
           if (s.instantSparking) {
             ready = ready && this.ki >= s.instantSparking.minKiBeforeCast;
           }
         } else {
-          cost = `${s.cost.kiBars}T`;
-          ready = ready && this.ki >= s.cost.kiPoints;
+          cost = this.sparking ? 'SP' : `${s.cost.kiBars}T`;
+          ready = this.sparking || this.ki >= s.cost.kiPoints;
         }
         return {
           key: slotKeys[dsSlot],
           name: s.nameZh,
-          cost: cd > 0 ? `${Math.ceil(cd)}s` : cost,
+          cost,
           ready,
           highlight: s.isUltimate && this.sparking,
           slot: slotMap[dsSlot],

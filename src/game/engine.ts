@@ -160,6 +160,8 @@ export class SparkingEngine {
   }
   private lastFrameDt = 0.016;
   private camSideBias = 1.9;
+  private superCamKey = '';
+  private superCamElapsed = 0;
   private skyDarkenTarget = 0;
   private skyTintHex = '#ff7a2b';
   private camPos = new THREE.Vector3(0, 4, 18);
@@ -5013,15 +5015,113 @@ export class SparkingEngine {
       return;
     }
 
-    // 必杀蓄力 / 变身短特写镜头
-    if (p.state === 'super_charge' || p.state === 'ult_charge' || p.state === 'transform') {
-      const side = new THREE.Vector3(Math.cos(p.yaw), 0, -Math.sin(p.yaw));
-      const distF = p.state === 'transform' ? 3.2 : 4.2;
-      const closePos = p.chestPos.clone().addScaledVector(p.forward, distF).addScaledVector(side, p.state === 'transform' ? 1.4 : 2.2).add(new THREE.Vector3(0, 0.45, 0));
-      this.camPos.lerp(closePos, Math.min(1, dt * 10));
-      this.camLook.lerp(p.chestPos, Math.min(1, dt * 12));
+    // 大招/必杀/变身分镜导演系统：
+    // 1) 变身：前 0.55s 高光特写自己 → 冲击波爆发后拉远展示全景
+    // 2) 必杀/终极奥义：先给自己 0.42s / 0.58s 帅气高光起手特写 → 立刻切向弹道/光束侧景或对手受击震撼视角！
+    const isSuperState = (st: FighterState) =>
+      st === 'super_charge' || st === 'ult_charge' || st === 'super_fire' || st === 'ult_fire' || st === 'transform';
+    const caster = isSuperState(p.state) ? p : isSuperState(e.state) ? e : null;
+    if (caster) {
+      const victim = caster === p ? e : p;
+      const isTransform = caster.state === 'transform';
+      const isUlt = caster.state === 'ult_charge' || caster.state === 'ult_fire';
+      const key = `${caster.profile.id}:${isTransform ? 'tf' : isUlt ? 'ult' : 'sup'}`;
+      if (this.superCamKey !== key) {
+        this.superCamKey = key;
+        this.superCamElapsed = 0;
+      } else {
+        this.superCamElapsed += dt;
+      }
+
+      const highlightDur = isTransform ? 0.55 : isUlt ? 0.58 : 0.42;
+      const axis = victim.pos.clone().sub(caster.pos).setY(0);
+      if (axis.lengthSq() < 0.01) axis.copy(caster.forward);
+      else axis.normalize();
+      const side = new THREE.Vector3(-axis.z, 0, axis.x);
+
+      if (this.superCamElapsed < highlightDur) {
+        // 第一幕：施法者低角度高光近景特写
+        const sideCaster = new THREE.Vector3(Math.cos(caster.yaw), 0, -Math.sin(caster.yaw));
+        const distF = isTransform ? 3.2 : 3.9;
+        const closePos = caster.chestPos
+          .clone()
+          .addScaledVector(caster.forward, distF)
+          .addScaledVector(sideCaster, isTransform ? 1.4 : 2.0)
+          .add(new THREE.Vector3(0, 0.35, 0));
+        const safeClose = this.arena.clampCameraFromObstacles(caster.chestPos, closePos);
+        this.camPos.lerp(safeClose, Math.min(1, dt * 11));
+        this.camLook.lerp(caster.chestPos, Math.min(1, dt * 14));
+        this.applyCameraShake();
+        return;
+      }
+
+      if (isTransform) {
+        // 变身第二幕：拉远展示震飞全景
+        const widePos = caster.chestPos
+          .clone()
+          .addScaledVector(side, 8.8)
+          .addScaledVector(axis, -2.5)
+          .add(new THREE.Vector3(0, 2.8, 0));
+        const safeWide = this.arena.clampCameraFromObstacles(caster.chestPos, widePos);
+        this.camPos.lerp(safeWide, Math.min(1, dt * 8.5));
+        this.camLook.lerp(caster.chestPos.clone().lerp(victim.chestPos, 0.35), Math.min(1, dt * 10));
+        this.applyCameraShake();
+        return;
+      }
+
+      // 第二幕 A：若场上有施法者的巨型能量球，跟随能量球望向对手！
+      const energyBall = this.effects.projectiles.find((pr) => pr.owner === caster.profile.id && pr.isEnergyBall);
+      if (energyBall) {
+        const ballDir = victim.chestPos.clone().sub(energyBall.pos).setY(0);
+        if (ballDir.lengthSq() < 0.01) ballDir.copy(axis);
+        else ballDir.normalize();
+        const ballSide = new THREE.Vector3(-ballDir.z, 0, ballDir.x);
+        const targetCam = energyBall.pos
+          .clone()
+          .addScaledVector(ballDir, -7.2)
+          .addScaledVector(ballSide, 5.4)
+          .add(new THREE.Vector3(0, 2.4, 0));
+        const targetLook = victim.chestPos.clone().lerp(energyBall.pos, 0.28);
+        const safe = this.arena.clampCameraFromObstacles(targetLook, targetCam);
+        this.camPos.lerp(safe, Math.min(1, dt * 9.0));
+        this.camLook.lerp(targetLook, Math.min(1, dt * 11));
+        this.applyCameraShake();
+        return;
+      }
+
+      // 第二幕 B：若场上有施法者的光束，切至偏对手一侧的影院广角，完整展现光波轰击对手！
+      const activeBeam = caster.activeBeamRef as ActiveBeam | null;
+      if (activeBeam) {
+        const dBeam = Math.max(4, caster.pos.distanceTo(victim.pos));
+        const targetCam = victim.chestPos
+          .clone()
+          .addScaledVector(side, THREE.MathUtils.clamp(6.8 + dBeam * 0.22, 7.2, 13.5))
+          .addScaledVector(axis, 2.6)
+          .add(new THREE.Vector3(0, 2.2, 0));
+        const targetLook = victim.chestPos.clone().lerp(caster.chestPos, 0.24);
+        const safe = this.arena.clampCameraFromObstacles(targetLook, targetCam);
+        this.camPos.lerp(safe, Math.min(1, dt * 8.5));
+        this.camLook.lerp(targetLook, Math.min(1, dt * 10));
+        this.applyCameraShake();
+        return;
+      }
+
+      // 第二幕 C：彗星雨 / 天降光柱 / 终章轰炸 / 追踪弹幕（即使仍停在 ult_charge/super_charge！）：
+      // 干脆利落切至对手身旁低仰角广角受击机位，直击对手头顶/四周漫天炸裂！
+      const targetCam = victim.chestPos
+        .clone()
+        .addScaledVector(axis, 7.2)
+        .addScaledVector(side, 5.2)
+        .add(new THREE.Vector3(0, 2.1, 0));
+      const targetLook = victim.chestPos.clone().add(new THREE.Vector3(0, 0.6, 0));
+      const safe = this.arena.clampCameraFromObstacles(targetLook, targetCam);
+      this.camPos.lerp(safe, Math.min(1, dt * 9.5));
+      this.camLook.lerp(targetLook, Math.min(1, dt * 12));
       this.applyCameraShake();
       return;
+    } else {
+      this.superCamKey = '';
+      this.superCamElapsed = 0;
     }
 
     // 经典 3D 过肩追尾锁定镜头（动态切肩 + 挡墙自动转正 + 致盲脱锁 + 后脑防穿模平面！）

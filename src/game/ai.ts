@@ -92,14 +92,13 @@ export class FighterAI {
       if (!sk) {
         return { slot, type: 'none', kiCost: 9999, stockCost: 99, ready: false, clashable: false };
       }
-      const cd = self.skillCooldowns[sk.id] ?? 0;
       const kiCost = sk.cost.ki ?? 0;
       const stockCost = sk.cost.blastStock ?? 0;
       const ultOk = !sk.requirement.sparkingOnly || self.sparking;
       const notSpOk = !sk.requirement.notWhileSparking || !self.sparking;
       const kiOk = sk.requirement.sparkingOnly ? self.sparking : (self.sparking || self.ki >= kiCost);
       const stockOk = self.blastStock >= stockCost;
-      const ready = cd <= 0 && ultOk && notSpOk && kiOk && stockOk;
+      const ready = ultOk && notSpOk && kiOk && stockOk;
       return {
         slot,
         type: sk.type,
@@ -112,7 +111,6 @@ export class FighterAI {
 
     if (self.isDeepSeek) {
       const sk = getDeepSeekSkill(self.deepSeekFormId, slot);
-      const cd = self.skillCooldowns[sk.id] ?? 0;
       const kiCost = sk.cost.kiPoints;
       const stockCost = sk.cost.blastStocks;
       const ultOk = !sk.isUltimate || self.sparking;
@@ -120,7 +118,7 @@ export class FighterAI {
       const minKiOk = sk.instantSparking ? self.ki >= sk.instantSparking.minKiBeforeCast : true;
       const kiOk = sk.isUltimate ? self.sparking : (self.sparking || self.ki >= kiCost);
       const stockOk = self.blastStock >= stockCost;
-      const ready = cd <= 0 && ultOk && notSpOk && minKiOk && kiOk && stockOk;
+      const ready = ultOk && notSpOk && minKiOk && kiOk && stockOk;
       return {
         slot,
         type: sk.type,
