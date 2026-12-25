@@ -150,13 +150,14 @@ export function tryCastDeepSeekSkill(
             .addScaledVector(right, spread * 1.6)
             .add(new THREE.Vector3(0, 0.55 + (i % 3) * 0.35, 0));
           const dir = foe.chestPos.clone().sub(origin).normalize();
-          dir.addScaledVector(right, spread * 0.35).normalize();
+          dir.addScaledVector(right, spread * 0.2).normalize();
           host.effects.spawnKiBlast(self.profile.id, origin, dir, pal.sonarRingPrimary, '#ffffff', perDmg, {
-            speed: 44,
-            radius: 0.58,
-            life: 2.8,
-            homingDegPerSec: 75,
+            speed: 56,
+            radius: 0.72,
+            life: 3.0,
+            homingDegPerSec: 125,
             causesHitstun: true,
+            perceptionDeflectable: false,
             chipRatio: skill.damage.chipRatio,
             isSkill: true,
           });

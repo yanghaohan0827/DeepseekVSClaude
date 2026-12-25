@@ -251,10 +251,38 @@ export class Fighter {
     return form.skills.find((s) => s.slot === slot) ?? null;
   }
 
+  /** 变身档位：haiku/flash=0，sonnet/pro=1，opus/r=2，fable=3 */
+  public getFormTier(): number {
+    switch (this.formId) {
+      case 'sonnet':
+      case 'pro':
+        return 1;
+      case 'opus':
+      case 'r':
+        return 2;
+      case 'fable':
+        return 3;
+      default:
+        return 0;
+    }
+  }
+
   public getEffectiveStats(): FormStats {
+    const tier = this.getFormTier();
+    // 高档位变身综合收益强化（攻击/减伤/机动/充 Token 全面感知拉升！）
+    const tierAtkMul = tier === 3 ? 1.3 : tier === 2 ? 1.2 : tier === 1 ? 1.12 : 1.0;
+    const tierTakenMul = tier === 3 ? 0.76 : tier === 2 ? 0.8 : tier === 1 ? 0.88 : 1.0;
+    const tierSpdMul = tier === 3 ? 1.2 : tier === 2 ? 1.14 : tier === 1 ? 1.08 : 1.0;
+    const tierChgMul = tier === 3 ? 1.35 : tier === 2 ? 1.25 : tier === 1 ? 1.15 : 1.0;
+
     const form = this.getFormDef();
     if (form) {
       const s = { ...form.stats };
+      s.attackMul *= tierAtkMul;
+      s.damageTakenMul *= tierTakenMul;
+      s.moveSpeed *= tierSpdMul;
+      s.dashSpeed *= tierSpdMul;
+      s.kiChargeMul *= tierChgMul;
       if (this.armorBuffTimer > 0) {
         s.attackMul *= 1.1;
         s.kiDrainPerSec *= 2;
@@ -284,11 +312,11 @@ export class Fighter {
       const cot = this.cotOverclockTimer > 0;
       const oh = this.overheatedTimer > 0;
       return {
-        attackMul: r.damageOutput * (cot ? 1.1 : 1.0) * (oh ? 1.15 : 1.0),
-        damageTakenMul: df.combat.damageTakenMul * (cot ? 0.92 : 1.0) * (oh ? 1.1 : 1.0),
-        moveSpeed: df.movement.freeRunSpeedMps * 1.55 * slowMul * (cot ? 1.1 : 1.0),
-        dashSpeed: df.movement.dragonDash.speedMps * 1.12 * slowMul * (cot ? 1.1 : 1.0),
-        kiChargeMul: (df.combat.kiChargePerSec / 60) * (cot ? 1.2 : 1.0),
+        attackMul: r.damageOutput * tierAtkMul * (cot ? 1.1 : 1.0) * (oh ? 1.15 : 1.0),
+        damageTakenMul: df.combat.damageTakenMul * tierTakenMul * (cot ? 0.92 : 1.0) * (oh ? 1.1 : 1.0),
+        moveSpeed: df.movement.freeRunSpeedMps * 1.55 * tierSpdMul * slowMul * (cot ? 1.1 : 1.0),
+        dashSpeed: df.movement.dragonDash.speedMps * 1.12 * tierSpdMul * slowMul * (cot ? 1.1 : 1.0),
+        kiChargeMul: (df.combat.kiChargePerSec / 60) * tierChgMul * (cot ? 1.2 : 1.0),
         attackSpeedMul: r.attackSpeed * slowMul * (cot ? 1.12 : 1.0),
         reachMul: this.deepSeekFormId === 'r' ? 1.18 : this.deepSeekFormId === 'pro' ? 1.08 : 1.0,
         hitstunDealtMul: this.deepSeekFormId === 'r' ? 1.15 : 1.0,
@@ -727,21 +755,21 @@ export class Fighter {
     }
   }
 
-  /** 获取当前形态 Token/饭团变化率（正数=恢复/s，负数=变身缓减/s） */
+  /** 获取当前形态 算力/饭团变化率（正数=恢复/s，负数=变身缓减/s） */
   public getTokenDrainRate(): number {
     switch (this.formId) {
       case 'sonnet':
-        return -0.025; // ~40s / 1 Token
+        return -0.015; // ~67s / 1 算力
       case 'opus':
-        return -0.055; // ~18s / 1 Token
+        return -0.035; // ~28s / 1 算力
       case 'fable':
-        return -0.09; // ~11s / 1 Token
+        return -0.055; // ~18s / 1 算力
       case 'pro':
-        return -0.03; // ~33s / 1 饭团
+        return -0.018; // ~55s / 1 饭团
       case 'r':
-        return -0.065; // ~15s / 1 饭团
+        return -0.04; // ~25s / 1 饭团
       default:
-        return 1 / 12; // 常态每 12s 自动恢复 1 颗
+        return 1 / 7.0; // 常态每 7s 自动恢复 1 颗算力/饭团
     }
   }
 

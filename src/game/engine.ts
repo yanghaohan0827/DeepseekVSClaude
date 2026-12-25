@@ -1220,8 +1220,12 @@ export class SparkingEngine {
   private registerClashMash(): void {
     this.clashMashCount += 1;
     const eff = this.playerBeam?.mashEfficiency ?? 1.0;
+    // 高变身档位在对波/拼拳中拥有明显推力优势（每阶 +22%）
+    const pTierMul = 1 + this.player.getFormTier() * 0.22;
+    const eTierMul = 1 + this.enemy.getFormTier() * 0.22;
+    const formAdv = THREE.MathUtils.clamp(pTierMul / eTierMul, 0.65, 1.65);
     const pow = (this.playerBeam?.clashPower ?? 1.0) / Math.max(0.5, this.enemyBeam?.clashPower ?? 1.0);
-    this.clashProgress = Math.min(0.98, this.clashProgress + 0.068 * eff * pow);
+    this.clashProgress = Math.min(0.98, this.clashProgress + 0.068 * eff * pow * formAdv);
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.35);
     this.sound.playHit(false);
     this.effects.setSpeedLines(0.9, this.player.getThemeColors().core);
@@ -1618,11 +1622,11 @@ export class SparkingEngine {
       return true;
     }
 
-    // 3) 识破弹反 Perception (O + I)
+    // 3) 识破弹反 Perception (U + I)：技能弹幕与巨型能量球不可被弹反！
     if (defender.state === 'perception' && defender.perceptionTimer > 0 && !isUltimate) {
       const formDef = defender.getFormDef();
       const deflects = formDef?.basics.defense.perception.deflects ?? ['melee', 'ki_blast', 'barrage'];
-      if (deflects.includes(category)) {
+      if (deflects.includes(category) && category !== 'barrage' && category !== 'energy_ball') {
         defender.perceptionTimer = 0;
         defender.state = 'idle';
         if (category === 'melee' || category === 'rush_super') {
@@ -1942,7 +1946,7 @@ export class SparkingEngine {
             self.registerHitDealt(res.dealt, 'melee');
             if (isPlayer) this.statDamageDealt += res.dealt;
             if (!res.guarded) {
-              self.addTokenProgress(0.055);
+              self.addTokenProgress(0.075);
               if (res.emptyKiDevolved) {
                 this.showBanner('Token 耗尽!', `${foe.profile.name} Token 见底受击，退回常态！`, '#ff8855', 1.2);
               }
@@ -2001,7 +2005,7 @@ export class SparkingEngine {
         isPlayer &&
         inp.attackHeld &&
         this.lightDownAt > 0 &&
-        performance.now() - this.lightDownAt >= 165 &&
+        performance.now() - this.lightDownAt >= 260 &&
         (self.attackHasHit || self.stateTimer < 0.2)
       ) {
         const trig = `J${Math.min(5, Math.max(1, ((self.comboStep - 1) % 5) + 1))}_K` as DerivationTrigger;
@@ -2064,7 +2068,7 @@ export class SparkingEngine {
       if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 14);
       if (this.lightChargeRingTimer <= 0) {
         this.lightChargeRingTimer = 0.16;
-        const full = self.lightChargeTime >= 0.62;
+        const full = self.lightChargeTime >= 0.85;
         this.effects.spawnShockwaveRing(
           self.chestPos,
           full ? '#ffdf6b' : colors.outer,
@@ -2073,12 +2077,12 @@ export class SparkingEngine {
           0.2,
           true
         );
-        if (full && self.lightChargeTime - dt < 0.62) {
+        if (full && self.lightChargeTime - dt < 0.85) {
           this.sound.playDeflect(true);
         }
       }
-      // 蓄满 0.95s 自动爆裂释放
-      if (self.lightChargeTime >= 0.95) {
+      // 蓄满 1.35s 自动爆裂释放
+      if (self.lightChargeTime >= 1.35) {
         const holdMs = self.lightChargeTime * 1000;
         self.lightCharging = false;
         self.lightChargeTime = 0;
@@ -2164,8 +2168,8 @@ export class SparkingEngine {
       return;
     }
 
-    // 6) 近战攻击 J：点按高速连击 / 长按 ≥180ms 进入蓄力重击（霸体+高伤+破防！AI 同样可见真实蓄力前摇）
-    const startChargePlayer = isPlayer && this.lightDownAt > 0 && performance.now() - this.lightDownAt >= 180;
+    // 6) 近战攻击 J：点按高速连击 / 长按 ≥280ms 进入蓄力重击（霸体+高伤+远距击飞！AI 同样可见真实蓄力前摇）
+    const startChargePlayer = isPlayer && this.lightDownAt > 0 && performance.now() - this.lightDownAt >= 280;
     const startChargeAi = !isPlayer && inp.attackHeld && self.attackCooldown <= 0;
     if (inp.attackHeld && (startChargePlayer || startChargeAi)) {
       self.lightCharging = true;
@@ -2239,7 +2243,7 @@ export class SparkingEngine {
       if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 10);
       self.vel.multiplyScalar(0.76);
       self.addKi(75 * stats.kiChargeMul * dt);
-      self.addTokenProgress(0.095 * dt);
+      self.addTokenProgress(0.13 * dt);
       if (isPlayer) {
         this.sound.startCharge();
         this.sound.updateChargePitch(self.ki / self.maxKi);
@@ -2343,10 +2347,10 @@ export class SparkingEngine {
 
   /** 长按普通攻击 J 蓄力重击（高伤 + 远击退 + 霸体 + 命中可追击；可被普通防御挡住） */
   private startChargedLightSmash(self: Fighter, foe: Fighter, holdMs: number): void {
-    const ratio = Math.min(1, Math.max(0, (holdMs - 260) / 560));
+    const ratio = Math.min(1, Math.max(0, (holdMs - 280) / 870));
     const stats = self.getEffectiveStats();
     self.state = 'heavy_attack';
-    self.activeDerivation = holdMs >= 520 ? 'K_hold' : 'K_tap';
+    self.activeDerivation = holdMs >= 720 ? 'K_hold' : 'K_tap';
     self.activeDerivationHoldRatio = ratio;
     self.activeDerivationDamage = (40 + ratio * 38) * stats.attackMul;
     self.stateTimer = 0.38;
@@ -2457,8 +2461,8 @@ export class SparkingEngine {
         this.hitstop = Math.max(this.hitstop, 0.085);
 
         if (rush.vanishChaseAfter) {
-          self.vanishChaseDelay = 0.16;
-          self.vanishChaseWindow = 0.62;
+          self.vanishChaseDelay = 0.08;
+          self.vanishChaseWindow = 1.05;
           self.vanishChaseCueShown = false;
           self.vanishChaseCount = 0;
         }
@@ -2585,9 +2589,10 @@ export class SparkingEngine {
 
     const dir = foe.pos.clone().sub(self.pos).setY(0).normalize();
     if (dir.lengthSq() < 0.01) dir.set(0, 0, 1);
-    let knock: THREE.Vector3 | null = dir.clone().multiplyScalar(36).add(new THREE.Vector3(0, 7, 0));
-    if (deriv?.knockback.direction === 'up') knock = new THREE.Vector3(dir.x * 5, 16, dir.z * 5);
-    else if (deriv?.knockback.direction === 'down') knock = new THREE.Vector3(dir.x * 6, -20, dir.z * 6);
+    const launchSpd = 52 + (self.activeDerivationHoldRatio ?? 0) * 14;
+    let knock: THREE.Vector3 | null = dir.clone().multiplyScalar(launchSpd).add(new THREE.Vector3(0, 9, 0));
+    if (deriv?.knockback.direction === 'up') knock = new THREE.Vector3(dir.x * 8, 22, dir.z * 8);
+    else if (deriv?.knockback.direction === 'down') knock = new THREE.Vector3(dir.x * 9, -28, dir.z * 9);
 
     const res = foe.takeDamage(dmg, (deriv?.hitstunMs ?? 550) / 1000, knock, {
       guardable: true,
@@ -2623,9 +2628,9 @@ export class SparkingEngine {
       return;
     }
 
-    // 触发完美追击时间窗！（仅重击打飞会开启，与普攻第 5 段打飞明确区分！）
-    self.vanishChaseDelay = 0.16;
-    self.vanishChaseWindow = 0.62;
+    // 触发完美追击时间窗！（加大击飞距离与黄金窗口，配合 J 或方向+J 轻松接上瞬移踢飞！）
+    self.vanishChaseDelay = 0.08;
+    self.vanishChaseWindow = 1.05;
     self.vanishChaseCueShown = false;
     self.vanishChaseCount = 0;
     self.vanishChaseFreeFirst = false;
@@ -2731,13 +2736,13 @@ export class SparkingEngine {
     const dmg = 32 * self.getEffectiveStats().attackMul * self.getProration(false);
     const res = foe.takeDamage(dmg, 0.9, knock, { guardable: false, isHeavyOrSkill: true });
     self.registerHitDealt(res.dealt, 'melee');
-    self.addTokenProgress(0.11);
+    self.addTokenProgress(0.14);
     if (self === this.player) this.statDamageDealt += res.dealt;
     this.chaseCamTimer = 0.24; // 瞬移追击微拉镜特写！
 
-    // 重新开启下一次完美追击时间窗（飞出 0.16s 后再亮起 0.62s）
-    self.vanishChaseDelay = 0.16;
-    self.vanishChaseWindow = 0.62;
+    // 重新开启下一次完美追击时间窗（飞出 0.08s 后亮起 1.05s）
+    self.vanishChaseDelay = 0.08;
+    self.vanishChaseWindow = 1.05;
     self.vanishChaseCueShown = false;
 
     this.sound.playVanish();
@@ -2759,49 +2764,45 @@ export class SparkingEngine {
     const mode = isCharged ? 'charged' : isMoving ? 'moving' : 'tap';
     const spec = formDef?.basics.kiBlasts.find((k) => k.mode === mode);
 
-    const kiCost = isCharged ? Math.round(32 + chargeRatio * 28) : (spec ? spec.kiCostPerShot * spec.shotsPerInput : 10);
+    const kiCost = isCharged ? Math.round(32 + chargeRatio * 28) : (spec?.kiCostPerShot ?? 10);
     if (!self.sparking && self.ki < kiCost) return;
     if (self.sparking) self.sparkingGauge = Math.max(0, self.sparkingGauge - (isCharged ? 5 + chargeRatio * 4 : 1.5));
     else self.addKi(-kiCost);
 
-    self.blastCooldown = isCharged ? 0.48 : self.sparking ? 0.12 : 0.2;
+    self.blastCooldown = isCharged ? 0.5 : self.sparking ? 0.14 : 0.2;
     self.state = 'blast';
     self.stateTimer = 0.18;
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
 
-    const count = isCharged ? 1 : (spec?.shotsPerInput ?? 1);
+    // 统一所有角色点按/移动/蓄力气弹均为单发（1 个）
+    const count = 1;
     const baseDir = self.blindTimer > 0
       ? self.forward.clone()
       : foe.chestPos.clone().sub(self.chestPos).normalize();
     const right = new THREE.Vector3(-baseDir.z, 0, baseDir.x).normalize();
 
     for (let i = 0; i < count; i++) {
-      const spread = count > 1 ? (i - (count - 1) * 0.5) * 0.28 : 0;
-      const dir = baseDir.clone().addScaledVector(right, spread).normalize();
+      const dir = baseDir.clone().normalize();
+      void right;
       const origin = self.chestPos.clone().addScaledVector(dir, 1.2);
-      const delay = self.formId === 'fable' && mode === 'moving' ? 0.15 + i * 0.12 : 0;
-      const dmg = isCharged ? 34 + chargeRatio * 34 : (spec?.damagePerShot ?? 12);
-      const rad = isCharged ? 0.95 + chargeRatio * 0.55 : 0.6;
-      const spd = isCharged ? 52 + chargeRatio * 10 : (spec?.speed ?? 46);
-      const fireFn = () => {
-        this.effects.spawnKiBlast(
-          self.profile.id,
-          origin,
-          dir,
-          colors.outer,
-          colors.core,
-          dmg * self.getProration(false),
-          {
-            speed: spd,
-            radius: rad,
-            homingDegPerSec: Math.min(58, spec?.homingDegPerSec ?? (isCharged ? 45 : 32)),
-            pierce: spec?.pierce ?? false,
-            causesHitstun: isCharged || Boolean(spec?.causesHitstun),
-          }
-        );
-      };
-      if (delay > 0) this.schedule(delay, self.profile.id, fireFn);
-      else fireFn();
+      const dmg = isCharged ? 34 + chargeRatio * 34 : Math.max(12, spec?.damagePerShot ?? 14);
+      const rad = isCharged ? 0.95 + chargeRatio * 0.55 : 0.62;
+      const spd = isCharged ? 52 + chargeRatio * 10 : (spec?.speed ?? 48);
+      this.effects.spawnKiBlast(
+        self.profile.id,
+        origin,
+        dir,
+        colors.outer,
+        colors.core,
+        dmg * self.getProration(false),
+        {
+          speed: spd,
+          radius: rad,
+          homingDegPerSec: Math.min(58, spec?.homingDegPerSec ?? (isCharged ? 45 : 32)),
+          pierce: spec?.pierce ?? false,
+          causesHitstun: isCharged || Boolean(spec?.causesHitstun),
+        }
+      );
     }
     this.sound.playBlastForFighter(self.profile.id);
   }
@@ -3367,7 +3368,7 @@ export class SparkingEngine {
         proj.mesh.rotation.x += dt * 1.4;
       }
 
-      // 公平可控的气弹追踪（真正按角度/秒限速 + 超过前向锥角立即停止追踪，绝不 180° 掉头锁死！）
+      // 气弹追踪分流：普通气弹温和可控，技能气弹拥有明显更强的追踪角速度与转弯锥角！
       if (proj.homingDegPerSec > 0 && attacker.blindTimer <= 0) {
         const toTarget = target.chestPos.clone().sub(proj.pos);
         const dist = toTarget.length();
@@ -3375,9 +3376,12 @@ export class SparkingEngine {
           const curDir = proj.vel.clone().normalize();
           const desiredDir = toTarget.divideScalar(dist);
           const forwardDot = curDir.dot(desiredDir);
-          if (forwardDot > 0.35) {
+          const minDot = proj.isSkill ? -0.15 : 0.35;
+          if (forwardDot > minDot) {
             const angle = Math.acos(Math.min(1, Math.max(-1, forwardDot)));
-            const effDegPerSec = Math.min(72, proj.homingDegPerSec * 0.58);
+            const effDegPerSec = proj.isSkill
+              ? Math.min(185, proj.homingDegPerSec * 1.15)
+              : Math.min(62, proj.homingDegPerSec * 0.55);
             const maxStep = THREE.MathUtils.degToRad(effDegPerSec) * dt;
             if (angle > 0.001) {
               const t = Math.min(1, maxStep / angle);
@@ -3385,7 +3389,7 @@ export class SparkingEngine {
               proj.vel.copy(curDir.multiplyScalar(proj.speed));
             }
           } else {
-            // 已经掠过对手侧翼/身后 => 停止追踪，玩家闪避成功！
+            // 已经掠过对手侧翼/身后 => 停止追踪，闪避成功！
             proj.homingDegPerSec = 0;
           }
         }
@@ -3395,8 +3399,8 @@ export class SparkingEngine {
       const deflectDist = hitDist + 0.95;
       const distToTarget = proj.pos.distanceTo(target.chestPos);
 
-      // 0) 爆气（Sparking）状态自动弹飞常规小气功弹！
-      if (!proj.isEnergyBall && !proj.deflected && target.sparking && distToTarget < deflectDist) {
+      // 0) 爆气（Sparking）状态自动弹飞常规小气功弹（技能气弹不可被弹飞！）
+      if (!proj.isEnergyBall && !proj.isSkill && !proj.deflected && target.sparking && distToTarget < deflectDist) {
         proj.deflected = true;
         proj.owner = target.profile.id;
         const side = new THREE.Vector3(Math.random() - 0.5, 0.85, Math.random() - 0.5).normalize();
@@ -3434,19 +3438,31 @@ export class SparkingEngine {
       }
       if (hitBuilding) continue;
 
-      // 1) 极限时间按下防御 U：把气功弹原路打回去！（Perfect Reflect）
-      if (!proj.isEnergyBall && !proj.deflected && target.guardPerfectTimer > 0 && distToTarget < deflectDist) {
+      // 1) 极限时间按下防御 U：把非技能气功弹原路打回去！（最多弹反 2 次，第 2 次直接打散！）
+      if (!proj.isEnergyBall && !proj.isSkill && !proj.deflected && target.guardPerfectTimer > 0 && distToTarget < deflectDist) {
         target.guardPerfectTimer = 0;
+        const nextReflects = (proj.reflectCount ?? 0) + 1;
+        proj.reflectCount = nextReflects;
+        const tCol = target.getThemeColors().core;
+        if (target === p) this.statReflects += 1;
+        if (nextReflects >= 2) {
+          // 第 2 次弹反：直接将气弹打散销毁，杜绝无限乒乓弹反！
+          this.effects.spawnDeflectSpark(proj.pos, tCol, true);
+          this.effects.spawnShockwaveRing(proj.pos, proj.color, 0.45, 22, 0.28, true);
+          this.sound.playDeflect(true);
+          this.hitstop = Math.max(this.hitstop, 0.045);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.36);
+          this.callbacks.onFlash('#fff9df', 0.24);
+          this.effects.removeProjectile(i);
+          continue;
+        }
         const backDir = attacker.chestPos.clone().sub(proj.pos).normalize();
         proj.owner = target.profile.id;
-        proj.reflectCount = (proj.reflectCount ?? 0) + 1;
         proj.speed = proj.speed * 1.32;
         proj.vel.copy(backDir.multiplyScalar(proj.speed));
         proj.damage = proj.damage * Math.min(2.2, 1.25);
         proj.homingDegPerSec = Math.max(proj.homingDegPerSec, 95);
         proj.life = 2.6;
-        const tCol = target.getThemeColors().core;
-        if (target === p) this.statReflects += 1;
         this.effects.spawnDeflectSpark(proj.pos, tCol, true);
         this.sound.playDeflect(true);
         this.hitstop = Math.max(this.hitstop, 0.055);
@@ -3455,9 +3471,10 @@ export class SparkingEngine {
         continue;
       }
 
-      // 2) 按住防御 U 并左右摇动摇杆/方向键：打飞气功弹！（Deflect）
+      // 2) 按住防御 U 并左右摇动摇杆/方向键：打飞非技能气功弹！（Deflect）
       if (
         !proj.isEnergyBall &&
+        !proj.isSkill &&
         !proj.deflected &&
         target.state === 'guard' &&
         target.guardDeflectTimer > 0 &&
@@ -3710,22 +3727,25 @@ export class SparkingEngine {
     const eCol = e.getThemeColors();
     this.clashTimer -= dt;
 
-    // AI 根据难度自动顶波/拼拳；观战模式双方 AI 按各自实力独立角力博弈！
+    // AI 根据难度自动顶波/拼拳；高变身档位拥有显著推力优势（每阶 +22%）！
+    const pTierMul = 1 + p.getFormTier() * 0.22;
+    const eTierMul = 1 + e.getFormTier() * 0.22;
     const tierPush = (t: AiTier | GameMode): number =>
       t === 'super_ai' ? 0.34 : t === 'hard' ? 0.24 : t === 'easy' ? 0.1 : 0.16;
     if (this.mode === 'ai_vs_ai') {
-      const pPush = tierPush(this.aiVsAiP1Tier) * (0.65 + Math.random() * 0.72);
-      const ePush = tierPush(this.aiVsAiP2Tier) * (0.65 + Math.random() * 0.72);
+      const pPush = tierPush(this.aiVsAiP1Tier) * pTierMul * (0.65 + Math.random() * 0.72);
+      const ePush = tierPush(this.aiVsAiP2Tier) * eTierMul * (0.65 + Math.random() * 0.72);
       this.clashProgress = Math.min(0.96, Math.max(0.04, this.clashProgress + (pPush - ePush) * dt * 1.45));
     } else {
+      const formAdv = THREE.MathUtils.clamp(eTierMul / pTierMul, 0.55, 1.75);
       const aiPush =
-        this.mode === 'super_ai'
+        (this.mode === 'super_ai'
           ? 0.36
           : this.mode === 'hard'
             ? 0.23
             : this.mode === 'easy'
               ? 0.09
-              : 0.14;
+              : 0.14) * formAdv;
       this.clashProgress = Math.max(0.02, this.clashProgress - aiPush * dt);
     }
 

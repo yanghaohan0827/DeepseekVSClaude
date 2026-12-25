@@ -520,7 +520,7 @@ export class FighterAI {
       }
     }
 
-    // 6) 探测即将击中的常规/蓄力气功弹，hard/pve 会尝试极限反弹或防御
+    // 6) 探测即将击中的常规/蓄力气功弹（技能气弹不可弹反，改为防御或冲刺避让）
     if (!easy) {
       for (const proj of projectiles) {
         if (proj.owner === self.profile.id || proj.deflected || proj.isEnergyBall) continue;
@@ -529,6 +529,14 @@ export class FighterAI {
           const toSelf = self.chestPos.clone().sub(proj.pos).normalize();
           if (toSelf.dot(proj.vel.clone().normalize()) < 0.55) continue;
           const eta = pDist / proj.vel.length();
+          if (proj.isSkill) {
+            if (eta <= 0.3 && Math.random() < (hard ? 0.55 : 0.2)) {
+              inp.moveRight = this.strafeDir;
+              inp.dash = hard && (self.ki > 25 || self.sparking);
+              return inp;
+            }
+            continue;
+          }
           const reactProb = proj.causesHitstun ? (hard ? 0.52 : 0.16) : (hard ? 0.45 : 0.14);
           if (eta <= 0.18 && Math.random() < reactProb) {
             inp.guard = true;
@@ -729,11 +737,24 @@ export class FighterAI {
       if (approaching < 0.6) continue;
       const eta = pDist / spd;
 
-      if (!proj.isEnergyBall && eta <= 0.15) {
-        // 极限窗口按 U 原路反弹（含对手蓄满 1.2s 的击飞强气弹！）
+      if (!proj.isEnergyBall && !proj.isSkill && eta <= 0.15) {
+        // 极限窗口按 U 原路反弹（同一气弹第 2 次弹反会被直接打散，杜绝无限乒乓！）
         this.resetBlastCharge();
         inp.guard = true;
         inp.guardPressed = true;
+        return inp;
+      }
+      if (!proj.isEnergyBall && proj.isSkill && eta <= 0.36) {
+        // 技能气弹不可弹反，高速绕侧冲刺躲避或稳防硬接！
+        this.resetBlastCharge();
+        if (self.ki > 22 || self.sparking) {
+          inp.moveRight = this.strafeDir;
+          inp.moveUp = self.pos.y < 14 ? 0.7 : -0.5;
+          inp.dash = true;
+          inp.hyperDash = eta <= 0.22;
+        } else {
+          inp.guard = true;
+        }
         return inp;
       }
       if (proj.isEnergyBall && eta <= 0.85) {
@@ -1017,7 +1038,7 @@ export class FighterAI {
       this.superChargeHold += dt;
       inp.attackHeld = true;
       inp.attackHoldMs = this.superChargeHold * 1000;
-      if (this.superChargeHold >= 0.72) {
+      if (this.superChargeHold >= 0.96) {
         inp.attackReleased = true;
         inp.attackHoldMs = this.superChargeHold * 1000;
         this.superChargeHold = 0;

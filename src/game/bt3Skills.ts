@@ -173,18 +173,19 @@ export function tryCastClaudeSkill(
           host.showBanner(w.label, '季语·十七流星', w.color, 0.55);
           host.sound.playKiBlast();
           for (let i = 0; i < w.count; i++) {
-            const ang = ((i - (w.count - 1) * 0.5) / Math.max(1, w.count)) * 1.4;
+            const ang = ((i - (w.count - 1) * 0.5) / Math.max(1, w.count)) * 1.1;
             const dir = foe.chestPos.clone().sub(self.chestPos).normalize();
-            dir.x += Math.sin(ang) * 0.45;
-            dir.y += 0.25 + (i % 2) * 0.12;
+            dir.x += Math.sin(ang) * 0.22;
+            dir.y += 0.14 + (i % 2) * 0.06;
             dir.normalize();
-            const origin = self.chestPos.clone().add(new THREE.Vector3(Math.sin(ang) * 1.6, 1.2, Math.cos(ang) * 0.6));
+            const origin = self.chestPos.clone().add(new THREE.Vector3(Math.sin(ang) * 1.4, 1.0, Math.cos(ang) * 0.5));
             host.effects.spawnKiBlast(self.profile.id, origin, dir, w.color, '#ffffff', w.dmg, {
-              speed: 44,
-              radius: 0.72,
-              life: 3.0,
-              homingDegPerSec: 72,
+              speed: 58,
+              radius: 0.92,
+              life: 3.2,
+              homingDegPerSec: 135,
               causesHitstun: true,
+              perceptionDeflectable: false,
               chipRatio: 0.3,
               isSkill: true,
             });
@@ -235,13 +236,14 @@ export function tryCastClaudeSkill(
           const isA = i % 2 === 0;
           const right = new THREE.Vector3(Math.cos(self.yaw), 0, -Math.sin(self.yaw));
           const origin = self.chestPos.clone().addScaledVector(right, isA ? 0.9 : -0.9).addScaledVector(self.forward, 0.9);
-          const dir = foe.chestPos.clone().sub(origin).normalize().addScaledVector(right, isA ? 0.35 : -0.35).normalize();
+          const dir = foe.chestPos.clone().sub(origin).normalize().addScaledVector(right, isA ? 0.16 : -0.16).normalize();
           host.effects.spawnKiBlast(self.profile.id, origin, dir, isA ? '#ffc93c' : '#fff6d2', '#ffffff', 10, {
-            speed: 52,
-            radius: 0.55,
-            life: 2.5,
-            homingDegPerSec: 65,
+            speed: 62,
+            radius: 0.72,
+            life: 2.8,
+            homingDegPerSec: 125,
             causesHitstun: false,
+            perceptionDeflectable: false,
             chipRatio: 0.25,
             isSkill: true,
           });
@@ -252,11 +254,12 @@ export function tryCastClaudeSkill(
       host.schedule(startupSec + 0.78, self.profile.id, () => {
         const dir = foe.chestPos.clone().sub(self.chestPos).normalize();
         host.effects.spawnKiBlast(self.profile.id, self.chestPos.clone().addScaledVector(dir, 1.3), dir, '#ffc93c', '#ffffff', 34, {
-          speed: 58,
-          radius: 1.15,
-          life: 2.8,
-          homingDegPerSec: 95,
+          speed: 66,
+          radius: 1.25,
+          life: 3.0,
+          homingDegPerSec: 150,
           causesHitstun: true,
+          perceptionDeflectable: false,
           chipRatio: 0.3,
           isSkill: true,
         });
