@@ -2172,10 +2172,37 @@ export class SparkingEngine {
       return;
     }
 
-    // 4) 冲刺中按 J 触发冲刺突袭
-    if (self.state === 'dash' && inp.attackPressed) {
-      this.startHeavyDerivation(self, foe, 'Dash_J', 0);
-      return;
+    // 4) 冲刺攻击三段体系：
+    //    - O+K 超高速爆冲（或 Sparking 爆冲）中按 J：爆发冲刺重击（耗 35 Token / 8 SP，瞬切绕背强击飞！）
+    //    - 普通冲刺 K 中长按 J（或 AI heavyPressed）：冲刺重击 Dash_K（高惯性远距击飞！）
+    //    - 普通冲刺 K 中点按 J：冲刺突袭 Dash_J（快起手贴脸突袭）
+    if (self.state === 'dash') {
+      const hyperBurstReady =
+        (self.isHyperDashing || (self.sparking && inp.hyperDash)) &&
+        (self.sparking || self.ki >= 35);
+      if (inp.attackPressed && hyperBurstReady) {
+        this.startBurstSmash(self, foe);
+        return;
+      }
+      if (inp.heavyPressed) {
+        this.startHeavyDerivation(self, foe, 'Dash_K', 0.5);
+        return;
+      }
+      if (
+        isPlayer &&
+        inp.attackHeld &&
+        this.lightDownAt > 0 &&
+        performance.now() - this.lightDownAt >= 220
+      ) {
+        this.lightChargeFired = true;
+        this.lightDownAt = 0;
+        this.startHeavyDerivation(self, foe, 'Dash_K', 0.6);
+        return;
+      }
+      if (inp.attackPressed) {
+        this.startHeavyDerivation(self, foe, 'Dash_J', 0);
+        return;
+      }
     }
 
     // 5) AI/内部派生重击兼容
@@ -2262,13 +2289,15 @@ export class SparkingEngine {
       self.guardLastStrafeSign = 0;
     }
 
-    // 9) 聚气 O（满 500 Ki 后继续按住 1.0s 进入 Sparking!，同时缓慢恢复 Token/饭团！）
+    // 9) 聚气 O：集气速率与满槽进入 Sparking! 的读条均按 1 / GLOBAL_GAME_SPEED 还原至 0.8 倍速之前原速！
     if (inp.charge) {
+      const chargeDt = dt / GLOBAL_GAME_SPEED;
       self.state = 'charge';
+      self.isHyperDashing = false;
       if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 10);
       self.vel.multiplyScalar(0.76);
-      self.addKi(75 * stats.kiChargeMul * dt);
-      self.addTokenProgress(0.13 * dt);
+      self.addKi(75 * stats.kiChargeMul * chargeDt);
+      self.addTokenProgress(0.13 * chargeDt);
       if (isPlayer) {
         this.sound.startCharge();
         this.sound.updateChargePitch(self.ki / self.maxKi);
@@ -2278,9 +2307,16 @@ export class SparkingEngine {
         self.rockTimer = 0.11;
       }
       if (!self.sparking && self.ki >= self.maxKi - 1) {
-        self.sparkingChargeHold += dt;
+        // 满 Token 冲入 Sparking! 临界霸体态视觉光环脉冲！
+        self.sparkChargeRingTimer -= chargeDt;
+        if (self.sparkChargeRingTimer <= 0) {
+          self.sparkChargeRingTimer = 0.16;
+          this.effects.spawnShockwaveRing(self.chestPos, '#ffdf6b', 0.42, 26, 0.22, true);
+        }
+        self.sparkingChargeHold += chargeDt;
         if (self.sparkingChargeHold >= 1.0) {
           self.sparkingChargeHold = 0;
+          self.sparkChargeRingTimer = 0;
           self.sparking = true;
           self.sparkingGauge = 100;
           if (isPlayer) this.sound.stopCharge();
@@ -2294,11 +2330,13 @@ export class SparkingEngine {
         }
       } else {
         self.sparkingChargeHold = 0;
+        self.sparkChargeRingTimer = 0;
       }
       this.applyPhysics(self, dt);
       return;
     } else {
       self.sparkingChargeHold = 0;
+      self.sparkChargeRingTimer = 0;
     }
 
     // 10) 自由 3D 飞翔移动 & K 小冲刺 & O+K 超高速 3D 跨高度追踪移动！
@@ -2341,6 +2379,7 @@ export class SparkingEngine {
           : stats.moveSpeed * (self.sparking ? 1.15 : 1);
       self.vel.lerp(moveDir.multiplyScalar(speed), Math.min(1, dt * (canHyper ? 13 : isSmallDash ? 11 : 9)));
       self.state = isDashing ? 'dash' : 'move';
+      self.isHyperDashing = canHyper;
 
       if (canHyper) {
         if (!self.sparking) self.addKi(-26 * dt);
@@ -2364,6 +2403,7 @@ export class SparkingEngine {
     } else {
       self.vel.multiplyScalar(Math.max(0, 1 - dt * 9));
       self.state = 'idle';
+      self.isHyperDashing = false;
       self.addKi(4 * dt);
     }
 
@@ -2566,16 +2606,18 @@ export class SparkingEngine {
     const formDef = self.getFormDef();
     const deriv = formDef?.basics.derivations.find((d) => d.trigger === trigger);
     self.state = 'heavy_attack';
+    self.isHyperDashing = false;
+    self.isBurstSmash = false;
     self.activeDerivation = trigger;
     self.activeDerivationHoldRatio = holdRatio;
     const stats = self.getEffectiveStats();
-    self.stateTimer = 0.38;
+    self.stateTimer = trigger === 'Dash_K' ? 0.4 : 0.38;
     self.attackHasHit = false;
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
 
-    // opus 巨著之重：K 系起手自带霸体！
-    if (self.formId === 'opus' || deriv?.tags.includes('super_armor')) {
-      self.superArmorTimer = Math.max(self.superArmorTimer, 0.32);
+    // opus 巨著之重：K 系起手自带霸体！冲刺重击 Dash_K 同样带短暂起手霸体！
+    if (self.formId === 'opus' || trigger === 'Dash_K' || deriv?.tags.includes('super_armor')) {
+      self.superArmorTimer = Math.max(self.superArmorTimer, 0.34);
     }
     // J4_K 瞬移背击：瞬间闪现至敌后
     if (trigger === 'J4_K') {
@@ -2584,9 +2626,14 @@ export class SparkingEngine {
       self.faceTowards(foe.pos, 1);
       this.sound.playVanish();
       this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, self.getThemeColors().core, 0.3);
-    } else if (trigger === 'Dash_J' || trigger === 'Dash_K') {
-      // 只有本来就在冲刺中的冲刺打击才保留冲刺惯性
-      self.vel.copy(self.forward.multiplyScalar(18));
+    } else if (trigger === 'Dash_K') {
+      // 冲刺重击：保留更强冲刺惯性贴脸轰飞！
+      self.vel.copy(self.forward.multiplyScalar(26));
+      this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, self.getThemeColors().outer, 0.28);
+      this.sound.playDash();
+    } else if (trigger === 'Dash_J') {
+      // 冲刺轻突袭
+      self.vel.copy(self.forward.multiplyScalar(20));
     } else {
       // 普通/派生重击取消自动向敌人冲刺，原地稳稳挥砸（仅保留极小前踏步）
       self.vel.copy(self.forward.multiplyScalar(3.5));
@@ -2598,8 +2645,49 @@ export class SparkingEngine {
         : deriv.damage;
       self.activeDerivationDamage = dmg;
     } else {
-      self.activeDerivationDamage = (trigger === 'K_hold' ? 35 + holdRatio * 25 : 28) * stats.attackMul;
+      self.activeDerivationDamage =
+        trigger === 'Dash_K'
+          ? 42 * stats.attackMul
+          : (trigger === 'K_hold' ? 35 + holdRatio * 25 : 28) * stats.attackMul;
     }
+  }
+
+  /** 爆发冲刺重击（O+K 超高速爆冲中按 J）：瞬切绕侧后方轰出强击飞重击并开启追击窗！ */
+  private startBurstSmash(self: Fighter, foe: Fighter): void {
+    if (self.sparking) {
+      self.sparkingGauge = Math.max(0, self.sparkingGauge - 8);
+      if (self.sparkingGauge <= 0) self.sparking = false;
+    } else {
+      self.addKi(-35);
+    }
+    const stats = self.getEffectiveStats();
+    const colors = self.getThemeColors();
+    self.state = 'heavy_attack';
+    self.isHyperDashing = false;
+    self.isBurstSmash = true;
+    self.activeDerivation = 'Dash_K';
+    self.activeDerivationHoldRatio = 0.75;
+    self.activeDerivationDamage = 44 * stats.attackMul;
+    self.stateTimer = 0.36;
+    self.attackHasHit = false;
+    self.superArmorTimer = Math.max(self.superArmorTimer, 0.36);
+
+    // 高速瞬切到对手侧后方（保持 2.5m 安全间距避免穿模），绕开正面普通防御！
+    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, colors.core, 0.35);
+    const backDir = foe.forward.clone().multiplyScalar(-1).setY(0);
+    if (backDir.lengthSq() < 0.01) backDir.set(0, 0, -1);
+    else backDir.normalize();
+    const right = new THREE.Vector3(-backDir.z, 0, backDir.x);
+    const sideSign = Math.random() < 0.5 ? 1 : -1;
+    self.pos.copy(foe.pos).addScaledVector(backDir, 2.35).addScaledVector(right, sideSign * 0.9);
+    self.pos.y = Math.max(foe.pos.y, self.pos.y);
+    self.faceTowards(foe.pos, 1);
+    self.vel.copy(self.forward.multiplyScalar(14));
+
+    this.sound.playVanish();
+    this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, '#ffdf6b', 0.38);
+    this.effects.spawnShockwaveRing(self.chestPos, colors.core, 0.5, 24, 0.28, true);
+    this.effects.setSpeedLines(0.9, colors.core);
   }
 
   private resolveHeavyHit(self: Fighter, foe: Fighter): void {
@@ -2609,26 +2697,37 @@ export class SparkingEngine {
     const deriv = formDef?.basics.derivations.find((d) => d.trigger === trigger);
     const colors = self.getThemeColors();
     const dmg = self.activeDerivationDamage * self.getProration(false);
-    // 半蓄/常规重击依旧可防御；完全蓄满（≥1.05s）重击奖励碎盾破防！
-    const isFullChargedSmash = trigger === 'K_hold' && (self.activeDerivationHoldRatio ?? 0) >= 0.88;
+    // 半蓄/常规重击依旧可防御；完全蓄满（≥1.05s）重击碎盾破防；爆发冲刺重击（绕背瞬切）绕开正面普通防御！
+    const isBurst = self.isBurstSmash;
+    self.isBurstSmash = false;
+    const isFullChargedSmash = !isBurst && trigger === 'K_hold' && (self.activeDerivationHoldRatio ?? 0) >= 0.88;
     const guardCrush = isFullChargedSmash;
 
     const dir = foe.pos.clone().sub(self.pos).setY(0).normalize();
     if (dir.lengthSq() < 0.01) dir.set(0, 0, 1);
-    const launchSpd = 52 + (self.activeDerivationHoldRatio ?? 0) * 14;
-    let knock: THREE.Vector3 | null = dir.clone().multiplyScalar(launchSpd).add(new THREE.Vector3(0, 9, 0));
-    if (deriv?.knockback.direction === 'up') knock = new THREE.Vector3(dir.x * 8, 22, dir.z * 8);
-    else if (deriv?.knockback.direction === 'down') knock = new THREE.Vector3(dir.x * 9, -28, dir.z * 9);
+    const launchSpd = isBurst
+      ? 62
+      : trigger === 'Dash_K'
+        ? 58
+        : 52 + (self.activeDerivationHoldRatio ?? 0) * 14;
+    let knock: THREE.Vector3 | null = dir.clone().multiplyScalar(launchSpd).add(new THREE.Vector3(0, isBurst ? 10 : 9, 0));
+    if (!isBurst && deriv?.knockback.direction === 'up') knock = new THREE.Vector3(dir.x * 8, 22, dir.z * 8);
+    else if (!isBurst && deriv?.knockback.direction === 'down') knock = new THREE.Vector3(dir.x * 9, -28, dir.z * 9);
 
     const res = foe.takeDamage(dmg, (deriv?.hitstunMs ?? 550) / 1000, knock, {
-      guardable: true,
+      guardable: !isBurst,
       guardCrush,
-      chipRatio: 0.3,
+      chipRatio: trigger === 'Dash_K' ? 0.38 : 0.3,
       isHeavyOrSkill: true,
     });
     self.registerHitDealt(res.dealt, 'melee');
     self.addKi(16);
     foe.addKi(8);
+
+    if (isBurst && !res.guarded) {
+      this.showBanner('BURST SMASH!', '爆发冲刺绕背重击', '#ffdf6b', 0.72);
+      this.hitstop = Math.max(this.hitstop, 0.095);
+    }
 
     if (!res.guarded) {
       if (deriv?.tags.includes('mark')) foe.markedTimer = 10.0;

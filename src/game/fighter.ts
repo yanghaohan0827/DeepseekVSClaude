@@ -178,6 +178,9 @@ export class Fighter {
   public guardLastStrafeSign = 0;
   public lightCharging = false; // 长按 J 蓄力中（期间拥有霸体！）
   public lightChargeTime = 0;
+  public isHyperDashing = false; // 当前是否处于 O+K 超高速爆冲状态（供爆发冲刺重击判定）
+  public isBurstSmash = false; // 当前重击是否为爆发冲刺绕背重击
+  public sparkChargeRingTimer = 0;
   public activeRush: ActiveRushChase | null = null;
 
   // 双击冲刺扑抓蒸馏状态
@@ -548,6 +551,9 @@ export class Fighter {
     this.hp = this.profile.maxHp;
     this.hpTrail = this.profile.maxHp;
     this.ki = 100;
+    this.isHyperDashing = false;
+    this.isBurstSmash = false;
+    this.sparkChargeRingTimer = 0;
     this.blastStock = this.isDeepSeek ? 2 : 1; // DeepSeek 开局 2 气珠对齐设计书 §1.1
     this.blastStockGauge = 0;
     this.damageAccumForStock = 0;
@@ -841,6 +847,8 @@ export class Fighter {
     if (this.armorBuffTimer > 0 || this.superArmorTimer > 0) return true;
     // 长按 J 蓄力重击期间：普通攻击不能轻易打断（霸体）！
     if (this.lightCharging && !isHeavyOrSkill) return true;
+    // 满 Token 继续按住聚气冲入 Sparking! 期间自带霸体（重击/必杀/扑抓仍可打断！）
+    if (this.state === 'charge' && this.ki >= this.maxKi - 1 && !this.sparking && !isHeavyOrSkill) return true;
     if (this.sparking && !isHeavyOrSkill) return true;
     return false;
   }

@@ -1064,13 +1064,24 @@ export class FighterAI {
       inp.dash = true;
       inp.hyperDash = (self.ki > 160 || self.sparking) && (dist > 14 || self.sparking);
 
-      // 对手聚气：优先突进技抓后摇，其次任意可打断的必杀技
+      // 对手聚气（尤其满 Token 霸体冲 Sparking!）：优先突进技/爆发冲刺绕背重击/必杀技打断，不拿轻拳硬挠！
       if (target.state === 'charge' && dist < 38) {
+        const sparkArmor = target.ki >= target.maxKi - 1 && !target.sparking;
         const punisher = this.findRushSlot(self) ?? this.findBestOffenseSlot(self, false);
-        if (punisher) {
+        if (punisher && (sparkArmor || Math.random() < 0.75)) {
           inp.skillSlotPressed = punisher;
           return inp;
         }
+        if (sparkArmor && dist < 13 && (self.sparking || self.ki >= 40)) {
+          inp.hyperDash = true;
+          inp.attackPressed = true; // 爆发冲刺绕背重击打断满槽蓄气！
+          return inp;
+        }
+      }
+      // 超级 AI 主动使用爆发冲刺重击（O+K+J 绕背轰飞接追击）
+      if (self.isHyperDashing && dist <= 12 && dist >= 5.5 && (self.sparking || self.ki >= 140) && Math.random() < 0.14) {
+        inp.attackPressed = true;
+        return inp;
       }
       // 中远距气弹压制：真实蓄力 0.56~1.05s 发射击飞强气弹，轰倒后顺势追击/拾取
       if (this.blastTick <= 0 && (self.ki >= 200 || self.sparking) && dist < 36) {

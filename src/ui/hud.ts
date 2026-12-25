@@ -1004,6 +1004,8 @@ export class HudView {
             <div class="ml-combo-row"><kbd>${kI}</kbd><div class="ml-cr-main"><strong>点按气弹</strong><span class="ml-cr-meta">单发 ${Math.max(12, df.kiBlasts.tap.damagePerShot)} × 1 · 弹速 ${df.kiBlasts.tap.speedMps}m/s</span></div></div>
             <div class="ml-combo-row"><kbd>长按${kI}</kbd><div class="ml-cr-main"><strong>蓄力大气弹</strong><span class="ml-cr-meta">伤 ${df.kiBlasts.charged.damagePerShot} · 击飞/打倒</span></div></div>
             <div class="ml-combo-row"><kbd>长按${kJ}蓄满</kbd><div class="ml-cr-main"><strong>满蓄破防重击</strong><span class="ml-cr-meta">半蓄可防御 · 蓄满 ≥1.05s 碎盾破防</span></div></div>
+            <div class="ml-combo-row"><kbd>${kK}+长按${kJ}</kbd><div class="ml-cr-main"><strong>冲刺重击</strong><span class="ml-cr-meta">高惯性贴脸轰飞 · 远距击飞必开追击窗</span></div></div>
+            <div class="ml-combo-row"><kbd>${kO}+${kK}+${kJ}</kbd><div class="ml-cr-main"><strong>爆发冲刺重击</strong><span class="ml-cr-meta">耗 35 Token / 8 SP · 瞬切绕背强击飞（绕开正面防御）</span></div></div>
             <div class="ml-combo-row"><kbd>追击↑/↓/←→+${kJ}</kbd><div class="ml-cr-main"><strong>Z 瞬移追击派生</strong><span class="ml-cr-meta">↑高速抽飞撞楼 / ↓垂直下砸造坑 / ←→横绕背踢</span></div></div>
           </div>
         `;
@@ -1124,6 +1126,8 @@ export class HudView {
             <div class="ml-sec-title">气功弹与追击派生（追击阶梯耗气 100/125/150 Token，第 4 次震开）</div>
             ${kbHtml}
             <div class="ml-combo-row"><kbd>长按${kJ}蓄满</kbd><div class="ml-cr-main"><strong>满蓄破防重击</strong><span class="ml-cr-meta">半蓄可防御 · 蓄满 ≥1.05s 碎盾破防</span></div></div>
+            <div class="ml-combo-row"><kbd>${kK}+长按${kJ}</kbd><div class="ml-cr-main"><strong>冲刺重击</strong><span class="ml-cr-meta">高惯性贴脸轰飞 · 远距击飞必开追击窗</span></div></div>
+            <div class="ml-combo-row"><kbd>${kO}+${kK}+${kJ}</kbd><div class="ml-cr-main"><strong>爆发冲刺重击</strong><span class="ml-cr-meta">耗 35 Token / 8 SP · 瞬切绕背强击飞（绕开正面防御）</span></div></div>
             <div class="ml-combo-row"><kbd>追击↑/↓/←→+${kJ}</kbd><div class="ml-cr-main"><strong>Z 瞬移追击派生</strong><span class="ml-cr-meta">↑抽飞撞楼 / ↓下砸造坑 / ←→横绕背踢</span></div></div>
           </div>
         `;
