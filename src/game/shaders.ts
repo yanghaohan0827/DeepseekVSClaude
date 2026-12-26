@@ -472,17 +472,17 @@ export function createCelMaterial(profile: FighterProfile): THREE.ShaderMaterial
         float ndl = mix(ndlMain, ndlFill, 0.52);
         float lit = ndl * (0.80 + 0.20 * softAO);
 
-        // 柔和三阶赛璐珞明暗（保持原画饱和度，不发灰不惨白！）
-        vec3 shadowCol = baseCol * mix(vec3(0.72, 0.69, 0.76), uShadowTint, 0.38);
-        float band1 = smoothstep(0.34, 0.42, lit);
-        float band2 = smoothstep(0.68, 0.76, lit);
-        vec3 shade = mix(shadowCol, baseCol * 0.92, band1);
-        shade = mix(shade, baseCol * 1.05, band2);
+        // 柔和三阶赛璐珞明暗（收敛高光倍增，保持原画温润饱满不泛白过曝！）
+        vec3 shadowCol = baseCol * mix(vec3(0.70, 0.66, 0.75), uShadowTint, 0.36);
+        float band1 = smoothstep(0.34, 0.46, lit);
+        float band2 = smoothstep(0.72, 0.84, lit);
+        vec3 shade = mix(shadowCol, baseCol * 0.86, band1);
+        shade = mix(shade, baseCol * 0.96, band2);
 
         // 头发柔和丝滑高光
         vec3 H = normalize(fillDir + V);
-        float spec = smoothstep(0.88, 0.93, max(dot(N, H), 0.0)) * (hairMaskForSpec * 0.68 + 0.08);
-        shade += mix(vec3(1.0), uAccentColor, 0.20) * spec * 0.24;
+        float spec = smoothstep(0.89, 0.94, max(dot(N, H), 0.0)) * (hairMaskForSpec * 0.56 + 0.06);
+        shade += mix(vec3(1.0), uAccentColor, 0.22) * spec * 0.14;
 
         // 柔和折痕细节线（收细收淡，消除脸上/发丝上的粗黑锯齿！）
         float ink = smoothstep(0.22, 0.54, crease);
@@ -540,6 +540,7 @@ export function createTexturedCelMaterial(
       uBlushColor: { value: new THREE.Color(isClaude ? '#f28c88' : '#f094ae') },
       uOutlineColor: { value: new THREE.Color(isClaude ? '#3a1d14' : '#1a203b') },
       uIsClaude: { value: isClaude ? 1.0 : 0.0 },
+      uIsGpt: { value: profile.id === 'dragon' ? 1.0 : 0.0 },
       uHasFaceExpr: { value: hasFaceExpr ? 1.0 : 0.0 },
       uAuraIntensity: { value: 0.0 },
       uHitFlash: { value: 0.0 },
@@ -592,6 +593,7 @@ export function createTexturedCelMaterial(
       uniform vec3 uOutlineColor;
       uniform float uIsClaude;
       uniform float uHasFaceExpr;
+      uniform float uIsGpt;
       uniform float uAuraIntensity;
       uniform float uHitFlash;
       uniform float uHueCycle;
@@ -630,27 +632,21 @@ export function createTexturedCelMaterial(
         vec3 eyelidSkin = uSkinColor * mix(vec3(0.95, 0.92, 0.92), vec3(1.01, 0.99, 0.99), smoothstep(-0.7, 0.7, d.y));
         vec3 lashCol = uIsClaude > 0.5 ? vec3(0.085, 0.030, 0.020) : vec3(0.040, 0.048, 0.115);
 
-        // 1) 开心笑眼（uHappy > 0）：不糊膏药涂白眼眶！保留原画超精致宝石大眼，
-        //    而是轻轻向上托起下眼睑苹果肌弧度（笑眸卧蚕）+ 眼中闪烁柔和幸福星光！
+        // 1) 开心笑眼（uHappy > 0）：保留原画超精致宝石大眼，
+        //    仅用极柔和的腮红暖肤微托下眼睑 + 细腻瞳孔微光（绝不截断瞳孔或出现惨白横弧/十字线！）
         if (uHappy > 0.04 && uBlink < 0.35) {
           float hW = uHappy * (1.0 - smoothstep(0.08, 0.35, uBlink));
-          // 下眼睑温柔上拱曲线（中间略高、两端贴着眼角下垂）
-          float cheekArchY = -0.92 + hW * 0.42 - 0.38 * d.x * d.x;
-          float cheekPush = (1.0 - smoothstep(cheekArchY - 0.09, cheekArchY + 0.08, d.y)) * (1.0 - smoothstep(0.86, 1.16, abs(d.x))) * covOval * skinAllow;
-          vec3 pushCol = mix(eyelidSkin, uBlushColor, 0.16 * hW);
-          col = mix(col, pushCol, clamp(cheekPush * 0.92, 0.0, 0.95));
-          // 紧贴上托下眼睑的一道极纤细柔和笑眼卧蚕粉弧
-          float lowerCurve = (1.0 - smoothstep(0.02, 0.08, abs(d.y - cheekArchY))) * (1.0 - smoothstep(0.68, 0.98, abs(d.x))) * skinAllow;
-          col = mix(col, mix(lashCol, uBlushColor, 0.55), lowerCurve * hW * 0.36);
+          float cheekArchY = -0.98 + hW * 0.14 - 0.28 * d.x * d.x;
+          float cheekPush = (1.0 - smoothstep(cheekArchY - 0.10, cheekArchY + 0.10, d.y)) * (1.0 - smoothstep(0.86, 1.16, abs(d.x))) * covOval * skinAllow;
+          vec3 pushCol = mix(uSkinColor, uBlushColor, 0.35 * hW);
+          col = mix(col, pushCol, clamp(cheekPush * 0.42, 0.0, 0.45));
 
-          // 幸福水润亮星（叠加在宝石瞳孔左上/右下，瞬间眼神发光超可爱！）
+          // 柔和微小的瞳孔晶亮微光（去除生硬白十字星）
           float twinkle = 0.85 + 0.15 * sin(uTime * 11.0 + sideSign * 1.4);
           vec2 starPos = d - vec2(-0.26, 0.24);
-          float starCross = (1.0 - smoothstep(0.04, 0.10, abs(starPos.x))) * (1.0 - smoothstep(0.10, 0.30, abs(starPos.y)))
-                          + (1.0 - smoothstep(0.04, 0.10, abs(starPos.y))) * (1.0 - smoothstep(0.10, 0.30, abs(starPos.x)));
-          float starCore = 1.0 - smoothstep(0.05, 0.16, length(starPos));
-          float heartGlow = (1.0 - smoothstep(0.12, 0.42, length(d - vec2(0.24, -0.18)))) * 0.32;
-          col = mix(col, vec3(1.0, 0.98, 0.96), clamp((starCross * 0.45 + starCore * 0.72) * hW * twinkle * skinAllow, 0.0, 0.88));
+          float starCore = 1.0 - smoothstep(0.04, 0.16, length(starPos));
+          float heartGlow = (1.0 - smoothstep(0.12, 0.42, length(d - vec2(0.24, -0.18)))) * 0.18;
+          col = mix(col, vec3(1.0, 0.98, 0.96), clamp(starCore * 0.38 * hW * twinkle * skinAllow, 0.0, 0.55));
           col = mix(col, vec3(1.0, 0.94, 0.96), heartGlow * hW * skinAllow);
         }
 
@@ -774,6 +770,14 @@ export function createTexturedCelMaterial(
 
         vec3 baseCol = texture2D(uMap, vUv).rgb;
 
+        // 星轨龙姬的衣摆、龙翼和发梢随形态染色，保留面部原贴图。
+        if (uIsGpt > 0.5) {
+          float skirt = 1.0 - smoothstep(0.50, 1.22, vLocalPos.y);
+          float wings = smoothstep(0.38, 0.74, abs(vLocalPos.x)) * (1.0 - smoothstep(1.25, 1.67, vLocalPos.y));
+          float trim = max(skirt * 0.64, wings * 0.84);
+          baseCol *= mix(vec3(1.0), uAccentColor * 0.9 + vec3(0.08), trim);
+        }
+
         // 实时程序化表情覆盖层（精准绑定 Claude / DeepSeek 原贴图实测五官坐标！）
         if (uHasFaceExpr > 0.5) {
           float fx = vLocalPos.x;
@@ -798,26 +802,26 @@ export function createTexturedCelMaterial(
           }
         }
 
-        // 柔和动漫补光，保证正面五官明亮通透
-        vec3 fillDir = normalize(L + V * 0.82 + vec3(0.0, 0.42, 0.0));
+        // 柔和动漫补光，收敛亮度避免白衣与皮肤过曝发白！
+        vec3 fillDir = normalize(L + V * 0.72 + vec3(0.0, 0.38, 0.0));
         float ndlMain = dot(N, L) * 0.5 + 0.5;
         float ndlFill = dot(N, fillDir) * 0.5 + 0.5;
-        float lit = mix(ndlMain, ndlFill, 0.56);
+        float lit = mix(ndlMain, ndlFill, 0.46);
 
-        vec3 shadowCol = baseCol * mix(vec3(0.76, 0.72, 0.82), uShadowTint, 0.25);
-        float band1 = smoothstep(0.30, 0.42, lit);
-        float band2 = smoothstep(0.66, 0.78, lit);
-        vec3 shade = mix(shadowCol, baseCol * 0.96, band1);
-        shade = mix(shade, baseCol * 1.08, band2);
+        vec3 shadowCol = baseCol * mix(vec3(0.70, 0.66, 0.76), uShadowTint, 0.28);
+        float band1 = smoothstep(0.32, 0.46, lit);
+        float band2 = smoothstep(0.72, 0.86, lit);
+        vec3 shade = mix(shadowCol, baseCol * 0.85, band1);
+        shade = mix(shade, baseCol * 0.96, band2);
 
-        // 柔和丝滑高光
+        // 克制丝滑高光
         vec3 H = normalize(fillDir + V);
-        float spec = smoothstep(0.88, 0.95, max(dot(N, H), 0.0));
-        shade += mix(vec3(1.0), uAccentColor, 0.28) * spec * 0.16;
+        float spec = smoothstep(0.90, 0.96, max(dot(N, H), 0.0));
+        shade += mix(vec3(1.0), uAccentColor, 0.28) * spec * 0.06;
 
-        // 边缘光（平时淡紫银轮廓光，爆气时强烈燃起）
-        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-        float rimStrength = 0.16 + uAuraIntensity * 0.88;
+        // 边缘光（平时极轻轮廓光不冲白，爆气时强烈燃起）
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.2);
+        float rimStrength = 0.06 + uAuraIntensity * 0.86;
         float wave = 0.90 + 0.10 * sin(vLocalPos.y * 8.0 - uTime * 16.0);
         vec3 rimCol = mix(mix(vec3(1.0), uAccentColor, 0.45), uAuraColor, clamp(uAuraIntensity, 0.0, 1.0));
         shade += rimCol * smoothstep(0.46, 0.92, fresnel) * rimStrength * wave;

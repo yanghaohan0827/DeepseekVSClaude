@@ -4,6 +4,7 @@
  * - 伤害为最终值（已含形态攻击倍率，未含连段补正）
  */
 
+export type GptFormId = 'luna' | 'terra' | 'sol' | 'astra';
 export type FormId = 'haiku' | 'sonnet' | 'opus' | 'fable';
 
 export type SkillType =
@@ -19,7 +20,7 @@ export type SkillType =
 export type SkillSlot = 'blast1_a' | 'blast1_b' | 'blast2_a' | 'blast2_b' | 'ultimate';
 
 /** Up = ↑/W（前/上），Down = ↓/S（后/下） */
-export type InputToken = 'J' | 'K' | 'I' | 'L' | 'O' | 'Shift' | 'Space' | 'C' | 'T' | 'Up' | 'Down';
+export type InputToken = 'U' | 'J' | 'K' | 'I' | 'L' | 'O' | 'Shift' | 'Space' | 'C' | 'T' | 'Up' | 'Down';
 
 export type StatusTag =
   | 'guard_crush'
@@ -115,7 +116,7 @@ export interface SkillCost {
 }
 
 export interface SkillRequirement {
-  forms: FormId[];
+  forms: (FormId | GptFormId)[];
   sparkingOnly: boolean;
   notWhileSparking?: boolean;
   usableInGuard?: boolean;
@@ -318,7 +319,7 @@ export interface FormBasics {
 }
 
 export interface FormDef {
-  id: FormId;
+  id: FormId | GptFormId;
   tier: number;
   nameZh: string;
   nameEn: string;

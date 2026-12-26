@@ -87,7 +87,7 @@ export class FighterAI {
   }
 
   private getSkillInfo(self: Fighter, slot: SkillSlot): AiSkillInfo {
-    if (self.isClaude) {
+    if (self.isClaude || self.isGpt) {
       const sk = self.getSkillBySlot(slot);
       if (!sk) {
         return { slot, type: 'none', kiCost: 9999, stockCost: 99, ready: false, clashable: false };
@@ -129,13 +129,6 @@ export class FighterAI {
       };
     }
 
-    // GPT / 通用角色槽位
-    if (slot === 'ultimate') {
-      return { slot, type: 'beam', kiCost: 0, stockCost: 0, ready: self.sparking, clashable: true };
-    }
-    if (slot === 'blast2_a' || slot === 'blast2_b') {
-      return { slot, type: 'beam', kiCost: 200, stockCost: 0, ready: self.sparking || self.ki >= 200, clashable: true };
-    }
     return { slot, type: 'none', kiCost: 9999, stockCost: 99, ready: false, clashable: false };
   }
 
@@ -189,6 +182,13 @@ export class FighterAI {
   }
 
   private findSafeBlast1Slot(self: Fighter): SkillSlot | null {
+    if (self.isGpt) {
+      // 给下一次升阶留足算力，受压时才提前用掉。
+      const reserve = self.getFormTier() < 3 && self.hp > 300 ? 2 : 0;
+      if (self.blastStock - reserve >= 2 && self.armorBuffTimer <= 0 && self.ki < 180) return 'blast1_b';
+      if (self.blastStock > reserve && self.autoDodgeCharges === 0) return 'blast1_a';
+      return null;
+    }
     const hasBuff =
       self.autoDodgeCharges > 0 ||
       self.armorBuffTimer > 0 ||
@@ -290,8 +290,7 @@ export class FighterAI {
     const needHp = self.hp < self.profile.maxHp * 0.88;
     const needToken =
       self.blastStock < 4 ||
-      (self.isClaude && self.formId !== 'haiku') ||
-      (self.isDeepSeek && self.deepSeekFormId !== 'flash');
+      self.isTransformed();
     const needKi = !self.sparking && self.ki < 420;
 
     for (const pk of pickups) {
@@ -452,7 +451,7 @@ export class FighterAI {
     }
 
     // 1) 智能变身（安全间距且算力足以维持时果断升阶；变身后收集算力更快！）
-    if (!easy && (self.isClaude || self.isDeepSeek) && self.canTransform('next').ok) {
+    if (!easy && self.canTransform('next').ok) {
       const safe = dist > 8.5 || target.state === 'knockback' || target.state === 'knockdown';
       const stockOk = !self.isTransformed() || self.blastStock >= 2 || self.hp < self.profile.maxHp * 0.45;
       if (safe && stockOk && this.rollFrame(hard ? 0.09 : 0.025, dt)) {
@@ -760,7 +759,7 @@ export class FighterAI {
     } else if (dist > 6 && dist < 34 && this.rollFrame(hard ? 0.016 : easy ? 0.002 : 0.007, dt)) {
       const offSlot = this.findBestOffenseSlot(self, false, dist);
       if (offSlot) inp.skillSlotPressed = offSlot;
-    } else if ((self.isClaude || self.isDeepSeek) && self.blastStock >= 1 && this.rollFrame(hard ? 0.009 : 0.003, dt)) {
+    } else if (self.blastStock >= 1 && this.rollFrame(hard ? 0.009 : 0.003, dt)) {
       const b1 = this.findSafeBlast1Slot(self);
       if (b1) inp.skillSlotPressed = b1;
     }
@@ -829,10 +828,14 @@ export class FighterAI {
       }
     }
 
-    // 0.5) 边冲边蓄重拳：远距持续冲刺蓄力，进贴脸射程或满蓄后主动松手轰飞破防！
-    if (self.dashSmashCharging) {
+    // 0.5) 边冲边蓄重拳：远距持续冲刺蓄力，进贴脸射程、满蓄或遇大招/能量球威胁时主动松手解除蓄冲！
+    if (self.dashSmashCharging && !self.isBusyLocked()) {
+      const beamDanger = this.isEnemyBeamOrBallThreat(self, target, projectiles).threat;
       const reach = 4.75 * self.getEffectiveStats().reachMul;
-      const shouldRelease = (dist <= reach && self.dashSmashChargeTime >= 0.18) || self.dashSmashChargeTime >= 1.1;
+      const shouldRelease =
+        beamDanger ||
+        (dist <= reach && self.dashSmashChargeTime >= 0.18) ||
+        self.dashSmashChargeTime >= 1.1;
       if (shouldRelease) {
         inp.attackHeld = false;
         inp.attackReleased = true;
@@ -1165,7 +1168,7 @@ export class FighterAI {
     }
 
     // 10) 融合版果断变身（兼顾算力维持风险）& 角色专属反制钓招
-    if ((self.isClaude || self.isDeepSeek) && self.canTransform('next').ok) {
+    if (self.canTransform('next').ok) {
       const safe = dist > 8.5 || target.state === 'knockback' || target.state === 'knockdown';
       const stockSafe = !self.isTransformed() || self.blastStock >= 2 || self.hp < self.profile.maxHp * 0.45;
       if (safe && stockSafe) {
@@ -1173,7 +1176,7 @@ export class FighterAI {
         return inp;
       }
     }
-    if ((self.isClaude || self.isDeepSeek) && self.blastStock >= 1 && dist > 6.5) {
+    if (self.blastStock >= 1 && dist > 6.5) {
       const b1 = this.findSafeBlast1Slot(self);
       if (b1 && this.rollFrame(0.055, dt)) {
         inp.skillSlotPressed = b1;

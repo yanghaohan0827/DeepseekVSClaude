@@ -1,3 +1,4 @@
+import { GPT_FORMS, GPT_ORDER } from '../game/data/gptMoveset';
 import CLAUDE_MOVESET from '../game/data/claudeMoveset';
 import {
   DEEPSEEK_FORM_ORDER,
@@ -196,6 +197,9 @@ export class HudView {
   }
 
   public render(snap: HudSnapshot): void {
+    if (this.menuPage === 'select' && (this.latestSnap?.playerId !== snap.playerId || this.latestSnap?.enemyId !== snap.enemyId)) {
+      this.lastRenderedPage = '';
+    }
     this.latestSnap = snap;
 
     if (snap.phase === 'menu') {
@@ -440,7 +444,7 @@ export class HudView {
         <div class="ba-title-top">
           <div class="ba-kicker">AI BRAWL ARENA // 3D ANIME FIGHTER</div>
           <h1 class="ba-game-title">AI 大乱斗</h1>
-          <div class="ba-subtitle">🌼 太阳菊少女 × 🐳 小鲸鱼女仆</div>
+          <div class="ba-subtitle">🌼 太阳菊少女　🐳 小鲸鱼女仆　✨ 星轨龙姬</div>
         </div>
         <div class="ba-title-bottom">
           <button class="ba-cta-btn" id="btn-enter-menu">
@@ -555,7 +559,7 @@ export class HudView {
     });
     this.root.querySelector('#nav-movelist')?.addEventListener('click', () => {
       this.movelistChar = snap.playerId;
-      this.movelistForm = snap.playerId === 'deepseek' ? 'flash' : 'haiku';
+      this.movelistForm = snap.playerId === 'dragon' ? 'luna' : snap.playerId === 'deepseek' ? 'flash' : 'haiku';
       this.goPage('movelist');
     });
     this.root.querySelector('#nav-records')?.addEventListener('click', () => this.goPage('records'));
@@ -591,7 +595,7 @@ export class HudView {
             <button class="mode-card hard ${snap.mode === 'hard' ? 'active' : ''}" data-mode="hard">
               <div class="mc-tag">TIER 3 · MASTER</div>
               <div class="mc-title">宗师 AI</div>
-              <div class="mc-desc">高频连段、双角色智能变身、会受身与弹反，刺激但可战胜</div>
+              <div class="mc-desc">高频连段、智能变身、会受身与弹反，刺激但可战胜</div>
             </button>
             <button class="mode-card super ${snap.mode === 'super_ai' ? 'active' : ''}" data-mode="super_ai">
               <div class="mc-tag">OMEGA · 零作弊公平</div>
@@ -627,7 +631,7 @@ export class HudView {
 
   /** 4) 角色选择页（左右分屏 VS 大卡构图 + 中央完整露出 3D 云端双人合照 + 底部精简开战条！） */
   private renderSelectPage(snap: HudSnapshot): void {
-    const ids: FighterId[] = ['claude', 'deepseek'];
+    const ids: FighterId[] = ['claude', 'deepseek', 'dragon'];
     const pProf = FIGHTER_PROFILES[snap.playerId];
     const eProf = FIGHTER_PROFILES[snap.enemyId];
     const isSpec = snap.mode === 'ai_vs_ai';
@@ -652,6 +656,12 @@ export class HudView {
           (f) => `<button class="vs-form-pill ${cur === f ? 'active' : ''}" data-char="deepseek" data-form="${f}">${f.toUpperCase()}</button>`
         ).join('');
       }
+      if (id === 'dragon') {
+        const cur = snap.previewForms.dragon ?? 'luna';
+        return GPT_ORDER.map(f =>
+          `<button class="vs-form-pill ${cur === f ? 'active' : ''}" data-char="dragon" data-form="${f}" title="仅预览，开战从 Luna 起步">${f.toUpperCase()}</button>`
+        ).join('');
+      }
       if (id === 'claude') {
         const cur = snap.previewForms.claude ?? 'haiku';
         return CLAUDE_FORM_ORDER.map(
@@ -665,15 +675,14 @@ export class HudView {
       ids
         .map((id) => {
           const p = FIGHTER_PROFILES[id];
-          const emoji = id === 'claude' ? '🌼' : '🐳';
+          const emoji = id === 'dragon' ? '✨' : id === 'claude' ? '🌼' : '🐳';
           return `<button class="vs-char-btn ${id} ${selectedId === id ? 'selected' : ''}" data-slot="${slot}" data-pick="${id}">
             <span class="vc-emoji">${emoji}</span>
             <span class="vc-name">${p.name}</span>
           </button>`;
         })
         .join('') +
-      `<button class="vs-char-btn locked" disabled title="GPT 敬请期待"><span>✨</span><span class="vc-name">GPT</span></button>
-       <button class="vs-char-btn locked" disabled title="Gemini 敬请期待"><span>💎</span><span class="vc-name">GMN</span></button>`;
+      `<button class="vs-char-btn locked" disabled title="Gemini 敬请期待"><span>💎</span><span class="vc-name">GMN</span></button>`;
 
     const tierLabel = (t: AiTier): string =>
       t === 'easy' ? '新兵' : t === 'pve' ? '标准' : t === 'hard' ? '宗师' : '🔥超级';
@@ -782,7 +791,7 @@ export class HudView {
     this.root.querySelector('#sel-movelist')?.addEventListener('click', () => {
       const cur = this.latestSnap ?? snap;
       this.movelistChar = cur.playerId;
-      this.movelistForm = cur.playerId === 'deepseek' ? (cur.previewForms.deepseek ?? 'flash') : (cur.previewForms.claude ?? 'haiku');
+      this.movelistForm = cur.previewForms[cur.playerId] ?? (cur.playerId === 'dragon' ? 'luna' : cur.playerId === 'deepseek' ? 'flash' : 'haiku');
       this.goPage('movelist');
     });
     this.root.querySelectorAll('.vs-char-btn[data-pick]').forEach((btn) => {
@@ -854,6 +863,7 @@ export class HudView {
     const tabs: Array<{ id: FighterId; label: string }> = [
       { id: 'deepseek', label: 'DEEPSEEK（三阶）' },
       { id: 'claude', label: 'CLAUDE（四阶）' },
+      { id: 'dragon', label: 'GPT（四阶）' },
     ];
     const kb = this.latestSnap?.keyBindings ?? DEFAULT_KEY_BINDINGS;
     const stockUnit = this.movelistChar === 'deepseek' && this.latestSnap?.ricePersonaEnabled ? '饭团' : '算力';
@@ -896,6 +906,7 @@ export class HudView {
     const kP = formatKeyCode(kb.transform);
 
     const triggerLabel = (t: string): string => {
+      if (this.movelistChar === 'dragon' && /^J[1-5]_K$/.test(t)) return kJ + ' × ' + t[1] + ' → ' + kI;
       const m: Record<string, string> = {
         K_tap: `长按${kJ}`,
         K_hold: `蓄力长按${kJ}`,
@@ -1032,7 +1043,7 @@ export class HudView {
             <div class="ml-combo-row"><kbd>${kI}</kbd><div class="ml-cr-main"><strong>点按气弹</strong><span class="ml-cr-meta">单发 ${Math.max(12, df.kiBlasts.tap.damagePerShot)} × 1 · 弹速 ${df.kiBlasts.tap.speedMps}m/s</span></div></div>
             <div class="ml-combo-row"><kbd>长按${kI}</kbd><div class="ml-cr-main"><strong>蓄力大气弹</strong><span class="ml-cr-meta">伤 ${df.kiBlasts.charged.damagePerShot} · 击飞/打倒</span></div></div>
             <div class="ml-combo-row"><kbd>长按${kJ}蓄满</kbd><div class="ml-cr-main"><strong>满蓄破防重击</strong><span class="ml-cr-meta">半蓄可防御 · 蓄满 ≥1.05s 碎盾破防</span></div></div>
-            <div class="ml-combo-row"><kbd>${kK}+长按${kJ}</kbd><div class="ml-cr-main"><strong>冲刺蓄力重拳</strong><span class="ml-cr-meta">不断冲刺边飞边蓄（松手保留惯性 / 贴脸自动轰飞破防）</span></div></div>
+            <div class="ml-combo-row"><kbd>${kK}+长按${kJ}</kbd><div class="ml-cr-main"><strong>冲刺蓄力重拳</strong><span class="ml-cr-meta">不断冲刺边飞边蓄（松手出拳，满蓄破防）</span></div></div>
             <div class="ml-combo-row"><kbd>${kO}+${kK}+←→</kbd><div class="ml-cr-main"><strong>绕背弧线爆冲</strong><span class="ml-cr-meta">高速圆弧绕向对手侧后方（背面命中直接破防 +20% 伤害）</span></div></div>
             <div class="ml-combo-row"><kbd>连段中${kU}+方向</kbd><div class="ml-cr-main"><strong>残影闪侧</strong><span class="ml-cr-meta">耗 35 Token · 7 帧无敌跟移贴侧，无缝续连</span></div></div>
             <div class="ml-combo-row"><kbd>移动中点按${kK}</kbd><div class="ml-cr-main"><strong>持续冲刺锁存</strong><span class="ml-cr-meta">保持摇杆/方向移动即维持冲刺（松开或防御/受击自动解除）</span></div></div>
@@ -1044,11 +1055,12 @@ export class HudView {
         `;
       }
     } else {
-      const fid = (['haiku', 'sonnet', 'opus', 'fable'].includes(this.movelistForm) ? this.movelistForm : 'haiku') as FormId;
-      formHtml = CLAUDE_FORM_ORDER.map(
-        (f) => `<button class="ml-form-btn ${fid === f ? 'active' : ''}" data-form="${f}">${f.toUpperCase()} · ${CLAUDE_MOVESET.forms[f].nameZh}</button>`
+      const isGpt = this.movelistChar === 'dragon';
+      const forms = isGpt ? GPT_ORDER.map(id => GPT_FORMS[id]) : CLAUDE_FORM_ORDER.map(id => CLAUDE_MOVESET.forms[id]);
+      const cf = forms.find(form => form.id === this.movelistForm) ?? forms[0];
+      formHtml = forms.map(form =>
+        `<button class="ml-form-btn ${cf === form ? 'active' : ''}" data-form="${form.id}">${form.id.toUpperCase()} · ${form.nameZh}</button>`
       ).join('');
-      const cf = CLAUDE_MOVESET.forms[fid];
 
       if (this.movelistView === 'skills') {
         contentHtml = cf.skills
@@ -1142,6 +1154,12 @@ export class HudView {
           )
           .join('');
         contentHtml = `
+          ${isGpt ? `<div class="ml-combo-section">
+            <div class="ml-sec-title">Luna → Terra → Sol → Astra</div>
+            <p class="ml-passive-desc">每次按 ${kP} 消耗 2 算力升一阶。变身会持续消耗算力，近战命中和聚气能加快积累。</p>
+            <p class="ml-passive-desc">挑空追击　${kJ} × 2 → ${kI} → ${kJ}（留 100 Token）</p>
+            <p class="ml-passive-desc">共振下砸　${kJ} × 3 → ${kI}　｜　绕背击飞　${kJ} × 4 → ${kI}</p>
+          </div>` : ''}
           <div class="ml-combo-section">
             <div class="ml-sec-title">${cf.nameZh} · 被动特性：${cf.passive.nameZh}</div>
             <p class="ml-passive-desc">${normalizeDesc(cf.passive.description)}</p>
@@ -1158,7 +1176,7 @@ export class HudView {
             <div class="ml-sec-title">气功弹与追击派生（追击阶梯耗气 100/125/150 Token，第 4 次震开）</div>
             ${kbHtml}
             <div class="ml-combo-row"><kbd>长按${kJ}蓄满</kbd><div class="ml-cr-main"><strong>满蓄破防重击</strong><span class="ml-cr-meta">半蓄可防御 · 蓄满 ≥1.05s 碎盾破防</span></div></div>
-            <div class="ml-combo-row"><kbd>${kK}+长按${kJ}</kbd><div class="ml-cr-main"><strong>冲刺蓄力重拳</strong><span class="ml-cr-meta">不断冲刺边飞边蓄（松手保留惯性 / 贴脸自动轰飞破防）</span></div></div>
+            <div class="ml-combo-row"><kbd>${kK}+长按${kJ}</kbd><div class="ml-cr-main"><strong>冲刺蓄力重拳</strong><span class="ml-cr-meta">不断冲刺边飞边蓄（松手出拳，满蓄破防）</span></div></div>
             <div class="ml-combo-row"><kbd>${kO}+${kK}+←→</kbd><div class="ml-cr-main"><strong>绕背弧线爆冲</strong><span class="ml-cr-meta">高速圆弧绕向对手侧后方（背面命中直接破防 +20% 伤害）</span></div></div>
             <div class="ml-combo-row"><kbd>连段中${kU}+方向</kbd><div class="ml-cr-main"><strong>残影闪侧</strong><span class="ml-cr-meta">耗 35 Token · 7 帧无敌跟移贴侧，无缝续连</span></div></div>
             <div class="ml-combo-row"><kbd>移动中点按${kK}</kbd><div class="ml-cr-main"><strong>持续冲刺锁存</strong><span class="ml-cr-meta">保持摇杆/方向移动即维持冲刺（松开或防御/受击自动解除）</span></div></div>
@@ -1228,7 +1246,7 @@ export class HudView {
     scope.querySelectorAll('.ml-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.movelistChar = (btn as HTMLElement).dataset.char as FighterId;
-        this.movelistForm = this.movelistChar === 'deepseek' ? 'flash' : 'haiku';
+        this.movelistForm = this.movelistChar === 'dragon' ? 'luna' : this.movelistChar === 'deepseek' ? 'flash' : 'haiku';
         this.renderMovelistPage(inBattle);
       });
     });
@@ -1804,7 +1822,7 @@ export class HudView {
     wrap.querySelector('#pz-movelist')?.addEventListener('click', () => {
       const cur = this.latestSnap ?? snap;
       this.movelistChar = cur.playerId;
-      this.movelistForm = cur.player.formId ?? (cur.playerId === 'deepseek' ? 'flash' : 'haiku');
+      this.movelistForm = cur.player.formId ?? (cur.playerId === 'dragon' ? 'luna' : cur.playerId === 'deepseek' ? 'flash' : 'haiku');
       this.renderMovelistPage(true);
     });
     wrap.querySelector('#pz-touch')?.addEventListener('click', () => {

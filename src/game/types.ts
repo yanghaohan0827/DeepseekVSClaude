@@ -1,8 +1,9 @@
+import type { GptFormId } from './data/movesetTypes';
 import type { FormId } from './data/movesetTypes';
 import type { DeepSeekFormId } from './data/deepseekData';
 import type { KeyBindings, TouchLayout } from './keyBindings';
 
-export type AnyFormId = FormId | DeepSeekFormId;
+export type AnyFormId = FormId | DeepSeekFormId | GptFormId;
 export type MobileControlsMode = 'auto' | 'on' | 'off';
 
 export type FighterId = 'claude' | 'deepseek' | 'dragon';
@@ -252,7 +253,7 @@ export const FIGHTER_PROFILES: Record<FighterId, FighterProfile> = {
   dragon: {
     id: 'dragon',
     name: 'GPT',
-    title: '暂未开放 · 敬请期待',
+    title: '星轨龙姬 · 四阶共振',
     modelUrl: './models/dragon.glb',
     primaryColor: '#a86cff',
     secondaryColor: '#f6f3ff',
@@ -261,16 +262,16 @@ export const FIGHTER_PROFILES: Record<FighterId, FighterProfile> = {
     outlineColor: '#362452',
     auraCoreColor: '#f7ebff',
     auraOuterColor: '#9c4dff',
-    blastName: '龙焰弹',
-    superName: '圣龙紫焰炮',
-    ultName: '苍穹·龙影降世',
+    blastName: '弦月星弹',
+    superName: '弦月光束',
+    ultName: '月落千羽',
     vanishName: '龙翼闪瞬',
     maxHp: 1000,
     moveSpeed: 16.0,
     dashSpeed: 39.5,
     attackPower: 1.02,
     kiChargeRate: 1.04,
-    introQuote: '「准备好了吗——见识一下烈焰吧！」',
+    introQuote: '「从新月出发，直到群星回应。」',
     winQuote: '「哼哼，这可是全力一击呢♪」',
   },
 };

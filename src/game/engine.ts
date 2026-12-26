@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { FighterAI } from './ai';
 import { buildArena, type ArenaHandles } from './arena';
 import { SoundEngine } from './audio';
-import { startTransformation, tryCastClaudeSkill, type SkillRuntimeHost } from './bt3Skills';
+import { startTransformation, tryCastFormSkill, type SkillRuntimeHost } from './bt3Skills';
 import { startDeepSeekTransformation, tryCastDeepSeekSkill } from './deepseekSkills';
 import CLAUDE_MOVESET from './data/claudeMoveset';
 import { DEEPSEEK_CONFIG, pickRiceLine } from './data/deepseekData';
@@ -106,9 +106,10 @@ export class SparkingEngine {
   private playerAi = new FighterAI();
   private aiVsAiTier: AiTier = 'super_ai';
   private aiVsAiP1Tier: AiTier = 'super_ai';
-  private aiVsAiP2Tier: AiTier = 'hard';
-  private aiVsAiP1Personality: AiPersonality = 'rushdown';
-  private aiVsAiP2Personality: AiPersonality = 'steady';
+  private aiVsAiP2Tier: AiTier = 'super_ai';
+  private aiVsAiP1Personality: AiPersonality = 'balanced';
+  private aiVsAiP2Personality: AiPersonality = 'balanced';
+  private frameParity = 0;
   private spectatorCamMode: SpectatorCamMode = 'broadcast';
   private spectatorSpeed = 1.0;
 
@@ -215,6 +216,7 @@ export class SparkingEngine {
   private previewForms: Partial<Record<FighterId, AnyFormId>> = {
     claude: 'haiku',
     deepseek: 'flash',
+    dragon: 'luna',
   };
   private paused = false;
 
@@ -342,7 +344,7 @@ export class SparkingEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileLike ? 1.5 : 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.88;
 
     this.scene = new THREE.Scene();
     const mp = MAP_PROFILES[this.mapId];
@@ -461,12 +463,31 @@ export class SparkingEngine {
     this.renderer.dispose();
   }
 
+  private pendingDragonPick: 'p1' | 'p2' | null = null;
+
+  private async pickDragonWhenReady(slot: 'p1' | 'p2'): Promise<void> {
+    this.pendingDragonPick = slot;
+    await this.ensureDragonLoaded();
+    if (this.pendingDragonPick !== slot) return;
+    this.pendingDragonPick = null;
+    if (!this.dragonReady) {
+      this.showBanner('GPT 加载失败', '请重新选择角色', '#be8aff', 2);
+      return;
+    }
+    if (slot === 'p1') this.selectPlayer('dragon');
+    else this.selectEnemy('dragon');
+  }
+
   public selectPlayer(id: FighterId): void {
     this.sound.unlock();
     this.sound.playUI();
-    if (id === 'dragon') return;
+    if (id === 'dragon' && !this.dragonReady) {
+      void this.pickDragonWhenReady('p1');
+      return;
+    }
+    this.pendingDragonPick = null;
+    if (this.enemyId === id) this.enemyId = this.playerId;
     this.playerId = id;
-    this.enemyId = id === 'claude' ? 'deepseek' : 'claude';
     this.positionForMenu();
     this.emitHud();
   }
@@ -474,11 +495,13 @@ export class SparkingEngine {
   public selectEnemy(id: FighterId): void {
     this.sound.unlock();
     this.sound.playUI();
-    if (id === 'dragon') return;
-    this.enemyId = id;
-    if (this.enemyId === this.playerId) {
-      this.playerId = id === 'claude' ? 'deepseek' : 'claude';
+    if (id === 'dragon' && !this.dragonReady) {
+      void this.pickDragonWhenReady('p2');
+      return;
     }
+    this.pendingDragonPick = null;
+    if (this.playerId === id) this.playerId = this.enemyId;
+    this.enemyId = id;
     this.menuFocusId = id;
     this.menuFocusTimer = 1.6;
     this.positionForMenu();
@@ -677,7 +700,7 @@ export class SparkingEngine {
     this.menuFocusId = id;
     this.menuFocusTimer = 1.6;
     const f = this.fighters[id];
-    if (f && (f.isClaude || f.isDeepSeek)) {
+    if (f) {
       f.setForm(form);
       this.sound.playSparkingBurst();
       this.effects.spawnShockwaveRing(f.chestPos, f.getThemeColors().outer, 0.4, 18, 0.34, true);
@@ -686,6 +709,7 @@ export class SparkingEngine {
   }
 
   public setMenuView(page: string): void {
+    if (page !== 'select') this.pendingDragonPick = null;
     this.menuView = page;
     if (page !== 'select') {
       this.menuFocusId = null;
@@ -708,22 +732,68 @@ export class SparkingEngine {
     this.menuBubbles[id] = { text, mood, timer: duration };
   }
 
+  /** 将指针屏幕坐标精确换算为画布 NDC（兼容正常横屏与手机竖屏 CSS force-landscape 90° 旋转） */
+  private pointerToCanvasNdc(e: PointerEvent): THREE.Vector2 | null {
+    const isRotated = document.documentElement.classList.contains('force-landscape');
+    if (isRotated) {
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      if (vw <= 0 || vh <= 0) return null;
+      // html.force-landscape 为 rotate(90deg) translateY(-100%)：逻辑 X = 物理 Y，逻辑 Y = 1 - 物理 X
+      const lx = e.clientY / vh;
+      const ly = 1 - e.clientX / vw;
+      return new THREE.Vector2(lx * 2 - 1, -(ly * 2 - 1));
+    }
+    const rect = this.canvas.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    return new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1
+    );
+  }
+
+  /** 读取角色实时骨骼头部与躯干世界坐标（确保摸头判定、光环与气泡 100% 同步不偏位） */
+  private getMenuAnchorPos(f: Fighter, kind: 'head' | 'body' | 'bubble'): THREE.Vector3 {
+    f.rig.root.updateMatrixWorld(true);
+    const out = new THREE.Vector3();
+    if (kind === 'body') {
+      if (f.rig.bones.Chest) {
+        f.rig.bones.Chest.getWorldPosition(out);
+        out.y -= 0.14;
+      } else {
+        out.set(f.pos.x, f.pos.y + 0.88, f.pos.z);
+      }
+      return out;
+    }
+    if (f.rig.bones.Head) {
+      f.rig.bones.Head.getWorldPosition(out);
+      out.y += kind === 'bubble' ? (f.isClaude ? 0.68 : 0.72) : (f.isClaude ? 0.22 : 0.20);
+      return out;
+    }
+    out.set(
+      f.pos.x,
+      f.pos.y + (kind === 'bubble' ? (f.isClaude ? 2.38 : 2.32) : (f.isClaude ? 1.62 : 1.52)),
+      f.pos.z
+    );
+    return out;
+  }
+
   private hitTestMenuCharacter(ndc: THREE.Vector2): { fighter: Fighter; zone: 'head' | 'body' } | null {
     if (!this.fighters) return null;
+    this.camera.updateMatrixWorld();
     this.menuRaycaster.setFromCamera(ndc, this.camera);
     const ray = this.menuRaycaster.ray;
     let best: { fighter: Fighter; zone: 'head' | 'body'; dist: number } | null = null;
     for (const f of [this.player, this.enemy]) {
       if (!f.rig.root.visible) continue;
-      const headY = f.isClaude ? 1.62 : 1.50;
-      const headCenter = new THREE.Vector3(f.pos.x, f.pos.y + headY, f.pos.z + 0.04);
-      const bodyCenter = new THREE.Vector3(f.pos.x, f.pos.y + 0.86, f.pos.z + 0.04);
+      const headCenter = this.getMenuAnchorPos(f, 'head');
+      const bodyCenter = this.getMenuAnchorPos(f, 'body');
       const dHead = ray.distanceToPoint(headCenter);
-      if (dHead < 0.62 && (!best || dHead < best.dist)) {
-        best = { fighter: f, zone: 'head', dist: dHead };
-      }
       const dBody = ray.distanceToPoint(bodyCenter);
-      if (dBody < 0.54 && (!best || dBody < best.dist)) {
+      // 头部与躯干按最近距离公平竞争，避免胸口/肩部被宽头球抢判成摸头
+      if (dHead < 0.48 && dHead <= dBody + 0.04 && (!best || dHead < best.dist)) {
+        best = { fighter: f, zone: 'head', dist: dHead };
+      } else if (dBody < 0.46 && (!best || dBody < best.dist)) {
         best = { fighter: f, zone: 'body', dist: dBody };
       }
     }
@@ -736,10 +806,9 @@ export class SparkingEngine {
       this.canvas.style.cursor = '';
       return;
     }
-    const rect = this.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    this.menuPointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-    this.menuPointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+    const ndc = this.pointerToCanvasNdc(e);
+    if (!ndc) return;
+    this.menuPointerNdc.copy(ndc);
     this.menuPointerActive = true;
     const interactive = this.menuView === 'home' || this.menuView === 'select';
     this.canvas.style.cursor = interactive && this.hitTestMenuCharacter(this.menuPointerNdc) ? 'pointer' : '';
@@ -750,12 +819,8 @@ export class SparkingEngine {
     if (this.menuView !== 'title' && this.menuView !== 'home' && this.menuView !== 'select') return;
     if (this.menuInteractCooldown > 0) return;
 
-    const rect = this.canvas.getBoundingClientRect();
-    if (rect.width <= 0 || rect.height <= 0) return;
-    const ndc = new THREE.Vector2(
-      ((e.clientX - rect.left) / rect.width) * 2 - 1,
-      -((e.clientY - rect.top) / rect.height) * 2 + 1
-    );
+    const ndc = this.pointerToCanvasNdc(e);
+    if (!ndc) return;
     this.menuPointerNdc.copy(ndc);
     this.menuPointerActive = true;
 
@@ -768,23 +833,20 @@ export class SparkingEngine {
 
     const target = best.fighter;
     const other = target === this.player ? this.enemy : this.player;
-    const patPos = new THREE.Vector3(
-      target.pos.x,
-      target.pos.y + (best.zone === 'head' ? 1.75 : 1.05),
-      target.pos.z + 0.35
-    );
+    const patPos = this.getMenuAnchorPos(target, best.zone === 'head' ? 'head' : 'body');
+    patPos.z += 0.28;
 
     if (best.zone === 'head') {
       target.triggerHeadPat();
       this.effects.spawnShockwaveRing(
         patPos,
         target.isClaude ? '#ff9fb4' : '#76d5ff',
-        0.12,
-        2.1,
-        0.34,
+        0.06,
+        1.15,
+        0.28,
         true
       );
-      const headLines = target.isClaude
+      const headLines = target.isGpt ? ['月亮也在看你呢。', '小心龙角，别扎到手。'] : target.isClaude
         ? ['欸、摸头的话推理速度会变慢的…！', '哼嗯…暖洋洋的，不算讨厌。', '头发会被弄乱啦！再、再摸一下也可以。']
         : ['唔哇！鲸鱼耳鳍不能乱揉啦～', '嘿嘿，再摸下去就要交饭团税咯！', '好舒服…今天算力满满！'];
       const text = headLines[Math.floor(Math.random() * headLines.length)];
@@ -806,7 +868,7 @@ export class SparkingEngine {
         const eatLines = ['啊呜啊呜…热腾腾的白米饭最棒了！', '干饭补充 Token，随时能开战！', '嗯嗯，一口饭团满血复活！'];
         this.setMenuBubble(target.profile.id, eatLines[Math.floor(Math.random() * eatLines.length)], 'eat', 2.6);
       } else {
-        const bodyLines = target.isClaude
+        const bodyLines = target.isGpt ? ['翅膀已经热好身了！', '再打三拳，就能听见星星的回声。'] : target.isClaude
           ? ['呜哇！别突然戳我呀～', '准备好了！随时可以开始推演对决！', '要来一局还是看看招式图鉴？']
           : ['呀！痒痒的啦！', '要开打了嘛？鲸影冲刺已就绪！', '别戳裙摆上的小鲸鱼徽章啦～'];
         this.setMenuBubble(
@@ -1079,6 +1141,7 @@ export class SparkingEngine {
   }
 
   public startBattle(): void {
+    this.pendingDragonPick = null;
     if (!this.fighters) return;
     this.sound.unlock();
     this.sound.playSparkingBurst();
@@ -1112,6 +1175,7 @@ export class SparkingEngine {
     this.koEndPosSnap = null;
     this.finalBattleStats = null;
     this.chaseCamTimer = 0;
+    this.frameParity = 0;
 
     const p = this.player;
     const e = this.enemy;
@@ -1496,7 +1560,7 @@ export class SparkingEngine {
         this.queued.dashPressed = true;
         this.inputBuffers.dash = null;
       }
-      if (this.inputBuffers.skill && !this.queued.skillSlot && (!pf.isBusyLocked() || (pf.state === 'guard' && pf.isClaude))) {
+      if (this.inputBuffers.skill && !this.queued.skillSlot && (!pf.isBusyLocked() || (pf.state === 'guard' && !pf.isDeepSeek))) {
         this.queued.skillSlot = this.inputBuffers.skill.skillSlot ?? null;
         this.inputBuffers.skill = null;
       }
@@ -1740,8 +1804,14 @@ export class SparkingEngine {
       this.stepScheduledEvents(dt);
       p.tradePending = null;
       e.tradePending = null;
-      this.updateFighter(p, e, pInput, dt, true);
-      this.updateFighter(e, p, eInput, dt, false);
+      this.frameParity = (this.frameParity + 1) & 1;
+      if (this.frameParity === 0) {
+        this.updateFighter(p, e, pInput, dt, true);
+        this.updateFighter(e, p, eInput, dt, false);
+      } else {
+        this.updateFighter(e, p, eInput, dt, false);
+        this.updateFighter(p, e, pInput, dt, true);
+      }
       this.resolveMeleeTrades(p, e);
       this.sound.updateAmbient(dt, p.sparking || e.sparking, !this.unlimitedTime && this.roundTimer > 0 && this.roundTimer <= 30);
 
@@ -2116,6 +2186,7 @@ export class SparkingEngine {
   }
 
   private updateFighter(self: Fighter, foe: Fighter, inp: FighterInput, dt: number, isPlayer: boolean): void {
+    const isHuman = isPlayer && this.mode !== 'ai_vs_ai';
     const infTok = isPlayer && this.mode === 'training' && this.trainingSandbox.infiniteTokens;
     const infSp = isPlayer && this.mode === 'training' && this.trainingSandbox.infiniteSparking;
     const timerRes = self.updateTimers(dt, infTok, infSp);
@@ -2205,9 +2276,9 @@ export class SparkingEngine {
     }
 
     // 防御中允许发动的特殊技能（如 opus 强音冲击 ↑+L+O）
-    if (self.state === 'guard' && inp.skillSlotPressed && self.isClaude) {
+    if (self.state === 'guard' && inp.skillSlotPressed && !self.isDeepSeek) {
       const sk = self.getSkillBySlot(inp.skillSlotPressed);
-      if (sk?.requirement.usableInGuard && tryCastClaudeSkill(self, foe, inp.skillSlotPressed, this.createSkillHost())) {
+      if (sk?.requirement.usableInGuard && tryCastFormSkill(self, foe, inp.skillSlotPressed, this.createSkillHost())) {
         return;
       }
     }
@@ -2245,23 +2316,7 @@ export class SparkingEngine {
           this.effects.spawnChargeRock(self.pos);
           self.rockTimer = 0.09;
         }
-        // 仅非 Claude/DeepSeek 角色（如 Silveria）使用通用光束发射；Claude 与 DeepSeek 由各自的 skills 模块精确调度
-        if (!self.isClaude && !self.isDeepSeek && (self.state === 'super_charge' || self.state === 'ult_charge') && self.stateTimer <= 0) {
-          const isUlt = self.state === 'ult_charge';
-          self.state = isUlt ? 'ult_fire' : 'super_fire';
-          self.stateTimer = isUlt ? 2.1 : 1.4;
-          const dir = foe.chestPos.clone().sub(self.chestPos).normalize();
-          const origin = self.chestPos.clone().addScaledVector(dir, 1.3);
-          const beam = this.effects.spawnBeam(self.profile.id, origin, dir, colors.core, colors.outer, isUlt);
-          self.activeBeamRef = beam;
-          if (isPlayer) this.playerBeam = beam;
-          else this.enemyBeam = beam;
-          this.sound.startBeam();
-          this.effects.spawnShockwaveRing(origin, colors.outer, 0.9, 32, 0.45, true);
-          this.effects.setSpeedLines(0.95, colors.core);
-          this.callbacks.onFlash(colors.core, 0.42);
-          this.shakeIntensity = Math.max(this.shakeIntensity, isUlt ? 0.72 : 0.46);
-        } else if (self.stateTimer <= 0) {
+        if (self.stateTimer <= 0) {
           // 防止 FABLE_ULT_ENDING / HAIKU_ULT_COMETS / OPUS_ULT / DeepSeek 蓄力技倒计时结束后永久死锁在 ult_charge！
           self.state = 'idle';
           if (self.pendingTransformTarget) self.pendingTransformTarget = null;
@@ -2490,13 +2545,17 @@ export class SparkingEngine {
       // 每一段普通攻击（J1~J5）均可衔接重击：
       // - AI/派生通道：inp.heavyPressed 随时触发 J1~5_K
       // - 玩家通道（PC/手机）：在任意段普通攻击中按住 J ≥185ms 直接取消进对应段位重击！
-      if (inp.heavyPressed && (self.attackHasHit || self.stateTimer < 0.22)) {
+      if ((inp.heavyPressed && (self.attackHasHit || self.stateTimer < 0.22)) || (self.isGpt && inp.blastPressed && !inp.skillSlotPressed)) {
         const trig = `J${Math.min(5, Math.max(1, ((self.comboStep - 1) % 5) + 1))}_K` as DerivationTrigger;
+        if (self.isGpt && isHuman && inp.blastPressed) {
+          this.inputBuffers.blast = null;
+          this.suppressBlastRelease = !inp.blastReleased;
+        }
         this.startHeavyDerivation(self, foe, trig, 0);
         return;
       }
       if (
-        isPlayer &&
+        isHuman &&
         inp.attackHeld &&
         this.lightDownAt > 0 &&
         performance.now() - this.lightDownAt >= 220 &&
@@ -2549,7 +2608,7 @@ export class SparkingEngine {
       }
       // 重击命中后同样支持耗气冲刺取消（Dash Cancel）与直接取消进必杀技（BT3 QueueComboFinish）！
       if (self.attackHasHit && inp.skillSlotPressed) {
-        if (self.isClaude && tryCastClaudeSkill(self, foe, inp.skillSlotPressed, this.createSkillHost())) return;
+        if (!self.isDeepSeek && tryCastFormSkill(self, foe, inp.skillSlotPressed, this.createSkillHost())) return;
         if (self.isDeepSeek && tryCastDeepSeekSkill(self, foe, inp.skillSlotPressed, this.createSkillHost())) return;
       }
       if (self.attackHasHit && inp.dashPressed && this.tryDashCancel(self, foe, inp)) {
@@ -2569,7 +2628,7 @@ export class SparkingEngine {
     // - 仅在玩家真正松开攻击键（或气力彻底耗尽）时才挥拳释放！
     if (self.dashSmashCharging) {
       const chargeDt = dt / GLOBAL_GAME_SPEED;
-      self.dashSmashChargeTime = isPlayer && this.lightDownAt > 0
+      self.dashSmashChargeTime = isHuman && this.lightDownAt > 0
         ? (performance.now() - this.lightDownAt) / 1000
         : self.dashSmashChargeTime + chargeDt;
       const toFoe3D = foe.chestPos.clone().sub(self.chestPos);
@@ -2613,7 +2672,7 @@ export class SparkingEngine {
         const holdMs = Math.max(inp.attackHoldMs, self.dashSmashChargeTime * 1000);
         self.dashSmashCharging = false;
         self.dashSmashChargeTime = 0;
-        if (isPlayer && outOfKi) {
+        if (isHuman && outOfKi) {
           this.lightChargeFired = true;
           this.lightDownAt = 0;
         }
@@ -2628,7 +2687,7 @@ export class SparkingEngine {
     // 长按 J 蓄力重击（使用真实秒数推进蓄力，绝不被 0.8x 拖慢；自带霸体！）
     if (self.lightCharging && inp.attackHeld) {
       const chargeDt = dt / GLOBAL_GAME_SPEED;
-      self.lightChargeTime = isPlayer && this.lightDownAt > 0
+      self.lightChargeTime = isHuman && this.lightDownAt > 0
         ? (performance.now() - this.lightDownAt) / 1000
         : self.lightChargeTime + chargeDt;
       this.lightChargeRingTimer -= chargeDt;
@@ -2659,8 +2718,10 @@ export class SparkingEngine {
         const holdMs = self.lightChargeTime * 1000;
         self.lightCharging = false;
         self.lightChargeTime = 0;
-        this.lightChargeFired = true;
-        this.lightDownAt = 0;
+        if (isHuman) {
+          this.lightChargeFired = true;
+          this.lightDownAt = 0;
+        }
         this.startChargedLightSmash(self, foe, holdMs, inp.moveForward);
         return;
       }
@@ -2681,7 +2742,10 @@ export class SparkingEngine {
 
     // 1) 变身指令（P / ↓+P / 长按 P / ↓+O+U）
     if (inp.transformAction) {
-      if (self.isClaude && startTransformation(self, foe, inp.transformAction, this.createSkillHost())) return;
+      if (!self.isDeepSeek && startTransformation(self, foe, inp.transformAction, this.createSkillHost())) {
+        if (isPlayer) this.inputBuffers.transform = null;
+        return;
+      }
       if (self.isDeepSeek && startDeepSeekTransformation(self, foe, inp.transformAction, this.createSkillHost())) return;
     }
 
@@ -2693,21 +2757,8 @@ export class SparkingEngine {
 
     // 2) 技能组合槽位（O+U / ↑+O+U / O+I / ↑+O+I / ↓+O+I）
     if (inp.skillSlotPressed) {
-      if (self.isClaude) {
-        if (tryCastClaudeSkill(self, foe, inp.skillSlotPressed, this.createSkillHost())) return;
-      } else if (self.isDeepSeek) {
-        if (tryCastDeepSeekSkill(self, foe, inp.skillSlotPressed, this.createSkillHost())) return;
-      } else {
-        // Silveria 通用 BT3 槽位映射
-        if (inp.skillSlotPressed === 'ultimate' && self.sparking) {
-          this.startGenericSuper(self, true, isPlayer);
-          return;
-        }
-        if ((inp.skillSlotPressed === 'blast2_a' || inp.skillSlotPressed === 'blast2_b') && (self.ki >= 200 || self.sparking)) {
-          this.startGenericSuper(self, false, isPlayer);
-          return;
-        }
-      }
+      const cast = self.isDeepSeek ? tryCastDeepSeekSkill : tryCastFormSkill;
+      if (cast(self, foe, inp.skillSlotPressed, this.createSkillHost())) return;
     }
 
     // 3) 识破弹反 Perception (U + I)
@@ -2739,11 +2790,11 @@ export class SparkingEngine {
         this.startBurstBlitz(self, foe);
         return;
       }
-      const startDashChargePlayer = isPlayer && this.lightDownAt > 0 && performance.now() - this.lightDownAt >= 150;
-      const startDashChargeAi = !isPlayer && inp.attackHeld && self.attackCooldown <= 0;
+      const startDashChargePlayer = isHuman && this.lightDownAt > 0 && performance.now() - this.lightDownAt >= 150;
+      const startDashChargeAi = !isHuman && inp.attackHeld && self.attackCooldown <= 0;
       if (inp.attackHeld && (startDashChargePlayer || startDashChargeAi)) {
         self.dashSmashCharging = true;
-        self.dashSmashChargeTime = isPlayer ? (performance.now() - this.lightDownAt) / 1000 : 0;
+        self.dashSmashChargeTime = isHuman ? (performance.now() - this.lightDownAt) / 1000 : 0;
         this.lightChargeRingTimer = 0;
         this.sound.playSuperCharge();
         this.applyPhysics(self, dt);
@@ -2779,11 +2830,11 @@ export class SparkingEngine {
     }
 
     // 6) 近战攻击 J：点按（<150ms 松手）高速轻击 / 长按 ≥150ms 直接进蓄力重击（绝不先打轻拳！）
-    const startChargePlayer = isPlayer && this.lightDownAt > 0 && performance.now() - this.lightDownAt >= 150;
-    const startChargeAi = !isPlayer && inp.attackHeld && self.attackCooldown <= 0;
+    const startChargePlayer = isHuman && this.lightDownAt > 0 && performance.now() - this.lightDownAt >= 150;
+    const startChargeAi = !isHuman && inp.attackHeld && self.attackCooldown <= 0;
     if (inp.attackHeld && (startChargePlayer || startChargeAi)) {
       self.lightCharging = true;
-      self.lightChargeTime = isPlayer ? (performance.now() - this.lightDownAt) / 1000 : 0;
+      self.lightChargeTime = isHuman ? (performance.now() - this.lightDownAt) / 1000 : 0;
       this.lightChargeRingTimer = 0;
       self.state = 'idle';
       this.sound.playSuperCharge();
@@ -2796,8 +2847,8 @@ export class SparkingEngine {
     }
 
     // 7) 气功弹 I：长按蓄力上限 1.2s（蓄满自动释放！），松手释放（>=0.42s 为击飞强气弹！AI 同样展示蓄力波纹）
-    if (inp.blastHeld && ((isPlayer && this.blastDownAt > 0 && !this.blastChargeFired) || !isPlayer)) {
-      const heldMs = isPlayer ? performance.now() - this.blastDownAt : inp.blastHoldMs;
+    if (inp.blastHeld && ((isHuman && this.blastDownAt > 0 && !this.blastChargeFired) || !isHuman)) {
+      const heldMs = isHuman ? performance.now() - this.blastDownAt : inp.blastHoldMs;
       if (heldMs >= 180) {
         this.blastChargeRingTimer -= dt;
         if (this.blastChargeRingTimer <= 0) {
@@ -2812,7 +2863,7 @@ export class SparkingEngine {
           );
         }
       }
-      if (isPlayer && heldMs >= 1200 && self.blastCooldown <= 0) {
+      if (isHuman && heldMs >= 1200 && self.blastCooldown <= 0) {
         this.blastChargeFired = true;
         this.blastDownAt = 0;
         this.fireKiBlast(self, foe, { ...inp, blastHoldMs: 1200 });
@@ -3774,7 +3825,7 @@ export class SparkingEngine {
       const dir = baseDir.clone().normalize();
       void right;
       const origin = self.chestPos.clone().addScaledVector(dir, 1.2);
-      const dmg = isCharged ? 34 + chargeRatio * 34 : Math.max(12, spec?.damagePerShot ?? 14);
+      const dmg = isCharged ? 34 + chargeRatio * 34 + (self.isGpt ? self.getFormTier() * 5 : 0) : Math.max(12, spec?.damagePerShot ?? 14);
       const rad = isCharged ? 0.95 + chargeRatio * 0.55 : 0.62;
       const spd = isCharged ? 52 + chargeRatio * 10 : (spec?.speed ?? 48);
       this.effects.spawnKiBlast(
@@ -3794,34 +3845,6 @@ export class SparkingEngine {
       );
     }
     this.sound.playBlastForFighter(self.profile.id);
-  }
-
-  private startGenericSuper(self: Fighter, isUlt: boolean, isPlayer: boolean): void {
-    const colors = self.getThemeColors();
-    if (isUlt) {
-      self.ki = 100;
-      self.sparking = false;
-      self.sparkingGauge = 0;
-    } else if (self.sparking) {
-      self.sparkingGauge = Math.max(0, self.sparkingGauge - 20);
-      if (self.sparkingGauge <= 0) self.sparking = false;
-    } else {
-      self.addKi(-200);
-    }
-    self.state = isUlt ? 'ult_charge' : 'super_charge';
-    self.stateTimer = isUlt ? 0.85 : 0.62;
-    self.pendingBeamIsUlt = isUlt;
-    self.vel.set(0, 0, 0);
-    if (isPlayer) this.sound.stopCharge();
-    this.sound.playSuperCharge();
-    this.effects.spawnShockwaveRing(self.chestPos, colors.outer, 0.5, 22, 0.45, true);
-    this.showBanner(
-      isUlt ? self.profile.ultName : self.profile.superName,
-      `${self.profile.name} ${isUlt ? '终极奥义' : '必杀技'}`,
-      colors.outer,
-      1.2
-    );
-    this.callbacks.onFlash(colors.core, isUlt ? 0.52 : 0.28);
   }
 
   /** 统一瞬移快速消失并重现特效：原位残影光柱 + 新位细光闪现 + 角色纵向收缩弹回 */
@@ -4029,7 +4052,8 @@ export class SparkingEngine {
   private updatePickups(p: Fighter, e: Fighter): void {
     for (let i = this.arena.pickups.length - 1; i >= 0; i--) {
       const pk = this.arena.pickups[i];
-      for (const f of [p, e]) {
+      const order = this.frameParity === 0 ? [p, e] : [e, p];
+      for (const f of order) {
         if (f.state === 'ko') continue;
         if (f.pos.distanceTo(pk.pos) <= 3.6) {
           if (pk.kind === 'token') {
@@ -5160,34 +5184,9 @@ export class SparkingEngine {
     );
     floorGlow.rotation.x = -Math.PI / 2;
     floorGlow.position.y = 0.01;
-    const floorInner = new THREE.Mesh(
-      new THREE.RingGeometry(4.5, 4.62, 64),
-      new THREE.MeshBasicMaterial({
-        color: 0xffb380,
-        transparent: true,
-        opacity: 0.55,
-        side: THREE.DoubleSide,
-      })
-    );
-    floorInner.rotation.x = -Math.PI / 2;
-    floorInner.position.y = 0.015;
-    g.add(stageTop, stageRim, floorGlow, floorInner);
+    g.add(stageTop, stageRim, floorGlow);
 
-    // 3) 背景远层双色天穹光环（严格位于角色身后 z=-3.6 之后，绝不遮挡萌妹脸部与身体！）
-    const ringBlue = new THREE.Mesh(
-      new THREE.TorusGeometry(4.6, 0.055, 10, 84),
-      new THREE.MeshBasicMaterial({ color: 0x45b8ff, transparent: true, opacity: 0.42 })
-    );
-    ringBlue.rotation.set(0.18, 0.12, 0);
-    ringBlue.position.set(0, 1.9, -4.6);
-    const ringPeach = new THREE.Mesh(
-      new THREE.TorusGeometry(5.6, 0.04, 8, 84),
-      new THREE.MeshBasicMaterial({ color: 0xffa066, transparent: true, opacity: 0.36 })
-    );
-    ringPeach.rotation.set(Math.PI * 0.5, 0, 0);
-    ringPeach.position.set(0, 0.04, -0.2);
-    this.menuStageRings.push(ringBlue, ringPeach);
-    g.add(ringBlue, ringPeach);
+    // 3) 干净透澈背景（移除地平线橙细环与发硬细蓝铁丝圈，避免横穿角色身后杂线）
 
     // 4) 漂浮半透明青春菱星（杏橘 / 冰蓝 / 纯白交替）
     const colors = [0xffa368, 0x5cc4ff, 0xffffff, 0xffc773, 0x8ae0ff, 0xffffff];
@@ -5236,7 +5235,27 @@ export class SparkingEngine {
     }
     const pGeo = new THREE.BufferGeometry();
     pGeo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
-    const pMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.14, transparent: true, opacity: 0.85 });
+    const sc = document.createElement('canvas');
+    sc.width = 64;
+    sc.height = 64;
+    const sctx = sc.getContext('2d');
+    if (sctx) {
+      const sg = sctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+      sg.addColorStop(0, 'rgba(255,255,255,1)');
+      sg.addColorStop(0.45, 'rgba(255,255,255,0.55)');
+      sg.addColorStop(1, 'rgba(255,255,255,0)');
+      sctx.fillStyle = sg;
+      sctx.fillRect(0, 0, 64, 64);
+    }
+    const pTex = new THREE.CanvasTexture(sc);
+    const pMat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      map: pTex,
+      size: 0.22,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+    });
     const stars = new THREE.Points(pGeo, pMat);
     stars.name = 'menuSparkles';
     this.menuStageDecor.push(stars);
@@ -5271,10 +5290,6 @@ export class SparkingEngine {
         const dx = THREE.MathUtils.clamp((this.menuPointerNdc.x - eyeAnchor.x) * 1.4, -1, 1);
         const dy = THREE.MathUtils.clamp((this.menuPointerNdc.y - eyeAnchor.y) * 1.3, -1, 1);
         f.setGazeOffset(dx, dy);
-        if (f.rig.bones.Head) {
-          f.rig.bones.Head.rotation.y = THREE.MathUtils.lerp(f.rig.bones.Head.rotation.y, dx * 0.16, Math.min(1, dt * 8));
-          f.rig.bones.Head.rotation.x = THREE.MathUtils.lerp(f.rig.bones.Head.rotation.x, -dy * 0.08, Math.min(1, dt * 8));
-        }
       } else {
         f.setGazeOffset(Math.sin(this.elapsed * 0.55) * 0.22, 0.04);
       }
@@ -5359,7 +5374,7 @@ export class SparkingEngine {
       }
       const f = this.fighters[id];
       if (!f || !f.rig.root.visible) continue;
-      const headTop = new THREE.Vector3(f.pos.x, f.pos.y + (f.isClaude ? 2.40 : 2.34), f.pos.z);
+      const headTop = this.getMenuAnchorPos(f, 'bubble');
       headTop.project(this.camera);
       const xPct = THREE.MathUtils.clamp((headTop.x * 0.5 + 0.5) * 100, 14, 86);
       const yPct = THREE.MathUtils.clamp((-headTop.y * 0.5 + 0.5) * 100, 16, 62);

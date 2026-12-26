@@ -728,12 +728,12 @@
           "attackSpeed": 1.2,
           "moveSpeed": 1.15,
           "kiCharge": 1.2,
-          "damageOutput": 0.8,
-          "damageTaken": 1.08,
+          "damageOutput": 0.93,
+          "damageTaken": 1,
           "maxJHitCount": 5,
           "maxVanishChases": 2
         },
-        "damageTakenMul": 1.08,
+        "damageTakenMul": 1,
         "kiChargePerSec": 72,
         "maxJHitCount": 5,
         "comboScaling": {
@@ -744,13 +744,13 @@
       },
       "movement": {
         "lockOnSpeedMps": 8.6,
-        "freeRunSpeedMps": 11.5,
+        "freeRunSpeedMps": 10.6,
         "airSpeedMps": 9.8,
         "verticalSpeedMps": 7.2,
         "dragonDash": {
           "distanceM": 12,
           "durationFrames": 18,
-          "speedMps": 40,
+          "speedMps": 36.5,
           "cooldownMs": 550,
           "homingDegPerSec": 75,
           "strikeCancelWindowFrames": [
@@ -1811,10 +1811,10 @@
             "total": 68
           },
           "damage": {
-            "total": 180,
+            "total": 165,
             "hits": 4,
             "mode": "scaled",
-            "chipRatio": 0.15
+            "chipRatio": 0.25
           },
           "guard": {
             "tag": "blockable",
@@ -1895,8 +1895,8 @@
           "isUltimate": false,
           "sparkingRequired": false,
           "cost": {
-            "kiPoints": 300,
-            "kiBars": 3,
+            "kiPoints": 200,
+            "kiBars": 2,
             "blastStocks": 0,
             "requiresSparking": false,
             "endsSparkingOnCast": false
@@ -1911,7 +1911,7 @@
             "total": 168,
             "hits": 8,
             "mode": "scaled",
-            "chipRatio": 0.1
+            "chipRatio": 0.22
           },
           "guard": {
             "tag": "blockable",
@@ -2219,12 +2219,12 @@
           "attackSpeed": 1,
           "moveSpeed": 1,
           "kiCharge": 1,
-          "damageOutput": 1,
+          "damageOutput": 0.9,
           "damageTaken": 1,
           "maxJHitCount": 6,
           "maxVanishChases": 3
         },
-        "damageTakenMul": 1,
+        "damageTakenMul": 1.06,
         "kiChargePerSec": 60,
         "maxJHitCount": 6,
         "comboScaling": {
@@ -2235,13 +2235,13 @@
       },
       "movement": {
         "lockOnSpeedMps": 7.5,
-        "freeRunSpeedMps": 10,
+        "freeRunSpeedMps": 10.5,
         "airSpeedMps": 8.5,
         "verticalSpeedMps": 6,
         "dragonDash": {
           "distanceM": 11,
           "durationFrames": 20,
-          "speedMps": 33,
+          "speedMps": 36.5,
           "cooldownMs": 600,
           "homingDegPerSec": 60,
           "strikeCancelWindowFrames": [
@@ -3333,10 +3333,10 @@
             "total": 92
           },
           "damage": {
-            "total": 230,
+            "total": 200,
             "hits": 7,
             "mode": "scaled",
-            "chipRatio": 0.15
+            "chipRatio": 0.25
           },
           "guard": {
             "tag": "blockable",
@@ -3420,8 +3420,8 @@
           "isUltimate": false,
           "sparkingRequired": false,
           "cost": {
-            "kiPoints": 400,
-            "kiBars": 4,
+            "kiPoints": 300,
+            "kiBars": 3,
             "blastStocks": 0,
             "requiresSparking": false,
             "endsSparkingOnCast": false
@@ -3433,7 +3433,7 @@
             "total": 92
           },
           "damage": {
-            "total": 245,
+            "total": 215,
             "hits": 9,
             "perHit": [
               30,
@@ -3447,7 +3447,7 @@
               70
             ],
             "mode": "scaled",
-            "chipRatio": 0.15
+            "chipRatio": 0.25
           },
           "guard": {
             "tag": "blockable",
@@ -3744,13 +3744,13 @@
           "attackSpeed": 0.88,
           "moveSpeed": 0.95,
           "kiCharge": 0.88,
-          "damageOutput": 1.3,
-          "damageTaken": 0.92,
+          "damageOutput": 1,
+          "damageTaken": 0.96,
           "maxJHitCount": 7,
           "maxVanishChases": 4
         },
-        "damageTakenMul": 0.92,
-        "kiChargePerSec": 52.8,
+        "damageTakenMul": 0.96,
+        "kiChargePerSec": 60,
         "maxJHitCount": 7,
         "comboScaling": {
           "decayPerHit": 0.045,
@@ -3760,13 +3760,13 @@
       },
       "movement": {
         "lockOnSpeedMps": 7.1,
-        "freeRunSpeedMps": 9.5,
+        "freeRunSpeedMps": 10.2,
         "airSpeedMps": 8.1,
         "verticalSpeedMps": 5.6,
         "dragonDash": {
           "distanceM": 10,
           "durationFrames": 22,
-          "speedMps": 27.27,
+          "speedMps": 36.0,
           "cooldownMs": 650,
           "homingDegPerSec": 50,
           "strikeCancelWindowFrames": [
@@ -4885,8 +4885,8 @@
           "isUltimate": false,
           "sparkingRequired": false,
           "cost": {
-            "kiPoints": 400,
-            "kiBars": 4,
+            "kiPoints": 300,
+            "kiBars": 3,
             "blastStocks": 0,
             "requiresSparking": false,
             "endsSparkingOnCast": false
@@ -4898,7 +4898,7 @@
             "total": 92
           },
           "damage": {
-            "total": 285,
+            "total": 240,
             "hits": 1,
             "mode": "scaled",
             "chipRatio": 0.25,
@@ -5000,8 +5000,8 @@
           "isUltimate": false,
           "sparkingRequired": false,
           "cost": {
-            "kiPoints": 400,
-            "kiBars": 4,
+            "kiPoints": 300,
+            "kiBars": 3,
             "blastStocks": 0,
             "requiresSparking": false,
             "endsSparkingOnCast": false
@@ -5013,10 +5013,10 @@
             "total": 122
           },
           "damage": {
-            "total": 265,
+            "total": 225,
             "hits": 5,
             "mode": "scaled",
-            "chipRatio": 0.2
+            "chipRatio": 0.25
           },
           "guard": {
             "tag": "blockable",

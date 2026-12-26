@@ -1,3 +1,5 @@
+import { GPT_FORMS, GPT_ORDER, isGptForm } from './data/gptMoveset';
+import { poseGpt } from './gptPose';
 import * as THREE from 'three';
 import CLAUDE_MOVESET from './data/claudeMoveset';
 import {
@@ -75,6 +77,10 @@ export interface ActiveRushChase {
 const FORM_ORDER: FormId[] = ['haiku', 'sonnet', 'opus', 'fable'];
 
 const FORM_PRIMARY_HEX: Record<AnyFormId, string> = {
+  luna: GPT_FORMS.luna.visual.aura.outer,
+  terra: GPT_FORMS.terra.visual.aura.outer,
+  sol: GPT_FORMS.sol.visual.aura.outer,
+  astra: GPT_FORMS.astra.visual.aura.outer,
   haiku: '#ff6f24',
   sonnet: '#ffc93c',
   opus: '#d8361f',
@@ -114,7 +120,13 @@ export class Fighter {
 
   // 多形态系统（CLAUDE 四阶 / DEEPSEEK 三阶，Silveria 为 null）
   public formId: AnyFormId | null = null;
+  // HUD 沿用原字段，两位四阶角色共享剩余时间。Astra 每次变身另有总续时额度。
   public fableTimer = 0;
+  private astraExtensionLeft = 0;
+
+  private get fourthTierUnlocked(): boolean {
+    return this.hp <= this.profile.maxHp * 0.5 || this.sparking;
+  }
   public opusZeroKiTimer = 0;
   public opusFatigueTimer = 0;
   public transformCooldown = 0;
@@ -153,6 +165,11 @@ export class Fighter {
   private gazeTargetY = 0;
   private headPatTimer = 0;
   private pokeBounceTimer = 0;
+  private pokeKind: 'startle' | 'eat' | 'cheer' = 'startle';
+  private menuHeadRotX = 0;
+  private menuHeadRotY = 0;
+  private menuHeadRotZ = 0;
+  private menuBowlLift = 0;
 
   // 被动与战术 Buff / Debuff
   public rhymeStacks = 0; // sonnet 押韵 0..5
@@ -291,7 +308,16 @@ export class Fighter {
       this.formId = 'haiku';
     } else if (profile.id === 'deepseek') {
       this.formId = 'flash';
+    } else {
+      this.formId = 'luna';
     }
+  }
+
+  private resonanceHits = 0;
+  public gptCastSlot: SkillSlot | null = null;
+
+  public get isGpt(): boolean {
+    return this.profile.id === 'dragon';
   }
 
   public get isClaude(): boolean {
@@ -308,6 +334,7 @@ export class Fighter {
   }
 
   public getFormDef(): FormDef | null {
+    if (this.isGpt && isGptForm(this.formId)) return GPT_FORMS[this.formId];
     if (!this.isClaude || !this.formId) return null;
     if (this.formId === 'haiku' || this.formId === 'sonnet' || this.formId === 'opus' || this.formId === 'fable') {
       return CLAUDE_MOVESET.forms[this.formId];
@@ -324,12 +351,15 @@ export class Fighter {
   /** 变身档位：haiku/flash=0，sonnet/pro=1，opus/r=2，fable=3 */
   public getFormTier(): number {
     switch (this.formId) {
+      case 'terra':
       case 'sonnet':
       case 'pro':
         return 1;
+      case 'sol':
       case 'opus':
       case 'r':
         return 2;
+      case 'astra':
       case 'fable':
         return 3;
       default:
@@ -381,14 +411,9 @@ export class Fighter {
       const slowMul = this.slowTimer > 0 ? 0.55 : 1.0;
       const cot = this.cotOverclockTimer > 0;
       const oh = this.overheatedTimer > 0;
-      // 同阶对称性微调（基于同 AI 跑批标定，让 0/1/2 三阶胜率收敛在 45%~55%）
-      const symAtk =
-        this.deepSeekFormId === 'flash' ? 1.1 : this.deepSeekFormId === 'pro' ? 0.76 : this.deepSeekFormId === 'r' ? 1.06 : 1.0;
-      const symTaken =
-        this.deepSeekFormId === 'flash' ? 0.94 : this.deepSeekFormId === 'pro' ? 1.28 : this.deepSeekFormId === 'r' ? 0.87 : 1.0;
       return {
-        attackMul: r.damageOutput * tierAtkMul * symAtk * (cot ? 1.1 : 1.0) * (oh ? 1.15 : 1.0),
-        damageTakenMul: df.combat.damageTakenMul * tierTakenMul * symTaken * (cot ? 0.92 : 1.0) * (oh ? 1.1 : 1.0),
+        attackMul: r.damageOutput * tierAtkMul * (cot ? 1.1 : 1.0) * (oh ? 1.15 : 1.0),
+        damageTakenMul: df.combat.damageTakenMul * tierTakenMul * (cot ? 0.92 : 1.0) * (oh ? 1.1 : 1.0),
         moveSpeed: df.movement.freeRunSpeedMps * 1.55 * tierSpdMul * slowMul * (cot ? 1.1 : 1.0),
         dashSpeed: df.movement.dragonDash.speedMps * 1.12 * tierSpdMul * slowMul * (cot ? 1.1 : 1.0),
         kiChargeMul: (df.combat.kiChargePerSec / 60) * tierChgMul * (cot ? 1.2 : 1.0),
@@ -447,8 +472,8 @@ export class Fighter {
     };
   }
 
-  public applyFormVisuals(formId: FormId): void {
-    const form = CLAUDE_MOVESET.forms[formId];
+  public applyFormVisuals(formId: FormDef['id']): void {
+    const form = isGptForm(formId) ? GPT_FORMS[formId] : CLAUDE_MOVESET.forms[formId];
     const v = form.visual;
     const { celMat, outlineMat, auraMat, groundRing, formEmblems, baseOutlineThickness } = this.rig;
 
@@ -466,7 +491,7 @@ export class Fighter {
       uAuraColor: '#ff6f24',
       uOutlineColor: '#4a2e24',
     };
-    for (const [k, hex] of Object.entries(baseDefaults)) {
+    for (const [k, hex] of Object.entries(this.isGpt ? {} : baseDefaults)) {
       if (celMat.uniforms[k]?.value?.set) {
         celMat.uniforms[k].value.set(hex);
       }
@@ -594,6 +619,16 @@ export class Fighter {
       this.tidalBarrierCharges = 0;
       this.causalCounterTimer = 0;
       this.applyDeepSeekFormVisuals(newForm);
+      return;
+    }
+    if (this.isGpt && isGptForm(newForm)) {
+      this.formId = newForm;
+      const limit = GPT_FORMS[newForm].maintenance;
+      this.fableTimer = (limit.timeLimitMs ?? 0) / 1000;
+      this.astraExtensionLeft = (limit.timeLimitMaxMs ?? 0) / 1000 - this.fableTimer;
+      this.resonanceHits = 0;
+      this.gptCastSlot = null;
+      this.applyFormVisuals(newForm);
       return;
     }
     if (!this.isClaude) return;
@@ -739,6 +774,8 @@ export class Fighter {
       this.setForm('haiku');
     } else if (this.isDeepSeek) {
       this.setForm('flash');
+    } else {
+      this.setForm('luna');
     }
 
     if (this.rig.mixer && this.rig.actions.idle) {
@@ -857,10 +894,13 @@ export class Fighter {
   /** 获取当前形态 算力/饭团变化率（正数=恢复/s，负数=变身缓减/s） */
   public getTokenDrainRate(): number {
     switch (this.formId) {
+      case 'terra':
       case 'sonnet':
         return -0.015; // ~67s / 1 算力
+      case 'sol':
       case 'opus':
         return -0.035; // ~28s / 1 算力
+      case 'astra':
       case 'fable':
         return -0.055; // ~18s / 1 算力
       case 'pro':
@@ -888,12 +928,14 @@ export class Fighter {
   }
 
   public isTransformed(): boolean {
+    if (this.isGpt) return this.getFormTier() > 0;
     if (this.isClaude) return this.formId !== null && this.formId !== 'haiku';
     if (this.isDeepSeek) return this.formId !== null && this.formId !== 'flash';
     return false;
   }
 
   public getBaseFormId(): AnyFormId | null {
+    if (this.isGpt) return 'luna';
     if (this.isClaude) return 'haiku';
     if (this.isDeepSeek) return 'flash';
     return null;
@@ -918,12 +960,23 @@ export class Fighter {
     // BT3 动态连击保持计时器：1.2s ~ 3.0s
     this.comboDisplayTimer = Math.min(3.0, Math.max(1.2, 1.0 + this.comboDamage * 0.0025));
 
+    if (this.isGpt && source === 'melee' && dmg > 0 && ++this.resonanceHits === 3) {
+      this.resonanceHits = 0;
+      this.addKi(Number(this.getFormDef()!.passive.params.refund));
+      if (this.formId === 'astra') this.addTokenProgress(0.12);
+    }
+
     // sonnet 押韵被动：近战与气弹交替命中，每次 +4%（最高 5 层）
     if (this.formId === 'sonnet' && (source === 'melee' || source === 'blast')) {
       if (this.lastRhymeType && this.lastRhymeType !== source) {
         this.rhymeStacks = Math.min(5, this.rhymeStacks + 1);
       }
       this.lastRhymeType = source;
+    }
+    if (this.formId === 'astra' && this.fableTimer > 0 && dmg > 0 && this.astraExtensionLeft > 0) {
+      const extra = Math.min(this.astraExtensionLeft, GPT_FORMS.astra.maintenance.timeExtendPerHitMs! / 1000);
+      this.astraExtensionLeft -= extra;
+      this.fableTimer += extra;
     }
     // fable 命中延长篇章计时 +0.5s（上限 40s）
     if (this.formId === 'fable' && this.fableTimer > 0) {
@@ -1163,6 +1216,22 @@ export class Fighter {
       return { ok: true, target: nextForm, cost };
     }
 
+    if (this.isGpt && isGptForm(this.formId)) {
+      const tier = GPT_ORDER.indexOf(this.formId);
+      if (mode === 'revert' || mode === 'revert_all') {
+        return { ok: tier > 0, target: tier ? GPT_ORDER[mode === 'revert' ? tier - 1 : 0] : null, cost: 0 };
+      }
+      // GPT 始终逐阶升格，双击变身也只前进一步。
+      const target = GPT_ORDER[tier + 1] ?? null;
+      if (!target) return { ok: false, target, cost: 0, reason: '已达 Astra' };
+      const cost = 2;
+      if (this.transformCooldown > 0) return { ok: false, target, cost, reason: '变身冷却中' };
+      if (target === 'astra' && !this.fourthTierUnlocked) {
+        return { ok: false, target, cost, reason: '需 HP≤50% 或 Sparking' };
+      }
+      if (this.blastStock < cost) return { ok: false, target, cost, reason: '需要 2 算力' };
+      return { ok: true, target, cost };
+    }
     if (!this.isClaude || !this.formId) return { ok: false, target: null, cost: 0, reason: '非变身角色' };
     const idx = FORM_ORDER.indexOf(this.formId as FormId);
     if (mode === 'revert_all') {
@@ -1178,7 +1247,7 @@ export class Fighter {
       return { ok: false, target: null, cost: 0, reason: '变身冷却中' };
     }
 
-    const fableUnlocked = this.hp <= this.profile.maxHp * 0.5 || this.sparking;
+    const fableUnlocked = this.fourthTierUnlocked;
 
     if (mode === 'skip') {
       if (this.formId === 'haiku' && this.blastStock >= 4) {
@@ -1316,6 +1385,7 @@ export class Fighter {
       this.comboDisplayTimer -= dt;
       if (this.comboDisplayTimer <= 0) {
         this.comboCount = 0;
+        this.resonanceHits = 0;
         this.comboDamage = 0;
         this.zCounterChain = 0;
       }
@@ -1405,15 +1475,18 @@ export class Fighter {
       } else {
         this.opusZeroKiTimer = 0;
       }
-    } else if (this.formId === 'fable' && this.state !== 'ko' && this.state !== 'transform') {
+    }
+    // 四阶到期后退回本角色的三阶，结束爆气，保留一格 Token。
+    if ((this.formId === 'fable' || this.formId === 'astra') && this.state !== 'ko' && this.state !== 'transform') {
       this.fableTimer -= dt;
-      if (this.fableTimer <= 0) {
-        this.setForm('opus');
+      // 减去固定时间步后可能残留极小正数，避免 Astra 多维持一帧。
+      if (this.fableTimer <= (this.formId === 'astra' ? 1e-9 : 0)) {
+        autoRevertTo = this.formId === 'astra' ? 'sol' : 'opus';
+        this.setForm(autoRevertTo);
         this.ki = 100;
         this.sparking = false;
         this.sparkingGauge = 0;
-        autoRevertTo = 'opus';
-        reason = '篇章终结 · 退回巨著';
+        reason = autoRevertTo === 'sol' ? '星海落幕 · 退回耀日' : '篇章终结 · 退回巨著';
       }
     }
 
@@ -1548,7 +1621,9 @@ export class Fighter {
     // 扑抓 -> 掐脖举起蒸馏 -> 狠狠扔下、清晰打击挥拳/踢腿 与 关节化物理倒飞/倒地/起身 的无扭曲欧拉骨骼覆盖！
     this.applyGrabBonePose(elapsed);
     this.applyCombatBonePose();
+    if (this.isGpt) poseGpt(this, elapsed);
     this.applyRagdollFallPose(elapsed);
+    this.applyMenuShowcasePose(elapsed, dt);
 
     // 轻量程序化打击感增强 + 形态姿态偏移
     let rx = 0, ry = 0, rz = 0;
@@ -1744,22 +1819,32 @@ export class Fighter {
 
     if (this.headPatTimer > 0) {
       this.headPatTimer = Math.max(0, this.headPatTimer - dt);
-      const hp = 1 - this.headPatTimer / 0.72;
-      const bounce = Math.sin(hp * Math.PI * 3.0) * (1 - hp);
-      sx *= 1 + bounce * 0.055;
-      sy *= 1 - bounce * 0.065;
-      sz *= 1 + bounce * 0.055;
-      rz += Math.sin(hp * Math.PI * 4.0) * 0.075 * (1 - hp);
-      rx += Math.sin(hp * Math.PI * 2.0) * 0.08 * (1 - hp);
+      const hp = 1 - this.headPatTimer / 1.25;
+      const env = Math.sin(Math.min(1, hp / 0.16) * Math.PI * 0.5) * Math.pow(Math.max(0, 1 - Math.max(0, hp - 0.16) / 0.84), 1.3);
+      oy -= 0.06 * env;
+      sy *= 1 - env * 0.015;
+      sx *= 1 + env * 0.012;
+      sz *= 1 + env * 0.012;
     }
     if (this.pokeBounceTimer > 0) {
       this.pokeBounceTimer = Math.max(0, this.pokeBounceTimer - dt);
-      const pp = 1 - this.pokeBounceTimer / 0.36;
-      const hop = Math.sin(pp * Math.PI);
-      oy += hop * 0.14;
-      sy *= 1 + hop * 0.05;
-      sx *= 1 - hop * 0.03;
-      sz *= 1 - hop * 0.03;
+      const dur = this.pokeKind === 'eat' ? 1.35 : 1.05;
+      const pp = 1 - this.pokeBounceTimer / dur;
+      if (this.pokeKind === 'eat') {
+        oy += Math.abs(Math.sin(pp * Math.PI * 5.5)) * 0.028;
+      } else if (this.pokeKind === 'cheer') {
+        const hop2 = Math.abs(Math.sin(pp * Math.PI * 2)) * (1 - pp * 0.3);
+        oy += hop2 * 0.14;
+        sy *= 1 + hop2 * 0.02;
+        sx *= 1 - hop2 * 0.012;
+        sz *= 1 - hop2 * 0.012;
+      } else {
+        const hop = Math.sin(Math.min(1, pp * 1.9) * Math.PI) * (1 - pp * 0.35);
+        oy += hop * 0.20;
+        sy *= 1 + hop * 0.024;
+        sx *= 1 - hop * 0.015;
+        sz *= 1 - hop * 0.015;
+      }
     }
 
     body.position.set(ox, oy, oz);
@@ -1843,7 +1928,7 @@ export class Fighter {
     }
 
     // 背后专属能量光环（变身形态常驻可见！）
-    const alwaysEmblem =
+    const alwaysEmblem = this.isGpt ||
       this.formId === 'sonnet' ||
       this.formId === 'opus' ||
       this.formId === 'fable' ||
@@ -1931,6 +2016,12 @@ export class Fighter {
         const bobB = Math.sin(elapsed * 4.2) * 0.035;
         if (this.state === 'win') {
           bowlRig.group.position.set(0.28, 0.98 + bobB, 0.36);
+        } else if (this.isMenuShowcase && this.state === 'idle') {
+          bowlRig.group.position.set(
+            0.28,
+            0.86 + bobB + this.menuBowlLift * 0.16,
+            0.34 + this.menuBowlLift * 0.08
+          );
         } else {
           bowlRig.group.position.set(0.36, 0.94 + bobB, 0.34);
         }
@@ -1997,8 +2088,8 @@ export class Fighter {
       const canRev = this.canTransform('revert').ok;
       chips.push({
         key: 'L / ↓+O+U',
-        name: tx.target ? `变身·${CLAUDE_MOVESET.forms[tx.target as FormId].nameZh}` : '已达终极',
-        cost: tx.target ? `${tx.cost}${stockUnit}` : canRev ? '↓+L 降阶' : '',
+        name: tx.target ? `变身·${(isGptForm(tx.target) ? GPT_FORMS[tx.target] : CLAUDE_MOVESET.forms[tx.target as FormId]).nameZh}` : '已达终极',
+        cost: tx.target === 'astra' && !this.fourthTierUnlocked ? '半血或爆气' : tx.target ? `${tx.cost}${stockUnit}` : canRev ? '↓+L 降阶' : '',
         ready: tx.ok,
         highlight: tx.ok,
         slot: 'transform',
@@ -2085,20 +2176,25 @@ export class Fighter {
 
   /** 大厅摸头杀互动反馈 */
   public triggerHeadPat(): void {
-    this.headPatTimer = 0.72;
+    this.headPatTimer = 1.25;
+    this.pokeBounceTimer = 0;
     this.blinkElapsed = 0; // 先温柔轻眨一下眼，再绽放水润闪亮笑眸！
     this.triggerExpression('blush', 2.2);
   }
 
   /** 大厅戳身体俏皮反馈（DeepSeek 有几率顺手端出白米饭咀嚼） */
   public triggerPoke(triggerRice = false): void {
-    this.pokeBounceTimer = 0.36;
+    this.headPatTimer = 0;
     if (triggerRice && this.isDeepSeek && this.ricePersonaEnabled) {
-      this.riceEatingTimer = Math.max(this.riceEatingTimer, 1.9);
-      this.riceBowlShowTimer = Math.max(this.riceBowlShowTimer, 2.3);
-      this.triggerExpression('eat', 1.9);
+      this.pokeKind = 'eat';
+      this.pokeBounceTimer = 1.35;
+      this.riceEatingTimer = Math.max(this.riceEatingTimer, 2.0);
+      this.riceBowlShowTimer = Math.max(this.riceBowlShowTimer, 2.4);
+      this.triggerExpression('eat', 2.0);
     } else {
-      this.triggerExpression(Math.random() < 0.45 ? 'surprised' : 'happy', 1.35);
+      this.pokeKind = Math.random() < 0.58 ? 'startle' : 'cheer';
+      this.pokeBounceTimer = 1.05;
+      this.triggerExpression(this.pokeKind === 'startle' ? 'surprised' : 'happy', 1.45);
     }
   }
 
@@ -2292,13 +2388,14 @@ export class Fighter {
     const form = this.getFormDef();
     const df = this.isDeepSeek ? getDeepSeekForm(this.deepSeekFormId) : null;
     const badges: string[] = [];
+    if (this.isGpt && this.resonanceHits) badges.push('共振 ' + this.resonanceHits + '/3');
     if (this.autoDodgeCharges > 0 && this.autoDodgeTimer > 0) badges.push(`残影×${this.autoDodgeCharges}`);
     if (this.counterType === 'sonnet_sense') badges.push('韵律感知');
     if (this.counterType === 'fable_retcon') badges.push('故事改写');
     if (this.tidalBarrierCharges > 0 && this.tidalBarrierTimer > 0) badges.push(`潮汐壁垒×${this.tidalBarrierCharges}`);
     if (this.cotOverclockTimer > 0) badges.push(`思考链超频 ${this.cotOverclockTimer.toFixed(0)}s`);
     if (this.causalCounterTimer > 0) badges.push('因果回响');
-    if (this.armorBuffTimer > 0) badges.push(`巨著霸体 ${this.armorBuffTimer.toFixed(0)}s`);
+    if (this.armorBuffTimer > 0) badges.push(`${this.isGpt ? '星铠' : '巨著霸体'} ${this.armorBuffTimer.toFixed(0)}s`);
     if (this.formId === 'sonnet' && this.rhymeStacks > 0) badges.push(`韵×${this.rhymeStacks}`);
     // 精简纯净状态徽标：去掉所有教学/时机提示词（如完美追击、反弹窗、偏转、蓄力百分比等）
     if (this.markedTimer > 0) badges.push('标记');
@@ -2367,6 +2464,162 @@ export class Fighter {
    * 真实关节化物理击飞 / 软着陆倒地 / 撑地起身 / KO 全套程序化骨骼驱动
    * 彻底告别刚体木板旋转与 stiff ko 剪辑！所有手臂均采用 XYZ 零扭曲欧拉角！
    */
+  /** 大厅展示页自然可爱站姿 + 大幅灵动全身骨骼互动动作（左臂 +Z / 右臂 -Z 外展彻底脱离裙摆不黏连） */
+  private applyMenuShowcasePose(elapsed: number, dt: number): void {
+    if (!this.isMenuShowcase || this.state !== 'idle' || this.isGpt) {
+      this.menuBowlLift = 0;
+      return;
+    }
+    const b = this.rig.bones;
+    const sway = this.isClaude ? Math.sin(elapsed * 1.05 + 0.6) : Math.sin(elapsed * 1.15);
+    const breathe = this.isClaude ? Math.sin(elapsed * 2.0) : Math.sin(elapsed * 2.2 + 1.0);
+
+    // 计算当前互动包络与骨骼增量（全部遵循 glb 原生轴向：左臂 +Z 外抬，右臂 -Z 外抬，-X 向前上举）
+    let reactHeadX = 0;
+    let reactHeadY = 0;
+    let reactHeadZ = 0;
+    let reactSpineX = 0;
+    let reactSpineY = 0;
+    let reactSpineZ = 0;
+    let reactLegBend = 0;
+    let reactRightLegLift = 0;
+    let reactArmLX = 0;
+    let reactArmLY = 0;
+    let reactArmLZ = 0;
+    let reactForeArmLX = 0;
+    let reactArmRX = 0;
+    let reactArmRY = 0;
+    let reactArmRZ = 0;
+    let reactForeArmRX = 0;
+    let reactForeArmRZ = 0;
+    let targetBowlLift = 0;
+    let tailExcited = 0;
+    let tailStartle = 0;
+
+    if (this.headPatTimer > 0) {
+      const hp = 1 - this.headPatTimer / 1.25;
+      const env = Math.sin(Math.min(1, hp / 0.16) * Math.PI * 0.5) * Math.pow(Math.max(0, 1 - Math.max(0, hp - 0.16) / 0.84), 1.3);
+      const nuzzle = Math.sin(hp * Math.PI * 4.5);
+      // 享受地大幅低头歪头蹭手心 + 羞怯前倾摇身 + 明显微蹲（手臂仅柔和随动，绝不拉扯 y=0.85 融合接缝）
+      reactHeadX = 0.30 * env;
+      reactHeadY = nuzzle * 0.16 * env;
+      reactHeadZ = (this.isClaude ? 0.36 : -0.36) * env + nuzzle * 0.18 * env;
+      reactSpineX = 0.18 * env;
+      reactSpineZ = (this.isClaude ? 0.12 : -0.12) * env + nuzzle * 0.08 * env;
+      reactLegBend = 0.22 * env;
+      tailExcited = env;
+      reactArmLX = -0.18 * env;
+      reactArmLZ = 0.05 * env;
+      reactForeArmLX = -0.18 * env;
+      reactArmRX = -0.18 * env;
+      reactArmRZ = -0.05 * env;
+      reactForeArmRX = -0.18 * env;
+    } else if (this.pokeBounceTimer > 0) {
+      if (this.pokeKind === 'eat' && this.isDeepSeek) {
+        const pp = 1 - this.pokeBounceTimer / 1.35;
+        const env = Math.sin(Math.min(1, pp / 0.15) * Math.PI * 0.5) * Math.pow(Math.max(0, 1 - Math.max(0, pp - 0.15) / 0.85), 1.15);
+        const chew = Math.sin(pp * Math.PI * 7.5);
+        targetBowlLift = env;
+        tailExcited = env;
+        reactHeadX = 0.22 * env + chew * 0.10 * env;
+        reactHeadZ = -0.14 * env + chew * 0.06 * env;
+        reactSpineX = 0.10 * env;
+        reactArmLX = -0.28 * env;
+        reactForeArmLX = -0.22 * env;
+        reactArmRX = -0.30 * env;
+        reactForeArmRX = -0.32 * env + chew * 0.18 * env;
+      } else if (this.pokeKind === 'startle') {
+        const pp = 1 - this.pokeBounceTimer / 1.05;
+        const env = Math.sin(Math.min(1, pp / 0.12) * Math.PI * 0.5) * Math.pow(Math.max(0, 1 - Math.max(0, pp - 0.12) / 0.88), 1.3);
+        const shake = Math.sin(pp * Math.PI * 6.5);
+        // 受惊离地小跳 + 大幅扭腰后仰闪躲 + 仰头快摇 + 明显勾起右腿 + 炸毛翘尾（双臂克制不扯衣）
+        reactHeadX = -0.24 * env;
+        reactHeadY = (this.isClaude ? -0.26 : 0.26) * env + shake * 0.16 * env;
+        reactHeadZ = shake * 0.18 * env;
+        reactSpineX = -0.24 * env;
+        reactSpineY = (this.isClaude ? -0.34 : 0.34) * env;
+        reactSpineZ = (this.isClaude ? -0.14 : 0.14) * env;
+        reactRightLegLift = 0.36 * env;
+        tailStartle = env;
+        reactArmLX = -0.24 * env;
+        reactArmLZ = 0.10 * env;
+        reactArmRX = -0.24 * env;
+        reactArmRZ = -0.10 * env;
+      } else {
+        // cheer：开心元气双跳 + 大幅俏皮歪头晃身 + 勾腿 + 高速摇尾（双臂轻快小摆）
+        const pp = 1 - this.pokeBounceTimer / 1.05;
+        const env = Math.sin(Math.min(1, pp / 0.14) * Math.PI * 0.5) * Math.pow(Math.max(0, 1 - Math.max(0, pp - 0.14) / 0.86), 1.2);
+        const wave = Math.sin(pp * Math.PI * 5.0);
+        reactHeadX = -0.08 * env;
+        reactHeadZ = (this.isClaude ? -0.28 : 0.30) * env + wave * 0.15 * env;
+        reactSpineX = -0.08 * env;
+        reactSpineZ = (this.isClaude ? -0.12 : 0.12) * env + wave * 0.06 * env;
+        reactRightLegLift = 0.28 * env;
+        tailExcited = env;
+        reactArmRX = -0.28 * env;
+        reactArmRZ = -0.14 * env + wave * 0.08 * env;
+        reactForeArmRX = -0.16 * env;
+        reactArmLX = -0.12 * env;
+        reactArmLZ = 0.05 * env;
+      }
+    }
+
+    this.menuBowlLift = THREE.MathUtils.lerp(this.menuBowlLift, targetBowlLift, Math.min(1, dt * 10));
+
+    if (this.isClaude) {
+      if (b.Hips) b.Hips.rotation.set(0.02, 0.18 + sway * 0.06, 0.045 - sway * 0.02);
+      if (b.Spine) b.Spine.rotation.set(0.01 + reactSpineX, -0.09 + reactSpineY, -0.035 + sway * 0.015 + reactSpineZ);
+      if (b.Chest) b.Chest.rotation.set(0.02 + breathe * 0.02 + reactSpineX * 0.5, -0.05, -0.02);
+      // 双臂贴近自然 Bind Pose，把静态手腕/裙边拉伸降到最低
+      if (b.UpperArmL) b.UpperArmL.rotation.set(-0.12 + breathe * 0.015 + reactArmLX, 0.05 + reactArmLY, 0.02 + reactArmLZ);
+      if (b.ForeArmL) b.ForeArmL.rotation.set(-0.12 + reactForeArmLX, 0.08, 0);
+      if (b.UpperArmR) b.UpperArmR.rotation.set(-0.12 - breathe * 0.015 + reactArmRX, -0.05 + reactArmRY, -0.02 + reactArmRZ);
+      if (b.ForeArmR) b.ForeArmR.rotation.set(-0.12 + reactForeArmRX, -0.08, 0 + reactForeArmRZ);
+      if (b.UpLegL) b.UpLegL.rotation.set(0.06 - reactLegBend, 0.05, 0.09);
+      if (b.UpLegR) b.UpLegR.rotation.set(-0.16 - reactLegBend - reactRightLegLift, -0.08, -0.10);
+      if (b.LegL) b.LegL.rotation.set(0.08 + reactLegBend * 2, 0, 0);
+      if (b.LegR) b.LegR.rotation.set(0.22 + reactLegBend * 2 + reactRightLegLift * 1.5, 0, 0);
+    } else if (this.isDeepSeek) {
+      // 自然俏皮女仆 S 曲线站姿：微侧身偏重心、左腿稳站外展、右腿微前迈屈膝、右手贴近自然 Bind Pose
+      if (b.Hips) b.Hips.rotation.set(0.03, -0.22 + sway * 0.08, -0.07 + sway * 0.035);
+      if (b.Spine) b.Spine.rotation.set(-0.02 + reactSpineX, 0.11 - sway * 0.03 + reactSpineY, 0.055 - sway * 0.02 + reactSpineZ);
+      if (b.Chest) b.Chest.rotation.set(0.02 + breathe * 0.025 + reactSpineX * 0.5, 0.08, 0.035);
+      if (b.UpLegL) b.UpLegL.rotation.set(0.10 - reactLegBend, 0.08, 0.14);
+      if (b.LegL) b.LegL.rotation.set(0.10 + reactLegBend * 2, 0, 0);
+      if (b.UpLegR) b.UpLegR.rotation.set(-0.32 + sway * 0.04 - reactLegBend - reactRightLegLift, -0.18, -0.18);
+      if (b.LegR) b.LegR.rotation.set(0.40 - sway * 0.04 + reactLegBend * 2 + reactRightLegLift * 1.6, 0, 0);
+      if (b.UpperArmR) b.UpperArmR.rotation.set(-0.14 + breathe * 0.02 + reactArmRX, -0.06 + reactArmRY, -0.04 + reactArmRZ);
+      if (b.ForeArmR) b.ForeArmR.rotation.set(-0.18 + reactForeArmRX, -0.08, 0 + reactForeArmRZ);
+      if (this.ricePersonaEnabled) {
+        if (b.UpperArmL) b.UpperArmL.rotation.set(-0.36 + breathe * 0.02 + reactArmLX, 0.12 + reactArmLY, 0.06 + reactArmLZ);
+        if (b.ForeArmL) b.ForeArmL.rotation.set(-0.34 + reactForeArmLX, 0.22, 0.04);
+      } else {
+        if (b.UpperArmL) b.UpperArmL.rotation.set(-0.14 - breathe * 0.02 + reactArmLX, 0.06 + reactArmLY, 0.04 + reactArmLZ);
+        if (b.ForeArmL) b.ForeArmL.rotation.set(-0.18 + reactForeArmLX, 0.08, 0);
+      }
+      // 驱动 DeepSeek 三段大鲸鱼尾：悠闲慢摇 / 摸头干饭欢快高速摇 / 受惊炸毛上翘！
+      const tailFreq = tailExcited > 0.05 ? 8.5 : 2.6;
+      const tailAmpBase = 0.26 + tailExcited * 0.22;
+      const tailAmpMid = 0.34 + tailExcited * 0.22;
+      const tailAmpTip = 0.30 + tailExcited * 0.18;
+      if (b.TailBase) b.TailBase.rotation.set(-0.35 * tailStartle, Math.sin(elapsed * tailFreq) * tailAmpBase, 0);
+      if (b.TailMid) b.TailMid.rotation.set(-0.14 * tailStartle, Math.sin(elapsed * tailFreq - 0.65) * tailAmpMid, 0);
+      if (b.TailTip) b.TailTip.rotation.set(0, Math.sin(elapsed * tailFreq - 1.3) * tailAmpTip, 0);
+    }
+
+    // 统一头部姿态驱动（平滑融合跟鼠视线 + 基础俏皮歪头 + 互动头部动作）
+    if (b.Head) {
+      const tx = -this.gazeTargetY * 0.09 + reactHeadX;
+      const ty = this.gazeTargetX * 0.18 + reactHeadY;
+      const tz = (this.isClaude ? 0.045 - sway * 0.02 : -0.07 + sway * 0.032) + reactHeadZ;
+      const k = Math.min(1, dt * 11);
+      this.menuHeadRotX = THREE.MathUtils.lerp(this.menuHeadRotX, tx, k);
+      this.menuHeadRotY = THREE.MathUtils.lerp(this.menuHeadRotY, ty, k);
+      this.menuHeadRotZ = THREE.MathUtils.lerp(this.menuHeadRotZ, tz, k);
+      b.Head.rotation.set(this.menuHeadRotX, this.menuHeadRotY, this.menuHeadRotZ);
+    }
+  }
+
   private applyRagdollFallPose(elapsed: number): void {
     const s = this.state;
     if (s !== 'knockback' && s !== 'knockdown' && s !== 'getup' && s !== 'ko') return;

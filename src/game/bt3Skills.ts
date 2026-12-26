@@ -1,3 +1,5 @@
+import { GPT_FORMS, isGptForm } from './data/gptMoveset';
+import { castGptSpecial } from './gptSkills';
 import * as THREE from 'three';
 import CLAUDE_MOVESET from './data/claudeMoveset';
 import type { FormId, SkillDef, SkillSlot } from './data/movesetTypes';
@@ -21,7 +23,7 @@ export interface SkillRuntimeHost {
 }
 
 /** 消耗并检查技能是否可释放 */
-export function tryCastClaudeSkill(
+export function tryCastFormSkill(
   self: Fighter,
   foe: Fighter,
   slot: SkillSlot,
@@ -44,7 +46,7 @@ export function tryCastClaudeSkill(
 
   // 扣费（BT3 对齐：非终极 Rush 技起手仅扣一半 Ki/Sparking，命中进入乱舞演出时才扣另一半！）
   const isTwoStageRush =
-    skill.slot !== 'ultimate' && (skill.id === 'HAIKU_B2_RUSH' || skill.id === 'OPUS_B2_HAMMER');
+    skill.slot !== 'ultimate' && skill.type === 'rush_super';
   let rushPendingKi = 0;
   let rushPendingSpark = 0;
   const stockUnit = self.tokenUnit;
@@ -106,6 +108,14 @@ export function tryCastClaudeSkill(
     colors.outer,
     skill.slot === 'ultimate' ? 1.5 : 1.05
   );
+
+  if (self.isGpt) {
+    self.gptCastSlot = slot;
+    if (skill.type === 'beam') fireBeamSkill(self, foe, skill, host);
+    else if (skill.type === 'rush_super') fireRushSkill(self, foe, skill, host, rushPendingKi, rushPendingSpark);
+    else castGptSpecial(self, foe, skill, host);
+    return true;
+  }
 
   // 按技能 ID / 类型精确执行
   switch (skill.id) {
@@ -472,12 +482,12 @@ function fireBeamSkill(self: Fighter, foe: Fighter, skill: SkillDef, host: Skill
     if (self.hp <= 0 || foe.hp <= 0) return;
     if (self.state !== 'super_charge' && self.state !== 'ult_charge') return;
     self.state = isUlt ? 'ult_fire' : 'super_fire';
-    const fireDur = skill.id === 'HAIKU_B2_RAY' ? 1.1 : skill.id === 'OPUS_B2_CANNON' ? 1.65 : 1.35;
+    const fireDur = self.isGpt ? skill.frames.active / 60 : skill.id === 'HAIKU_B2_RAY' ? 1.1 : skill.id === 'OPUS_B2_CANNON' ? 1.65 : 1.35;
     self.stateTimer = fireDur;
     const dir = foe.chestPos.clone().sub(self.chestPos).normalize();
     const origin = self.chestPos.clone().addScaledVector(dir, 1.3);
     const totalDmg = (skill.hit?.totalDamage ?? 180) * self.getProration(true);
-    const width = skill.id === 'HAIKU_B2_RAY' ? 0.58 : skill.id === 'OPUS_B2_CANNON' ? 1.65 : 1.05;
+    const width = self.isGpt ? (isUlt ? 2.1 : 0.72 + self.getFormTier() * 0.18) : skill.id === 'HAIKU_B2_RAY' ? 0.58 : skill.id === 'OPUS_B2_CANNON' ? 1.65 : 1.05;
     // 发射前先清理可能残留的旧光束引用，防止异常重叠留存
     if (self.activeBeamRef) {
       host.effects.removeBeam(self.activeBeamRef as ActiveBeam);
@@ -534,7 +544,7 @@ function fireRushSkill(
   const colors = self.getThemeColors();
   const startupSec = skill.frames.startup / 60;
   const guardCrush = skill.hit?.tags.includes('guard_crush') ?? false;
-  const totalHits = skill.id === 'OPUS_B2_HAMMER' ? 6 : skill.id === 'SONNET_ULT_COUPLET' ? 10 : 8;
+  const totalHits = self.isGpt ? skill.hit!.hits : skill.id === 'OPUS_B2_HAMMER' ? 6 : skill.id === 'SONNET_ULT_COUPLET' ? 10 : 8;
   const totalDmg = (skill.hit?.totalDamage ?? 165) * self.getProration(true);
 
   // BT3 BtlAct_SuperRushDashHandler：起手前摇给对手施加短暂冻帧特写，飞行期非全程无敌（可被反制或对拼！）
@@ -547,7 +557,7 @@ function fireRushSkill(
     skillId: skill.id,
     elapsed: 0,
     maxDuration: Math.max(1.18, startupSec + 0.96),
-    speed: skill.id === 'SONNET_ULT_COUPLET' ? 68 : skill.id === 'HAIKU_B2_RUSH' ? 64 : 60,
+    speed: self.isGpt ? 62 + self.getFormTier() * 2 : skill.id === 'SONNET_ULT_COUPLET' ? 68 : skill.id === 'HAIKU_B2_RUSH' ? 64 : 60,
     hitRadius: 3.8,
     isUlt: skill.slot === 'ultimate',
     guardCrush,
@@ -583,7 +593,7 @@ export function startTransformation(
     return false;
   }
 
-  const targetForm = check.target as FormId;
+  const targetForm = check.target;
   const isRevert = mode === 'revert' || mode === 'revert_all';
   if (!isRevert && check.cost > 0) {
     self.spendBlastStock(check.cost);
@@ -603,11 +613,11 @@ export function startTransformation(
   self.pendingTransformIsRevert = isRevert;
   self.transformShockwaveDone = false;
 
-  const formDef = CLAUDE_MOVESET.forms[targetForm];
+  const formDef = isGptForm(targetForm) ? GPT_FORMS[targetForm] : CLAUDE_MOVESET.forms[targetForm as FormId];
   host.sound.playSuperCharge();
   host.showBanner(
     isRevert ? (mode === 'revert_all' ? `解除变身 → ${formDef.nameZh}` : `降阶 → ${formDef.nameZh}`) : `TRANSFORM! ${formDef.id.toUpperCase()}`,
-    isRevert ? '恢复常态 · 算力停止消耗' : `${formDef.nameZh} · ${formDef.archetype}`,
+    isRevert ? (formDef.tier ? '降阶 · 降低算力消耗' : '恢复常态 · 算力停止消耗') : `${formDef.nameZh} · ${formDef.archetype}`,
     formDef.visual.aura.outer,
     1.4
   );
@@ -629,7 +639,7 @@ export function startTransformation(
   if (!isRevert) {
     host.schedule(0.66, self.profile.id, () => {
       if (self.state !== 'transform') return;
-      const radius = targetForm === 'fable' ? 8 : targetForm === 'opus' ? 7 : 6;
+      const radius = formDef.tier === 3 ? 8 : formDef.tier === 2 ? 7 : 6;
       host.effects.spawnDomeBurst(self.chestPos, radius, formDef.visual.aura.outer, 0.45);
       host.effects.spawnShockwaveRing(self.pos, formDef.visual.aura.core, 0.8, 38, 0.48);
       host.shake(0.75);

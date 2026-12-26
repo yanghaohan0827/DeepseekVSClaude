@@ -1,3 +1,4 @@
+import { GPT_FORMS, GPT_ORDER } from './data/gptMoveset';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DeepSeekFormId } from './data/deepseekData';
@@ -35,6 +36,7 @@ export interface StatusVfxRig {
 }
 
 export type RigBoneName =
+  | 'WingL' | 'WingR' | 'TailBase' | 'TailMid' | 'TailTip'
   | 'Hips'
   | 'Spine'
   | 'Chest'
@@ -83,34 +85,50 @@ const ONE_SHOT_CLIPS = new Set([
   'ko',
 ]);
 
-function createDragonEmblem(color: string, accent: string): THREE.Group {
-  const g = new THREE.Group();
-  const mat1 = new THREE.MeshBasicMaterial({
-    color,
-    transparent: true,
-    opacity: 0.78,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const mat2 = new THREE.MeshBasicMaterial({
-    color: accent,
-    transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  // 六芒星魔法阵外环 + 交错菱光
-  const outer = new THREE.Mesh(new THREE.RingGeometry(0.68, 0.75, 48), mat1);
-  const inner = new THREE.Mesh(new THREE.RingGeometry(0.44, 0.49, 6), mat2);
-  const inner2 = new THREE.Mesh(new THREE.RingGeometry(0.44, 0.49, 6), mat2);
-  inner2.rotation.z = Math.PI / 6;
-  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.025, 8, 48), mat2);
-  halo.rotation.set(0.45, -0.35, 0);
-  g.add(outer, inner, inner2, halo);
-  g.position.set(0, 1.26, -0.58);
-  return g;
+function createGptEmblem(tier: number): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(0, 1.28, -0.78);
+  const { core, outer } = GPT_FORMS[GPT_ORDER[tier]].visual.aura;
+  const rim = new THREE.MeshBasicMaterial({ color: outer, side: THREE.DoubleSide, transparent: true, opacity: 0.91, depthWrite: false });
+  const light = new THREE.MeshBasicMaterial({ color: core, side: THREE.DoubleSide });
+  // 月弧为最内层，升阶后依次增加行星轨道、日芒和双星冠。
+  for (const side of [0, Math.PI]) {
+    const arc = new THREE.Mesh(new THREE.RingGeometry(0.96, 1.015, 48, 1, side + 0.15, Math.PI * 0.79), rim);
+    group.add(arc);
+    const tip = new THREE.Mesh(new THREE.OctahedronGeometry(0.087), light);
+    tip.position.set(Math.cos(side) * 0.99, 0, 0);
+    tip.scale.y = 1.65;
+    group.add(tip);
+  }
+  if (tier >= 1) {
+    const orbit = new THREE.Mesh(new THREE.TorusGeometry(1.19, 0.023, 6, 72), rim);
+    orbit.rotation.set(0.61, 0.18, 0);
+    orbit.position.z = -0.47;
+    const moon = new THREE.Mesh(new THREE.IcosahedronGeometry(0.105, 1), light);
+    moon.position.x = 1.19;
+    orbit.add(moon);
+    group.add(orbit);
+  }
+  if (tier >= 2) {
+    const ray = new THREE.OctahedronGeometry(1);
+    for (let i = 0; i < 16; i++) {
+      const angle = i * Math.PI / 8;
+      const point = new THREE.Mesh(ray, i % 2 ? light : rim);
+      point.scale.set(0.052, i % 2 ? 0.09 : 0.185, 0.035);
+      point.position.set(-Math.sin(angle) * 1.19, Math.cos(angle) * 1.19, 0);
+      point.rotation.z = angle;
+      group.add(point);
+    }
+  }
+  if (tier === 3) {
+    for (const angle of [-0.58, 0.58]) {
+      const crown = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.018, 5, 72), light);
+      crown.scale.y = 0.68;
+      crown.rotation.z = angle;
+      group.add(crown);
+    }
+  }
+  return group;
 }
 
 /** 高精度绘制 Claude 放射星标 Canvas 贴图（coral/amber 圆头不对称 12 芒特征） */
@@ -527,6 +545,24 @@ function createStatusVfxRig(): StatusVfxRig {
 }
 
 /** 独立可拆卸白米饭碗挂件（不改本体 SkinnedMesh / 无碰撞 / 可随 ricePersona 一键关闭） */
+function createSoftCirclePointTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.45, 'rgba(255,255,255,0.55)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 64, 64);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function createRiceBowlRig(): RiceBowlRig {
   const group = new THREE.Group();
 
@@ -607,9 +643,11 @@ function createRiceBowlRig(): RiceBowlRig {
   steamGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   const steamMat = new THREE.PointsMaterial({
     color: '#ecfdff',
-    size: 0.055,
+    map: createSoftCirclePointTexture(),
+    size: 0.085,
     transparent: true,
-    opacity: 0.72,
+    opacity: 0.42,
+    alphaTest: 0.01,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -632,6 +670,135 @@ function createRiceBowlRig(): RiceBowlRig {
   };
 }
 
+/**
+ * 运行时轻量蒙皮权重去黏连：
+ * 1) 按腰线高度与躯干/腰侧斜线包络（实测手掌 100% 位于外侧），将误绑给手臂骨骼（UpperArm/ForeArm/Hand）
+ *    的 3,721(Claude)/2,502(DeepSeek) 个胸腰/裙侧衣服顶点平滑归还给 Skirt/Spine/Chest；
+ * 2) 在包络外侧分离同时含手臂与 Skirt 的交叉权重。
+ */
+function detachArmSkirtSkinOverlap(skinnedMesh: THREE.SkinnedMesh, fighterId: 'claude' | 'deepseek'): void {
+  const geom = skinnedMesh.geometry;
+  const posAttr = geom.getAttribute('position') as THREE.BufferAttribute | undefined;
+  const skinIndex = geom.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
+  const skinWeight = geom.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
+  if (!posAttr || !skinIndex || !skinWeight || !skinnedMesh.skeleton) return;
+
+  const armIdxs = new Set<number>();
+  const skirtIdxs = new Set<number>();
+  let primarySkirtIdx = -1;
+  let spineIdx = -1;
+  let chestIdx = -1;
+  skinnedMesh.skeleton.bones.forEach((bone, i) => {
+    const nm = bone.name;
+    if (/^(UpperArm|ForeArm|Hand)[LR]$/.test(nm)) armIdxs.add(i);
+    if (/Skirt/i.test(nm)) {
+      skirtIdxs.add(i);
+      if (primarySkirtIdx < 0) primarySkirtIdx = i;
+    }
+    if (nm === 'Spine' && spineIdx < 0) spineIdx = i;
+    if (nm === 'Chest' && chestIdx < 0) chestIdx = i;
+  });
+  if (armIdxs.size === 0 || primarySkirtIdx < 0) return;
+
+  // 依据实测 HandL/R 最低高度设定腰线阈值（Claude 手最低 0.79；DeepSeek 手最低 0.71）
+  const hardY = fighterId === 'claude' ? 0.78 : 0.70;
+  const softY = fighterId === 'claude' ? 0.82 : 0.73;
+  const count = skinWeight.count;
+  const idx = [0, 0, 0, 0];
+  const wgt = [0, 0, 0, 0];
+  let modifiedIdx = false;
+  let modifiedWgt = false;
+
+  for (let v = 0; v < count; v++) {
+    const vx = posAttr.getX(v);
+    const vy = posAttr.getY(v);
+    const ax = Math.abs(vx);
+    let armSum = 0;
+    let skirtSum = 0;
+    for (let k = 0; k < 4; k++) {
+      const bi = Math.round(skinIndex.getComponent(v, k));
+      const bw = skinWeight.getComponent(v, k);
+      idx[k] = bi;
+      wgt[k] = bw;
+      if (armIdxs.has(bi)) armSum += bw;
+      else if (skirtIdxs.has(bi)) skirtSum += bw;
+    }
+    if (armSum <= 0.01) continue;
+
+    // 1) 腰线高度归还比例 tY + 躯干/腰侧斜线包络归还比例 tX（带 0.04m 平滑过渡带防硬折痕）
+    const tY = vy <= hardY ? 1 : vy >= softY ? 0 : (softY - vy) / (softY - hardY);
+    let tX = 0;
+    if (vy < 1.04) {
+      const innerX = 0.17 + Math.max(0, 1.08 - vy) * 0.56;
+      const outerX = innerX + 0.04;
+      tX = ax <= innerX ? 1 : ax >= outerX ? 0 : (outerX - ax) / 0.04;
+    }
+    const t = Math.max(tY, tX);
+
+    if (t > 0) {
+      const targetIdx =
+        vy < 0.80
+          ? primarySkirtIdx
+          : vy < 0.94
+            ? (spineIdx >= 0 ? spineIdx : primarySkirtIdx)
+            : (chestIdx >= 0 ? chestIdx : spineIdx >= 0 ? spineIdx : primarySkirtIdx);
+      let targetSlot = -1;
+      let transferred = 0;
+      let firstClearedArmSlot = -1;
+      let minSlot = 0;
+      for (let k = 0; k < 4; k++) {
+        if (idx[k] === targetIdx && targetSlot < 0) targetSlot = k;
+        if (armIdxs.has(idx[k])) {
+          const drop = wgt[k] * t;
+          wgt[k] -= drop;
+          transferred += drop;
+          if (wgt[k] <= 1e-5 && firstClearedArmSlot < 0) firstClearedArmSlot = k;
+        }
+        if (wgt[k] < wgt[minSlot]) minSlot = k;
+      }
+      if (transferred > 1e-5) {
+        if (targetSlot >= 0) {
+          wgt[targetSlot] += transferred;
+        } else {
+          const dst = firstClearedArmSlot >= 0 ? firstClearedArmSlot : minSlot;
+          idx[dst] = targetIdx;
+          wgt[dst] = firstClearedArmSlot >= 0 ? transferred : wgt[dst] + transferred;
+          skinIndex.setComponent(v, dst, targetIdx);
+          modifiedIdx = true;
+        }
+        let newSum = 0;
+        for (let k = 0; k < 4; k++) newSum += wgt[k];
+        if (newSum > 1e-6) {
+          const inv = 1 / newSum;
+          for (let k = 0; k < 4; k++) skinWeight.setComponent(v, k, wgt[k] * inv);
+          modifiedWgt = true;
+        }
+      }
+      continue;
+    }
+
+    // 2) 包络外侧：分离同时含手臂与 Skirt 的交叉权重
+    if (armSum > 0.02 && skirtSum > 0.02) {
+      const dropArm = skirtSum >= armSum;
+      let newSum = 0;
+      for (let k = 0; k < 4; k++) {
+        if ((dropArm && armIdxs.has(idx[k])) || (!dropArm && skirtIdxs.has(idx[k]))) {
+          wgt[k] = 0;
+        }
+        newSum += wgt[k];
+      }
+      if (newSum > 1e-6) {
+        const inv = 1 / newSum;
+        for (let k = 0; k < 4; k++) skinWeight.setComponent(v, k, wgt[k] * inv);
+        modifiedWgt = true;
+      }
+    }
+  }
+
+  if (modifiedIdx) skinIndex.needsUpdate = true;
+  if (modifiedWgt) skinWeight.needsUpdate = true;
+}
+
 export async function loadFighterRig(
   profile: FighterProfile,
   onProgress?: (loaded: number, total: number) => void
@@ -649,6 +816,7 @@ export async function loadFighterRig(
   let foundSkinned: THREE.SkinnedMesh | null = null;
   let foundMesh: THREE.Mesh | null = null;
   const boneNames = new Set<string>([
+    'WingL', 'WingR', 'TailBase', 'TailMid', 'TailTip',
     'Hips',
     'Spine',
     'Chest',
@@ -681,6 +849,9 @@ export async function loadFighterRig(
   if (!activeMesh) {
     throw new Error(`No mesh found in ${profile.modelUrl}`);
   }
+  if (skinned && (profile.id === 'claude' || profile.id === 'deepseek')) {
+    detachArmSkirtSkinOverlap(skinned, profile.id);
+  }
 
   const geometry = activeMesh.geometry;
   // 保留 convert-stl.mjs 中预计算的高质量面积加权平滑法线与折痕 AO 顶点色
@@ -698,7 +869,7 @@ export async function loadFighterRig(
   const celMat = baseColorMap
     ? createTexturedCelMaterial(profile, baseColorMap)
     : createCelMaterial(profile);
-  const baseOutlineThickness = baseColorMap ? 0.008 : 0.01;
+  const baseOutlineThickness = baseColorMap ? 0.0042 : 0.009;
   const outlineMat = createOutlineMaterial(profile, baseOutlineThickness);
 
   let mesh: THREE.SkinnedMesh | THREE.Mesh;
@@ -822,9 +993,15 @@ export async function loadFighterRig(
     riceBowlRig = createRiceBowlRig();
     body.add(riceBowlRig.group);
   } else {
-    emblemGroup = createDragonEmblem(profile.auraOuterColor, profile.accentColor);
-    emblemGroup.scale.setScalar(0.01);
-    body.add(emblemGroup);
+    formEmblems = {};
+    GPT_ORDER.forEach((id, tier) => {
+      const halo = createGptEmblem(tier);
+      halo.visible = false;
+      halo.scale.setScalar(0.01);
+      formEmblems![id] = halo;
+      body.add(halo);
+    });
+    emblemGroup = formEmblems.luna!;
   }
 
   const statusVfx = createStatusVfxRig();

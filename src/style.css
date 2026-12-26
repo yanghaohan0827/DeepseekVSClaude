@@ -4282,6 +4282,12 @@ html.force-landscape .ml-grid.details-mode {
   transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
 }
 .vs-char-btn:hover:not(:disabled) { transform: translateY(-1px); border-color: #46c2ff; }
+.vs-char-btn.dragon.selected, .vs-card.dragon .vs-form-pill.active {
+  background: linear-gradient(135deg, #7152cf, #9964d5);
+  color: white;
+  border-color: white;
+  box-shadow: 0 4px 10px rgba(97, 68, 181, 0.28);
+}
 .vs-char-btn.claude.selected { background: linear-gradient(135deg, #ff8f4a, #ffb36b); border-color: #ffffff; color: #ffffff; box-shadow: 0 4px 10px rgba(255, 133, 61, 0.3); }
 .vs-char-btn.deepseek.selected { background: linear-gradient(135deg, #1690ff, #49c7ff); border-color: #ffffff; color: #ffffff; box-shadow: 0 4px 10px rgba(22, 144, 255, 0.3); }
 .vs-char-btn.locked { opacity: 0.48; background: rgba(235, 242, 250, 0.7); cursor: not-allowed; }

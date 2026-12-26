@@ -159,7 +159,7 @@ const haikuSkills: SkillDef[] = [
     requirement: { forms: ['haiku'], sparkingOnly: false },
     cost: B2(2),
     frames: { startup: 18, active: 60, recovery: 24 },
-    hit: { totalDamage: 180, hits: 17, guardable: true, chipRatio: 0.35, hitstunMs: 600, knockback: KB(12, 'back', true), tags: [] },
+    hit: { totalDamage: 160, hits: 17, guardable: true, chipRatio: 0.25, hitstunMs: 600, knockback: KB(12, 'back', true), tags: [] },
     projectile: { count: 1, speed: 120, homingDegPerSec: 0, radius: 0.35, lifetimeMs: 1000, pierce: false, perceptionDeflectable: false },
     beamClash: { enabled: true, mode: 'beam', clashPower: 0.9, mashEfficiency: 1.1 },
     presentation: {
@@ -187,7 +187,7 @@ const haikuSkills: SkillDef[] = [
     requirement: { forms: ['haiku'], sparkingOnly: false },
     cost: B2(2),
     frames: { startup: 10, active: 21, recovery: 30 },
-    hit: { totalDamage: 195, hits: 17, guardable: true, chipRatio: 0.15, hitstunMs: 800, knockback: KB(16, 'back', true), tags: ['unblockable'] },
+    hit: { totalDamage: 175, hits: 17, guardable: true, chipRatio: 0.15, hitstunMs: 800, knockback: KB(16, 'back', true), tags: ['unblockable'] },
     beamClash: { enabled: false },
     presentation: {
       animClips: ['dash', 'attack_1', 'attack_2', 'attack_3', 'attack_4'],
@@ -318,7 +318,7 @@ const sonnetSkills: SkillDef[] = [
     requirement: { forms: ['sonnet'], sparkingOnly: false },
     cost: B2(3),
     frames: { startup: 30, active: 90, recovery: 28 },
-    hit: { totalDamage: 215, hits: 14, guardable: true, chipRatio: 0.35, hitstunMs: 700, knockback: KB(15, 'back', true), tags: [] },
+    hit: { totalDamage: 190, hits: 14, guardable: true, chipRatio: 0.25, hitstunMs: 700, knockback: KB(15, 'back', true), tags: [] },
     projectile: { count: 1, speed: 95, homingDegPerSec: 0, radius: 0.8, lifetimeMs: 1500, pierce: false, perceptionDeflectable: false },
     beamClash: { enabled: true, mode: 'beam', clashPower: 1.0, mashEfficiency: 1.0 },
     presentation: {
@@ -347,7 +347,7 @@ const sonnetSkills: SkillDef[] = [
     requirement: { forms: ['sonnet'], sparkingOnly: false },
     cost: B2(2),
     frames: { startup: 16, active: 54, recovery: 20 },
-    hit: { totalDamage: 195, hits: 13, guardable: true, chipRatio: 0.25, hitstunMs: 350, knockback: KB(8, 'back'), tags: ['homing'] },
+    hit: { totalDamage: 175, hits: 13, guardable: true, chipRatio: 0.25, hitstunMs: 350, knockback: KB(8, 'back'), tags: ['homing'] },
     projectile: { count: 13, speed: 48, homingDegPerSec: 90, radius: 0.35, lifetimeMs: 2800, pierce: false, perceptionDeflectable: true },
     beamClash: { enabled: false },
     presentation: {
@@ -463,7 +463,7 @@ const opusSkills: SkillDef[] = [
     requirement: { forms: ['opus'], sparkingOnly: false },
     cost: B2(3),
     frames: { startup: 36, active: 110, recovery: 36 },
-    hit: { totalDamage: 265, hits: 11, guardable: true, chipRatio: 0.4, hitstunMs: 900, knockback: KB(20, 'back', true), tags: [] },
+    hit: { totalDamage: 225, hits: 11, guardable: true, chipRatio: 0.28, hitstunMs: 900, knockback: KB(20, 'back', true), tags: [] },
     projectile: { count: 1, speed: 70, homingDegPerSec: 0, radius: 1.6, lifetimeMs: 1800, pierce: false, perceptionDeflectable: false },
     beamClash: { enabled: true, mode: 'beam', clashPower: 1.2, mashEfficiency: 1.15 },
     superArmorFrames: [10, 36],
@@ -492,7 +492,7 @@ const opusSkills: SkillDef[] = [
     requirement: { forms: ['opus'], sparkingOnly: false },
     cost: B2(3),
     frames: { startup: 16, active: 110, recovery: 30 },
-    hit: { totalDamage: 250, hits: 6, guardable: true, chipRatio: 0.18, hitstunMs: 1000, knockback: KB(0, 'down', true), tags: ['guard_crush', 'ground_bounce'] },
+    hit: { totalDamage: 220, hits: 6, guardable: true, chipRatio: 0.22, hitstunMs: 1000, knockback: KB(0, 'down', true), tags: ['guard_crush', 'ground_bounce'] },
     beamClash: { enabled: false },
     superArmorFrames: [0, 16],
     presentation: {
@@ -616,7 +616,7 @@ const fableSkills: SkillDef[] = [
     requirement: { forms: ['fable'], sparkingOnly: false },
     cost: B2(3),
     frames: { startup: 24, active: 90, recovery: 26 },
-    hit: { totalDamage: 245, hits: 12, guardable: true, chipRatio: 0.35, hitstunMs: 800, knockback: KB(16, 'back', true), tags: [] },
+    hit: { totalDamage: 215, hits: 12, guardable: true, chipRatio: 0.28, hitstunMs: 800, knockback: KB(16, 'back', true), tags: [] },
     projectile: { count: 3, speed: 100, homingDegPerSec: 60, radius: 0.9, lifetimeMs: 1500, pierce: false, perceptionDeflectable: false },
     beamClash: { enabled: true, mode: 'beam', clashPower: 1.05, mashEfficiency: 1.0 },
     presentation: {
@@ -645,7 +645,7 @@ const fableSkills: SkillDef[] = [
     requirement: { forms: ['fable'], sparkingOnly: false },
     cost: B2(2),
     frames: { startup: 12, active: 36, recovery: 20 },
-    hit: { totalDamage: 255, hits: 8, guardable: true, chipRatio: 0.3, hitstunMs: 900, knockback: KB(8, 'up', false, 8), tags: ['launch'] },
+    hit: { totalDamage: 220, hits: 8, guardable: true, chipRatio: 0.25, hitstunMs: 900, knockback: KB(8, 'up', false, 8), tags: ['launch'] },
     beamClash: { enabled: false },
     presentation: {
       animClips: ['blast'],
@@ -774,8 +774,8 @@ export const CLAUDE_MOVESET: CharacterMoveset = {
       nameEn: 'Haiku',
       archetype: '高速轻量 · 低耗高频 · 节奏压制',
       stats: {
-        attackMul: 1.0, damageTakenMul: 1.0, moveSpeed: 15.5, dashSpeed: 38, kiChargeMul: 1.0,
-        attackSpeedMul: 1.15, reachMul: 1.0, hitstunDealtMul: 1.0, knockbackTakenMul: 1.0,
+        attackMul: 0.93, damageTakenMul: 1.0, moveSpeed: 15.5, dashSpeed: 38, kiChargeMul: 1.0,
+        attackSpeedMul: 1.08, reachMul: 1.0, hitstunDealtMul: 1.0, knockbackTakenMul: 1.0,
         comboMaxHits: 5, sparkingComboCap: 15, blastStockRegenMul: 1.0, kiDrainPerSec: 0, sparkingDrainMul: 1.0,
       },
       passive: {
@@ -843,9 +843,9 @@ export const CLAUDE_MOVESET: CharacterMoveset = {
       nameEn: 'Sonnet',
       archetype: '全能均衡 · 韵律连携 · 资源转化',
       stats: {
-        attackMul: 1.15, damageTakenMul: 0.92, moveSpeed: 16.4, dashSpeed: 40, kiChargeMul: 1.1,
+        attackMul: 0.95, damageTakenMul: 1.0, moveSpeed: 15.8, dashSpeed: 39, kiChargeMul: 1.04,
         attackSpeedMul: 1.05, reachMul: 1.1, hitstunDealtMul: 1.0, knockbackTakenMul: 0.95,
-        comboMaxHits: 5, sparkingComboCap: 20, blastStockRegenMul: 1.2, kiDrainPerSec: 0, sparkingDrainMul: 0.9,
+        comboMaxHits: 5, sparkingComboCap: 20, blastStockRegenMul: 1.0, kiDrainPerSec: 0, sparkingDrainMul: 0.9,
       },
       passive: {
         nameZh: '押韵',
@@ -912,7 +912,7 @@ export const CLAUDE_MOVESET: CharacterMoveset = {
       nameEn: 'Opus',
       archetype: '重型压制 · 霸体破防 · 高伤慢速',
       stats: {
-        attackMul: 1.35, damageTakenMul: 0.8, moveSpeed: 14.6, dashSpeed: 37, kiChargeMul: 0.9,
+        attackMul: 1.01, damageTakenMul: 0.96, moveSpeed: 14.6, dashSpeed: 37, kiChargeMul: 0.9,
         attackSpeedMul: 0.9, reachMul: 1.25, hitstunDealtMul: 1.2, knockbackTakenMul: 0.7,
         comboMaxHits: 5, sparkingComboCap: 12, blastStockRegenMul: 0.8, kiDrainPerSec: 3, sparkingDrainMul: 1.15,
       },
@@ -987,7 +987,7 @@ export const CLAUDE_MOVESET: CharacterMoveset = {
       nameEn: 'Fable',
       archetype: '叙事操控 · 残影自闪 · 限时终极形态',
       stats: {
-        attackMul: 1.3, damageTakenMul: 0.88, moveSpeed: 17.8, dashSpeed: 44, kiChargeMul: 1.2,
+        attackMul: 1.01, damageTakenMul: 0.98, moveSpeed: 16.5, dashSpeed: 41, kiChargeMul: 1.08,
         attackSpeedMul: 1.1, reachMul: 1.15, hitstunDealtMul: 1.05, knockbackTakenMul: 0.85,
         comboMaxHits: 5, sparkingComboCap: 25, blastStockRegenMul: 0, kiDrainPerSec: 0, sparkingDrainMul: 0.8,
       },
