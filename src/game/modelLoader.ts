@@ -37,7 +37,7 @@ export interface StatusVfxRig {
 }
 
 export type RigBoneName =
-  | 'WingL' | 'WingR' | 'TailBase' | 'TailMid' | 'TailTip' | 'HairBack'
+  | 'WingL' | 'WingR' | 'TailBase' | 'TailMid' | 'TailTip' | 'HairBack' | 'CuffL' | 'CuffR'
   | 'Hips'
   | 'Spine'
   | 'Chest'
@@ -754,116 +754,6 @@ function createRiceBowlRig(): RiceBowlRig {
   };
 }
 
-/**
- * 运行时轻量蒙皮权重去黏连：
- * 1) 仅在严格低于真实手掌最低点的腰线下方（Claude: 0.76~0.79；DeepSeek: 0.68~0.71）
- *    将裙摆误绑的手臂权重归还给 Skirt，确保手臂/手腕/五指 0 误切、圆润完整；
- * 2) 在腰线以上分离同时含手臂与 Skirt 的交叉权重。
- */
-function detachArmSkirtSkinOverlap(skinnedMesh: THREE.SkinnedMesh, fighterId: 'claude' | 'deepseek'): void {
-  const geom = skinnedMesh.geometry;
-  const posAttr = geom.getAttribute('position') as THREE.BufferAttribute | undefined;
-  const skinIndex = geom.getAttribute('skinIndex') as THREE.BufferAttribute | undefined;
-  const skinWeight = geom.getAttribute('skinWeight') as THREE.BufferAttribute | undefined;
-  if (!posAttr || !skinIndex || !skinWeight || !skinnedMesh.skeleton) return;
-
-  const armIdxs = new Set<number>();
-  const skirtIdxs = new Set<number>();
-  let primarySkirtIdx = -1;
-  skinnedMesh.skeleton.bones.forEach((bone, i) => {
-    const nm = bone.name;
-    if (/^(UpperArm|ForeArm|Hand)[LR]$/.test(nm)) armIdxs.add(i);
-    if (/Skirt/i.test(nm)) {
-      skirtIdxs.add(i);
-      if (primarySkirtIdx < 0) primarySkirtIdx = i;
-    }
-  });
-  if (armIdxs.size === 0 || primarySkirtIdx < 0) return;
-
-  const hardY = fighterId === 'claude' ? 0.76 : 0.68;
-  const softY = fighterId === 'claude' ? 0.79 : 0.71;
-  const count = skinWeight.count;
-  const idx = [0, 0, 0, 0];
-  const wgt = [0, 0, 0, 0];
-  let modifiedIdx = false;
-  let modifiedWgt = false;
-
-  for (let v = 0; v < count; v++) {
-    const vy = posAttr.getY(v);
-    let armSum = 0;
-    let skirtSum = 0;
-    let skirtSlot = -1;
-    for (let k = 0; k < 4; k++) {
-      const bi = Math.round(skinIndex.getComponent(v, k));
-      const bw = skinWeight.getComponent(v, k);
-      idx[k] = bi;
-      wgt[k] = bw;
-      if (armIdxs.has(bi)) armSum += bw;
-      else if (skirtIdxs.has(bi)) {
-        skirtSum += bw;
-        if (skirtSlot < 0) skirtSlot = k;
-      }
-    }
-    if (armSum <= 0.01) continue;
-
-    // 1) 腰线以下（严格低于手掌）：将手臂权重按比例归还给 Skirt
-    if (vy < softY) {
-      const t = vy <= hardY ? 1 : (softY - vy) / (softY - hardY);
-      let transferred = 0;
-      let firstClearedArmSlot = -1;
-      let minSlot = 0;
-      for (let k = 0; k < 4; k++) {
-        if (armIdxs.has(idx[k])) {
-          const drop = wgt[k] * t;
-          wgt[k] -= drop;
-          transferred += drop;
-          if (wgt[k] <= 1e-5 && firstClearedArmSlot < 0) firstClearedArmSlot = k;
-        }
-        if (wgt[k] < wgt[minSlot]) minSlot = k;
-      }
-      if (transferred > 1e-5) {
-        if (skirtSlot >= 0) {
-          wgt[skirtSlot] += transferred;
-        } else {
-          const dst = firstClearedArmSlot >= 0 ? firstClearedArmSlot : minSlot;
-          idx[dst] = primarySkirtIdx;
-          wgt[dst] = firstClearedArmSlot >= 0 ? transferred : wgt[dst] + transferred;
-          skinIndex.setComponent(v, dst, primarySkirtIdx);
-          modifiedIdx = true;
-        }
-        let newSum = 0;
-        for (let k = 0; k < 4; k++) newSum += wgt[k];
-        if (newSum > 1e-6) {
-          const inv = 1 / newSum;
-          for (let k = 0; k < 4; k++) skinWeight.setComponent(v, k, wgt[k] * inv);
-          modifiedWgt = true;
-        }
-      }
-      continue;
-    }
-
-    // 2) 腰线以上：分离同时含手臂与 Skirt 的交叉权重
-    if (armSum > 0.02 && skirtSum > 0.02) {
-      const dropArm = skirtSum >= armSum;
-      let newSum = 0;
-      for (let k = 0; k < 4; k++) {
-        if ((dropArm && armIdxs.has(idx[k])) || (!dropArm && skirtIdxs.has(idx[k]))) {
-          wgt[k] = 0;
-        }
-        newSum += wgt[k];
-      }
-      if (newSum > 1e-6) {
-        const inv = 1 / newSum;
-        for (let k = 0; k < 4; k++) skinWeight.setComponent(v, k, wgt[k] * inv);
-        modifiedWgt = true;
-      }
-    }
-  }
-
-  if (modifiedIdx) skinIndex.needsUpdate = true;
-  if (modifiedWgt) skinWeight.needsUpdate = true;
-}
-
 export async function loadFighterRig(
   profile: FighterProfile,
   onProgress?: (loaded: number, total: number) => void
@@ -881,7 +771,7 @@ export async function loadFighterRig(
   let foundSkinned: THREE.SkinnedMesh | null = null;
   let foundMesh: THREE.Mesh | null = null;
   const boneNames = new Set<string>([
-    'WingL', 'WingR', 'TailBase', 'TailMid', 'TailTip',
+    'WingL', 'WingR', 'TailBase', 'TailMid', 'TailTip', 'HairBack', 'CuffL', 'CuffR',
     'Hips',
     'Spine',
     'Chest',
@@ -914,9 +804,6 @@ export async function loadFighterRig(
   const activeMesh = skinned ?? (foundMesh as THREE.Mesh | null);
   if (!activeMesh) {
     throw new Error(`No mesh found in ${profile.modelUrl}`);
-  }
-  if (skinned && (profile.id === 'claude' || profile.id === 'deepseek')) {
-    detachArmSkirtSkinOverlap(skinned, profile.id);
   }
 
   const geometry = activeMesh.geometry;

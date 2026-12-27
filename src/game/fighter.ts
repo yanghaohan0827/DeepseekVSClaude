@@ -1,5 +1,6 @@
 import { GPT_FORMS, GPT_ORDER, isGptForm } from './data/gptMoveset';
 import { poseGpt } from './gptPose';
+import { PoseBlender, poseStance, poseStrike } from './combatPose';
 import { GEMINI_FORMS, GEMINI_ORDER, isGeminiForm } from './data/geminiMoveset';
 import { poseGemini } from './geminiPose';
 import * as THREE from 'three';
@@ -210,6 +211,7 @@ export class Fighter {
   public stateTimer = 0;
   public comboStep = 0;
   public comboResetTimer = 0;
+  public attackDuration = 0;
   public attackHasHit = false;
   public attackCooldown = 0;
   public blastCooldown = 0;
@@ -269,6 +271,14 @@ export class Fighter {
   public searchElapsed = 0;
   public relockCooldown = 0;
   public activeRush: ActiveRushChase | null = null;
+  public rushStrike: {
+    index: number;
+    phase: number;
+    finisher: boolean;
+    rush: ActiveRushChase;
+    axis: THREE.Vector3;
+    nextHit: number;
+  } | null = null;
   public tradePending: {
     damage: number;
     stunSec: number;
@@ -303,6 +313,7 @@ export class Fighter {
   public groundBounceCount = 0; // 击飞落地弹跳次数（限制单次阻尼回弹）
   public terrainHeightFn: ((x: number, z: number) => number) | null = null; // 实时多点地形查询函数（防任意肢体穿模）
   private fallStateElapsed = 0;
+  private readonly poseBlender = new PoseBlender();
   private lastPoseState: FighterState = 'idle';
   private smoothedBodyRx = 0;
   private smoothedBodyRz = 0;
@@ -758,6 +769,7 @@ export class Fighter {
     this.stateTimer = 0;
     this.comboStep = 0;
     this.comboResetTimer = 0;
+    this.attackDuration = 0;
     this.attackHasHit = false;
     this.attackCooldown = 0;
     this.blastCooldown = 0;
@@ -780,6 +792,7 @@ export class Fighter {
     this.searchElapsed = 0;
     this.relockCooldown = 0;
     this.activeRush = null;
+    this.rushStrike = null;
     this.grabCooldown = 0;
     this.grabPhase = 0;
     this.grabVictimId = null;
@@ -833,6 +846,7 @@ export class Fighter {
     const baseForm = this.getBaseFormId();
     if (baseForm) this.setForm(baseForm);
 
+    this.poseBlender.reset();
     if (this.rig.mixer && this.rig.actions.idle) {
       this.rig.mixer.stopAllAction();
       this.rig.actions.idle.reset().play();
@@ -1556,7 +1570,7 @@ export class Fighter {
       case 'heavy_attack':
         return { name: 'attack_4', fade: 0.05, speed: 1.05 * spdMul, forceRestart: false };
       case 'rush_cinematic':
-        return { name: `attack_${((Math.floor(performance.now() / 110) % 4) + 1)}`, fade: 0.04, speed: 1.65, forceRestart: false };
+        return { name: this.activeRush ? 'dash' : 'idle', fade: 0.07, speed: 1.15 * spdMul, forceRestart: false };
       case 'skill_cast': {
         const clip = this.activeSkillCast?.skill.presentation.animClips[0] ?? 'super_charge';
         return { name: clip, fade: 0.06, speed: 1.15 * spdMul, forceRestart: false };
@@ -1626,7 +1640,9 @@ export class Fighter {
 
     // 骨骼动画混合驱动（时停时冻结动画！）
     const hasSkeletalAnim = mixer !== null && Object.keys(actions).length > 0;
-    if (hasSkeletalAnim && this.state !== 'time_stopped') {
+    const frozen = this.state === 'time_stopped';
+    if (!frozen) this.poseBlender.restore();
+    if (hasSkeletalAnim && !frozen) {
       if (this.state !== 'attack') {
         this.lastComboStepPlayed = -1;
       }
@@ -1660,13 +1676,16 @@ export class Fighter {
       this.fallStateElapsed += dt;
     }
 
-    // 扑抓 -> 掐脖举起蒸馏 -> 狠狠扔下、清晰打击挥拳/踢腿 与 关节化物理倒飞/倒地/起身 的无扭曲欧拉骨骼覆盖！
-    this.applyGrabBonePose(elapsed);
-    this.applyCombatBonePose();
-    if (this.isGpt) poseGpt(this, elapsed);
-    if (this.isGemini) poseGemini(this, elapsed);
-    this.applyRagdollFallPose(elapsed);
-    this.applyMenuShowcasePose(elapsed, dt);
+    let contact = 0;
+    if (!frozen) {
+      this.poseBlender.sample(this);
+      this.applyGrabBonePose(elapsed);
+      if (this.isGpt) poseGpt(this, elapsed);
+      if (this.isGemini) poseGemini(this, elapsed);
+      poseStance(this, elapsed);
+      this.applyRagdollFallPose(elapsed);
+      this.applyMenuShowcasePose(elapsed, dt);
+    }
 
     // 轻量程序化打击感增强 + 形态姿态偏移
     let rx = 0, ry = 0, rz = 0;
@@ -1689,42 +1708,17 @@ export class Fighter {
           oz = (Math.random() - 0.5) * 0.036;
           oy += 0.05 + Math.sin(elapsed * 28) * 0.02;
           break;
-        case 'attack': {
-          const phase = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.26));
-          const swing = Math.sin(phase * Math.PI);
-          const step = ((Math.max(1, this.comboStep) - 1) % 5) + 1;
-          // 每段击打给予鲜明的突进冲量与身法幅度！
-          oz = (step === 5 ? 0.66 : 0.48) * swing;
-          if (step === 1) ry = -0.32 * swing;
-          else if (step === 2) ry = 0.36 * swing;
-          else if (step === 3) {
-            ry = phase * Math.PI * 1.15;
-            rx = -0.2 * swing;
-          } else if (step === 4) {
-            oy += 0.26 * swing;
-            rx = -0.14 * swing;
-          } else {
-            ry = phase * Math.PI * 2;
-            oy += 0.22 * swing;
-          }
-          break;
-        }
+        case 'rush_cinematic':
+        case 'attack':
         case 'heavy_attack': {
-          const phase = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.38));
-          if (phase < 0.34) {
-            // 蓄力后仰拉满前摇
-            const w = phase / 0.34;
-            oz = -0.28 * w;
-            rx = -0.22 * w;
-            ry = -0.45 * w;
-          } else {
-            // 猛烈向前爆发轰砸！
-            const s = (phase - 0.34) / 0.66;
-            const snap = Math.sin(s * Math.PI);
-            oz = THREE.MathUtils.lerp(-0.28, 0.72, Math.sin(s * Math.PI * 0.6));
-            rx = THREE.MathUtils.lerp(-0.22, 0.34, snap);
-            ry = THREE.MathUtils.lerp(-0.45, 0.48, Math.min(1, s * 1.5));
+          if (this.state === 'rush_cinematic' && !this.rushStrike) {
+            oy += .08;
+            break;
           }
+          const strike = poseStrike(this, targetDir.y);
+          oz = strike.advance;
+          oy += strike.rise;
+          contact = strike.contact;
           break;
         }
         case 'super_charge':
@@ -1744,11 +1738,9 @@ export class Fighter {
         case 'gut_stun':
         case 'guard_broken':
         case 'ki_exhausted': {
-          // 确定性正交横摆受击震颤（奇偶步交替，绝不无规律抖碎！）
-          if (this.shakeTimer > 0) {
-            const odd = (Math.floor(this.shakeTimer * 48) & 1) ? 1 : -1;
-            ox = odd * 0.085;
-          }
+          const recoil = Math.min(1, this.shakeTimer / .11);
+          ox = .052 * recoil * Math.sin(recoil * 7);
+          rz = -.072 * recoil;
           if (this.state === 'gut_stun') {
             rx = 0.28;
             oz = -0.14;
@@ -1757,7 +1749,7 @@ export class Fighter {
             rx = 0.22 + Math.sin(elapsed * 7) * 0.08;
             oy -= 0.1 + Math.sin(elapsed * 7) * 0.04;
           } else {
-            oz = -0.08;
+            oz = -.028 * recoil;
           }
           break;
         }
@@ -1890,9 +1882,12 @@ export class Fighter {
       }
     }
 
-    body.position.set(ox, oy, oz);
-    body.rotation.set(rx, ry, rz);
-    body.scale.set(sx, sy, sz);
+    if (!frozen) {
+      body.position.set(ox, oy, oz);
+      body.rotation.set(rx, ry, rz);
+      body.scale.set(sx, sy, sz);
+      this.poseBlender.display(this, dt, contact);
+    }
 
     // 多点真地形防穿模实时解算（直接采样头、胸、髋、双腿、双肘的世界坐标 vs 该点下方真实地形高度！）
     const isFallingPose =
@@ -1930,7 +1925,7 @@ export class Fighter {
       if (this.smoothedGroundLift > 0.002) {
         body.position.y += this.smoothedGroundLift;
       }
-    } else if (this.smoothedGroundLift > 0.001) {
+    } else if (!frozen && this.smoothedGroundLift > 0.001) {
       this.smoothedGroundLift = THREE.MathUtils.lerp(this.smoothedGroundLift, 0, Math.min(1, dt * 16));
       body.position.y += this.smoothedGroundLift;
     }
@@ -2781,75 +2776,6 @@ export class Fighter {
       if (b.LegL) b.LegL.rotation.set(THREE.MathUtils.lerp(1.32, 0, e), 0, 0);
       if (b.UpLegR) b.UpLegR.rotation.set(THREE.MathUtils.lerp(-0.32, 0, e), 0, 0);
       if (b.LegR) b.LegR.rotation.set(THREE.MathUtils.lerp(0.45, 0, e), 0, 0);
-    }
-  }
-
-  /**
-   * 普攻 5 段与重击的无扭曲清晰骨骼挥击覆盖（使用 XYZ 内旋欧拉角：先 Rz 落肩再 Rx 前后摆臂，杜绝袖口压扁扭曲！）
-   */
-  private applyCombatBonePose(): void {
-    if (this.isGemini) return;
-    const s = this.state;
-    if (s !== 'attack' && s !== 'heavy_attack') return;
-    const b = this.rig.bones;
-
-    if (s === 'attack') {
-      const p = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.26));
-      const snap = Math.sin(p * Math.PI);
-      const step = ((Math.max(1, this.comboStep) - 1) % 5) + 1;
-      if (step === 1) {
-        if (b.Spine) b.Spine.rotation.set(0.14 * snap, -0.3 * snap, 0);
-        if (b.Chest) b.Chest.rotation.set(0.12 * snap, -0.26 * snap, 0);
-        if (b.UpperArmR) b.UpperArmR.rotation.set(-1.62 * snap, 0, 0.68 * snap);
-        if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, 0.42 * snap);
-        if (b.UpperArmL) b.UpperArmL.rotation.set(0.55 * snap, 0, -0.35 * snap);
-      } else if (step === 2) {
-        if (b.Spine) b.Spine.rotation.set(0.14 * snap, 0.32 * snap, 0);
-        if (b.Chest) b.Chest.rotation.set(0.12 * snap, 0.28 * snap, 0);
-        if (b.UpperArmL) b.UpperArmL.rotation.set(-1.62 * snap, 0, -0.68 * snap);
-        if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, -0.42 * snap);
-        if (b.UpperArmR) b.UpperArmR.rotation.set(0.55 * snap, 0, 0.35 * snap);
-      } else if (step === 3) {
-        if (b.Spine) b.Spine.rotation.set(-0.16 * snap, 0.2 * snap, 0);
-        if (b.UpLegR) b.UpLegR.rotation.set(-1.28 * snap, 0, -0.18 * snap);
-        if (b.LegR) b.LegR.rotation.set(0.12 * snap, 0, 0);
-        if (b.UpLegL) b.UpLegL.rotation.set(0.32 * snap, 0, 0);
-        if (b.UpperArmR) b.UpperArmR.rotation.set(0.45 * snap, 0, 0.25 * snap);
-        if (b.UpperArmL) b.UpperArmL.rotation.set(-0.8 * snap, 0, -0.35 * snap);
-      } else if (step === 4) {
-        if (b.Spine) b.Spine.rotation.set(-0.1 * snap, 0.3 * snap, 0);
-        if (b.UpperArmL) b.UpperArmL.rotation.set(-2.15 * snap, 0, -0.62 * snap);
-        if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, -0.22 * snap);
-        if (b.UpperArmR) b.UpperArmR.rotation.set(0.65 * snap, 0, 0.35 * snap);
-        if (b.UpLegL) b.UpLegL.rotation.set(-0.65 * snap, 0, 0);
-        if (b.LegL) b.LegL.rotation.set(0.8 * snap, 0, 0);
-      } else {
-        if (b.Spine) b.Spine.rotation.set(0.24 * snap, 0, 0);
-        if (b.Chest) b.Chest.rotation.set(0.18 * snap, 0, 0);
-        if (b.UpperArmR) b.UpperArmR.rotation.set(-1.55 * snap, 0, 0.58 * snap);
-        if (b.UpperArmL) b.UpperArmL.rotation.set(-1.55 * snap, 0, -0.58 * snap);
-        if (b.UpLegR) b.UpLegR.rotation.set(-1.05 * snap, 0, 0);
-        if (b.UpLegL) b.UpLegL.rotation.set(0.55 * snap, 0, 0);
-      }
-      return;
-    }
-
-    const p = Math.max(0, Math.min(1, 1 - this.stateTimer / 0.38));
-    if (p < 0.34) {
-      const w = p / 0.34;
-      if (b.Spine) b.Spine.rotation.set(-0.18 * w, -0.35 * w, 0);
-      if (b.Chest) b.Chest.rotation.set(-0.14 * w, -0.3 * w, 0);
-      if (b.UpperArmR) b.UpperArmR.rotation.set(-2.35 * w, 0, 0.58 * w);
-      if (b.UpperArmL) b.UpperArmL.rotation.set(0.5 * w, 0, -0.35 * w);
-    } else {
-      const sl = Math.min(1, (p - 0.34) / 0.45);
-      const ease = 1 - Math.pow(1 - sl, 3);
-      if (b.Spine) b.Spine.rotation.set(THREE.MathUtils.lerp(-0.18, 0.32, ease), THREE.MathUtils.lerp(-0.35, 0.36, ease), 0);
-      if (b.Chest) b.Chest.rotation.set(THREE.MathUtils.lerp(-0.14, 0.24, ease), THREE.MathUtils.lerp(-0.3, 0.28, ease), 0);
-      if (b.UpperArmR) b.UpperArmR.rotation.set(THREE.MathUtils.lerp(-2.35, -1.25, ease), 0, 0.62);
-      if (b.ForeArmR) b.ForeArmR.rotation.set(0, 0, 0.35 * ease);
-      if (b.UpperArmL) b.UpperArmL.rotation.set(THREE.MathUtils.lerp(0.5, -1.25, ease), 0, -0.58);
-      if (b.ForeArmL) b.ForeArmL.rotation.set(0, 0, -0.35 * ease);
     }
   }
 

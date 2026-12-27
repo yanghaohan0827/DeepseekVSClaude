@@ -87,7 +87,7 @@ export function tryCastFormSkill(
   }
 
   if (host.isPlayer(self)) host.sound.stopCharge();
-  self.faceTowards(foe.pos, 1);
+  self.faceTowards(foe.pos, skill.type === 'rush_super' ? 0.4 : 1);
   self.vel.multiplyScalar(0.15);
 
   const colors = self.getThemeColors();
@@ -581,9 +581,8 @@ function fireRushSkill(
     pendingKiCost,
     pendingSparkCost,
   };
-  self.faceTowards(foe.pos, 1);
-  host.sound.playVanish();
-  host.effects.setSpeedLines(0.95, colors.core);
+  host.sound.playDash();
+  host.effects.setSpeedLines(0.55, colors.core);
 }
 
 /** 升阶演出（54f 无敌，第 40f 释放冲击波） */

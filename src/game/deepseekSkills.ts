@@ -56,8 +56,8 @@ export function tryCastDeepSeekSkill(
   }
 
   // 扣费（非终极 Rush 起手仅扣 50%，命中进演出才扣剩余 50%；终极耗尽爆气并置 Token=100）
-  const isTwoStageRush =
-    !isUlt && (skill.id === 'flash_thousand_chain_whale_song' || skill.id === 'pro_tidal_tail_rampage');
+  const isRush = skill.id === 'flash_thousand_chain_whale_song' || skill.id === 'pro_tidal_tail_rampage';
+  const isTwoStageRush = !isUlt && isRush;
   let rushPendingKi = 0;
   let rushPendingSpark = 0;
   if (skill.cost.blastStocks > 0) self.spendBlastStock(skill.cost.blastStocks);
@@ -84,7 +84,7 @@ export function tryCastDeepSeekSkill(
     }
   }
   if (host.isPlayer(self)) host.sound.stopCharge();
-  self.faceTowards(foe.pos, 1);
+  self.faceTowards(foe.pos, isRush ? 0.4 : 1);
   self.vel.multiplyScalar(0.18);
 
   const pal = getDeepSeekForm(formId).visuals.palette;
@@ -469,9 +469,8 @@ function fireDeepSeekRush(
     pendingKiCost,
     pendingSparkCost,
   };
-  self.faceTowards(foe.pos, 1);
   host.sound.playDash();
-  host.effects.setSpeedLines(isUlt ? 1.0 : 0.78, pal.sonarRingPrimary);
+  host.effects.setSpeedLines(isUlt ? 0.75 : 0.55, pal.sonarRingPrimary);
 }
 
 /** DeepSeek 升阶演出 */

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'vite';
+import { Bone, Group } from 'three';
 
 // 通过项目已有的 Vite 加载游戏模块，不创建 WebGL 画布。
 const vite = await createServer({
@@ -8,11 +9,15 @@ const vite = await createServer({
   server: { middlewareMode: true, hmr: false, watch: null },
   optimizeDeps: { noDiscovery: true },
 });
-const [fighters, types, bindings, { FighterAI }] = await Promise.all([
+const [fighters, types, bindings, { FighterAI }, { SparkingEngine }, { tryCastFormSkill }, { tryCastDeepSeekSkill }, motion] = await Promise.all([
   vite.ssrLoadModule('/src/game/fighter.ts'),
   vite.ssrLoadModule('/src/game/types.ts'),
   vite.ssrLoadModule('/src/game/keyBindings.ts'),
   vite.ssrLoadModule('/src/game/ai.ts'),
+  vite.ssrLoadModule('/src/game/engine.ts'),
+  vite.ssrLoadModule('/src/game/formSkills.ts'),
+  vite.ssrLoadModule('/src/game/deepseekSkills.ts'),
+  vite.ssrLoadModule('/src/game/combatPose.ts'),
 ]).finally(() => vite.close());
 
 function fighter(id, form) {
@@ -28,6 +33,50 @@ const forms = {
   dragon: ['luna', 'terra', 'sol', 'astra'],
   gemini: ['hydrogen', 'helium', 'neon', 'carbon'],
 };
+
+test('普攻、不同起手的重击与突进使用伤害判定的时间轴', () => {
+  const actor = fighter('dragon', 'luna');
+  actor.rig.bones = { UpperArmR: new Bone(), UpperArmL: new Bone() };
+  for (const duration of [.26, .32, .34, .36, .38, .40]) {
+    actor.state = duration === .26 ? 'attack' : 'heavy_attack';
+    actor.attackDuration = actor.stateTimer = duration;
+    assert.equal(motion.attackPhase(actor), 0);
+    actor.stateTimer = duration === .26 ? .16 : .28;
+    assert.equal(motion.attackPhase(actor), .5);
+    assert.equal(motion.poseStrike(actor, 0).contact, 1);
+    actor.stateTimer = 0;
+    assert.equal(motion.attackPhase(actor), 1);
+    assert.equal(motion.poseStrike(actor, 0).advance, 0);
+  }
+  actor.state = 'rush_cinematic';
+  actor.rushStrike = { index: 0, phase: .5, finisher: false };
+  const { UpperArmR, UpperArmL } = actor.rig.bones;
+  motion.poseStrike(actor, 0);
+  assert.ok(UpperArmR.rotation.x < UpperArmL.rotation.x);
+  actor.rushStrike.index++;
+  motion.poseStrike(actor, 0);
+  assert.ok(UpperArmL.rotation.x < UpperArmR.rotation.x);
+});
+
+test('骨骼混合保留上一帧显示姿态，不把动作偏移累加到原剪辑', () => {
+  const bone = new Bone();
+  const body = new Group();
+  const actor = { state: 'idle', rig: { bones: { Hips: bone }, body } };
+  const blender = new motion.PoseBlender();
+  blender.sample(actor);
+  bone.rotation.x = 1;
+  bone.position.y = .8;
+  blender.display(actor, 1/60, 0);
+  blender.restore();
+  assert.equal(bone.position.y, 0);
+  assert.ok(Math.abs(bone.rotation.x) < 1e-6);
+  blender.sample(actor);
+  blender.display(actor, 1/60, 0);
+  assert.ok(bone.rotation.x > 0 && bone.rotation.x < 1);
+  blender.reset();
+  assert.ok(Math.abs(bone.rotation.x) < 1e-6);
+  assert.equal(bone.position.y, 0);
+});
 
 test('四个角色的单阶费用、四阶门槛和恰好够用的算力', () => {
   for (const [id, order] of Object.entries(forms)) {
@@ -203,4 +252,117 @@ test('变身后的 AI 必杀和追击会预留 Token，爆气不受普通必杀�
     f.ki = 240;
     assert.equal(ai.computeInput(f, foe, 1 / 60, 'super_ai').attackPressed, true);
   }
+});
+
+// 使用实际技能、战斗更新和场地物理，只替换声音、画面与地形采样。
+function rushBattle(id, form, slot = 'blast2_b') {
+  const noop = () => {};
+  const game = Object.assign(Object.create(SparkingEngine.prototype), {
+    arena: { getGroundHeight: () => 0, destructibles: [], radius: 80 },
+    effects: { spawnAfterimage: noop, setSpeedLines: noop, spawnHitSpark: noop, spawnShockwaveRing: noop, spawnLightPillar: noop },
+    sound: { playDash: noop, playHit: noop, playExplosion: noop, playGuard: noop, playVanish: noop, playSparkingBurst: noop },
+    callbacks: { onFlash: noop },
+    hitstop: 0, fovPunch: 0, shakeIntensity: 0,
+    isPlayer: () => false, showBanner: noop, emitHud: noop,
+  });
+  const self = fighter(id, form);
+  const foe = fighter(id === 'deepseek' ? 'claude' : 'deepseek');
+  self.ki = self.maxKi;
+  self.sparking = slot === 'ultimate';
+  // 留足高度，让向下终结击的额外落地伤害发生在测试窗口之外。
+  self.pos.set(0, 16, 0);
+  foe.pos.set(0, 19, 16);
+  foe.yaw = Math.PI;
+  const cast = self.isDeepSeek ? tryCastDeepSeekSkill : tryCastFormSkill;
+  assert.ok(cast(self, foe, slot, game));
+  assert.ok(self.activeRush);
+  return { game, self, foe, rush: self.activeRush };
+}
+
+test('四角色突进在不同帧率下连续接敌、贴身命中，段数和伤害不变，终结后停止追击', () => {
+  for (const move of [
+    ['claude', 'haiku'], ['claude', 'sonnet', 'ultimate'], ['claude', 'opus'],
+    ['deepseek', 'flash', 'ultimate'], ['deepseek', 'pro'], ['dragon', 'luna'], ['gemini', 'hydrogen'],
+  ]) {
+    for (const fps of [30, 60, 120]) {
+      const { game, self, foe, rush } = rushBattle(...move);
+      const dt = 0.8 / fps;
+      let hits = 0;
+      let finish;
+      for (let frame = 0; frame < fps * 4 && self.state === 'rush_cinematic'; frame++) {
+        const before = self.pos.clone();
+        const hp = foe.hp;
+        game.updateFighter(self, foe, {}, dt, true);
+        assert.ok(self.pos.distanceTo(before) <= (hits ? 16 : rush.speed) * dt + 1e-6);
+        if (hp > foe.hp) {
+          assert.equal(self.rushStrike.index, hits++);
+          assert.ok(Math.abs(self.rushStrike.phase - 0.5) < 1e-6);
+          assert.ok(self.pos.distanceTo(foe.pos) < 1.4);
+          if (hits === rush.totalHits) {
+            assert.equal(foe.state, 'knockback');
+            assert.ok(game.hitstop >= 0.09);
+            finish = self.pos.clone();
+          }
+        }
+        foe.updateTimers(dt);
+        if (foe.freezeTimer <= 0) game.applyPhysics(foe, dt);
+        game.resolveBodySeparation(self, foe);
+        assert.ok(self.pos.distanceTo(foe.pos) >= 0.91);
+      }
+      assert.equal(hits, rush.totalHits);
+      assert.ok(Math.abs(foe.damageTakenThisBattle - rush.totalDmg * foe.getEffectiveStats().damageTakenMul) < 1e-6);
+      assert.equal(self.rushStrike, null);
+      assert.ok(self.pos.distanceTo(finish) < 0.3);
+    }
+  }
+});
+
+test('突进被防时不扣后半段 Token，提前击倒时立即终止连击', () => {
+  for (const guard of [true, false]) {
+    const { game, self, foe, rush } = rushBattle('claude', 'haiku');
+    const ki = self.ki;
+    foe.pos.copy(self.pos).setZ(3);
+    if (guard) {
+      foe.state = 'guard';
+      foe.ki = 200;
+    } else {
+      foe.hp = 1;
+    }
+    for (let i = 0; i < 12 && self.state === 'rush_cinematic'; i++) game.updateFighter(self, foe, {}, 1 / 60, true);
+    assert.equal(self.ki, guard ? ki : ki - rush.pendingKiCost);
+    assert.equal(foe.state, guard ? 'guard' : 'ko');
+    assert.equal(foe.damageTakenThisBattle, guard ? 0 : 1);
+    assert.equal(self.rushStrike, null);
+  }
+});
+
+test('突进正面对撞进入对拼，连击中反制闪身可脱离且不再隔空受伤', () => {
+  const clash = rushBattle('claude', 'haiku');
+  clash.foe.setForm('pro');
+  clash.foe.ki = clash.foe.maxKi;
+  clash.foe.pos.copy(clash.self.pos).setZ(4);
+  assert.ok(tryCastDeepSeekSkill(clash.foe, clash.self, 'blast2_b', clash.game));
+  Object.assign(clash.game, {
+    fighters: { claude: clash.self, deepseek: clash.foe }, playerId: 'claude', enemyId: 'deepseek',
+  });
+  assert.ok(clash.game.checkRushClash(clash.self, clash.foe));
+  assert.equal(clash.game.phase, 'clash');
+  assert.equal(clash.self.activeRush, null);
+  assert.equal(clash.foe.activeRush, null);
+
+  const { game, self, foe } = rushBattle('claude', 'haiku');
+  foe.ki = 200;
+  for (let i = 0; i < 45 && !foe.damageTakenThisBattle; i++) {
+    game.updateFighter(self, foe, {}, 1 / 60, true);
+    foe.updateTimers(1 / 60);
+  }
+  assert.equal(foe.state, 'hitstun');
+  const hp = foe.hp;
+  const pos = self.pos.clone();
+  game.updateFighter(foe, self, { guardPressed: true }, 1 / 60, false);
+  assert.equal(foe.state, 'idle');
+  game.updateFighter(self, foe, {}, 1 / 60, true);
+  assert.equal(self.rushStrike, null);
+  assert.equal(self.pos.distanceTo(pos), 0);
+  assert.equal(foe.hp, hp);
 });

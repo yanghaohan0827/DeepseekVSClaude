@@ -474,8 +474,11 @@ export class EffectsManager {
     this.bursts.push({ mesh, life, maxLife: life, type: 'ring', growSpeed, material: mat });
   }
 
-  public spawnHitSpark(pos: THREE.Vector3, colorHex: string, heavy = false): void {
-    const count = heavy ? 12 : 7;
+  public spawnHitSpark(pos: THREE.Vector3, colorHex: string, heavy = false, rushDir?: THREE.Vector3): void {
+    // 近身连打的火花沿出拳方向散开，在下一拳前淡出，不遮住手臂和对手。
+    const count = rushDir ? (heavy ? 6 : 4) : (heavy ? 12 : 7);
+    const life = rushDir ? .085 : heavy ? .34 : .20;
+    const size = rushDir ? .32 : 1;
     for (let i = 0; i < count; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: i % 2 === 0 ? '#fffbe0' : colorHex,
@@ -484,19 +487,19 @@ export class EffectsManager {
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
-      const len = heavy ? 1.8 : 1.05;
-      const geo = new THREE.ConeGeometry(heavy ? 0.14 : 0.08, len, 5);
+      const len = (heavy ? 1.8 : 1.05) * size;
+      const geo = new THREE.ConeGeometry((heavy ? .14 : .08) * size, len, 5);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.copy(pos);
-      const dir = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.5, Math.random() - 0.5).normalize();
+      const dir = new THREE.Vector3(Math.random() - .5, Math.random() - .5, Math.random() - .5).normalize();
+      if (rushDir) dir.addScaledVector(rushDir, .8).normalize();
       mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
       this.group.add(mesh);
       this.bursts.push({
         mesh,
-        life: heavy ? 0.34 : 0.2,
-        maxLife: heavy ? 0.34 : 0.2,
+        life, maxLife: life,
         type: 'spark',
-        vel: dir.multiplyScalar(heavy ? 18 + Math.random() * 12 : 10 + Math.random() * 8),
+        vel: dir.multiplyScalar(rushDir ? 6 + Math.random() * 5 : heavy ? 18 + Math.random() * 12 : 10 + Math.random() * 8),
         material: mat,
       });
     }
@@ -509,10 +512,11 @@ export class EffectsManager {
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const flash = new THREE.Mesh(new THREE.OctahedronGeometry(heavy ? 1.1 : 0.55, 0), flashMat);
+    const flash = new THREE.Mesh(new THREE.OctahedronGeometry((heavy ? 1.1 : .55) * size, 0), flashMat);
     flash.position.copy(pos);
     this.group.add(flash);
-    this.bursts.push({ mesh: flash, life: 0.14, maxLife: 0.14, type: 'flash', growSpeed: heavy ? 16 : 9, material: flashMat });
+    const flashLife = rushDir ? .055 : .14;
+    this.bursts.push({ mesh: flash, life: flashLife, maxLife: flashLife, type: 'flash', growSpeed: heavy ? 16 : 9, material: flashMat });
   }
 
   public spawnAfterimage(

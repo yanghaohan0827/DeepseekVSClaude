@@ -48,9 +48,11 @@ interface KoReplayFrame {
   pPos: THREE.Vector3;
   pYaw: number;
   pState: FighterState;
+  pStrike: Fighter['rushStrike'];
   ePos: THREE.Vector3;
   eYaw: number;
   eState: FighterState;
+  eStrike: Fighter['rushStrike'];
 }
 
 interface ScheduledEvent {
@@ -60,6 +62,7 @@ interface ScheduledEvent {
 }
 
 const GLOBAL_GAME_SPEED = 0.8;
+const RUSH_WINDUP_SEC = 0.06;
 
 export interface MenuBubbleState {
   id: FighterId;
@@ -1971,9 +1974,11 @@ export class SparkingEngine {
           pPos: p.pos.clone(),
           pYaw: p.yaw,
           pState: p.state,
+          pStrike: p.rushStrike && { ...p.rushStrike },
           ePos: e.pos.clone(),
           eYaw: e.yaw,
           eState: e.state,
+          eStrike: e.rushStrike && { ...e.rushStrike },
         });
         if (this.koReplayFrames.length > 95) {
           this.koReplayFrames.shift();
@@ -2022,6 +2027,8 @@ export class SparkingEngine {
         e.yaw = lerpYaw(a.eYaw, b.eYaw, alpha);
         p.state = a.pState;
         e.state = a.eState;
+        p.rushStrike = a.pStrike;
+        e.rushStrike = a.eStrike;
         p.syncVisuals(dt * 0.35, this.elapsed, e.pos.clone().sub(p.pos));
         e.syncVisuals(dt * 0.35, this.elapsed, p.pos.clone().sub(e.pos));
         this.arena.update(dt * 0.35, this.elapsed, 0.35, this.winner ? FIGHTER_PROFILES[this.winner].auraOuterColor : '#ff9922');
@@ -2029,6 +2036,8 @@ export class SparkingEngine {
         this.updateCamera(dt);
         if (this.koReplayCursor >= maxIdx) {
           this.koReplayActive = false;
+          p.rushStrike = null;
+          e.rushStrike = null;
           if (this.koEndPosSnap) {
             p.pos.copy(this.koEndPosSnap.pPos);
             p.yaw = this.koEndPosSnap.pYaw;
@@ -2335,6 +2344,9 @@ export class SparkingEngine {
     const stats = self.getEffectiveStats();
     const colors = self.getThemeColors();
 
+    // 同帧先处理进攻方时，终结击的击飞速度留到顿帧结束后再积分。
+    if (this.hitstop > 0 && this.hitstopVictim === self && foe.rushStrike?.finisher && self.state === 'knockback') return;
+
     // 默认非蓄气状态关闭蓄气音
     if (isPlayer && self.state === 'charge' && (!inp.charge || self.isBusyLocked())) {
       this.sound.stopCharge();
@@ -2354,6 +2366,7 @@ export class SparkingEngine {
     }
 
     // 持续 3D 跨高度肉体突进追击（一旦被打断/被抓/入硬直立刻清空，防止拖着硬直往前冲！）
+    if (self.rushStrike && self.state !== 'rush_cinematic') self.rushStrike = null;
     if (self.activeRush) {
       if (
         self.state === 'ko' ||
@@ -2372,6 +2385,11 @@ export class SparkingEngine {
         this.applyPhysics(self, dt);
         return;
       }
+    }
+    if (self.rushStrike) {
+      this.stepRushStrikes(self, foe, dt);
+      this.applyPhysics(self, dt);
+      return;
     }
 
     // 空中受身（Recovery）：被击飞后半段点按 K 或 U 翻滚稳姿（不弹提示词，纯净动作+音效！）
@@ -3215,7 +3233,7 @@ export class SparkingEngine {
     else self.activeDerivation = holdMs >= 520 ? 'K_hold' : 'K_tap';
     self.activeDerivationHoldRatio = ratio;
     self.activeDerivationDamage = (40 + ratio * 38) * stats.attackMul;
-    self.stateTimer = 0.32;
+    self.attackDuration = self.stateTimer = 0.32;
     self.attackHasHit = false;
     self.superArmorTimer = Math.max(self.superArmorTimer, 0.34);
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
@@ -3246,7 +3264,7 @@ export class SparkingEngine {
     else self.activeDerivation = isFull ? 'K_hold' : 'Dash_K';
     self.activeDerivationHoldRatio = ratio;
     self.activeDerivationDamage = (42 + ratio * 38) * stats.attackMul;
-    self.stateTimer = 0.34;
+    self.attackDuration = self.stateTimer = 0.34;
     self.attackHasHit = false;
     self.superArmorTimer = Math.max(self.superArmorTimer, 0.34);
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
@@ -3271,19 +3289,20 @@ export class SparkingEngine {
     rush.elapsed += dt;
 
     // 朝目标完整 3D 胸口位置（含高度 Y 轴！）高速追击
-    const toFoe = foe.chestPos.clone().sub(self.chestPos);
+    const toFoe = foe.pos.clone().sub(self.pos);
     const dist = toFoe.length();
     if (dist > 0.05) {
-      const dir = toFoe.divideScalar(dist);
-      self.vel.copy(dir.multiplyScalar(rush.speed));
-      self.faceTowards(foe.pos, 1);
+      // 低帧率下限制最后一步的长度，避免一帧跨过目标再向后猛转。
+      const speed = Math.min(rush.speed, Math.max(0, dist - 1.3) / Math.max(0.001, dt));
+      self.vel.copy(toFoe).multiplyScalar(speed / dist);
+      self.faceTowards(foe.pos, 1 - Math.exp(-dt * 38));
     }
 
-    if (self.afterimageTimer <= 0) {
-      this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, rush.colorOuter, 0.26);
-      self.afterimageTimer = 0.045;
+    if (dist > rush.hitRadius * 2 && self.afterimageTimer <= 0) {
+      this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, rush.colorOuter, 0.12);
+      self.afterimageTimer = 0.09;
     }
-    this.effects.setSpeedLines(rush.isUlt ? 0.95 : 0.72, rush.colorOuter);
+    this.effects.setSpeedLines(rush.isUlt ? 0.75 : 0.52, rush.colorOuter);
 
     // 命中！展开多段演出连打！
     if (dist <= rush.hitRadius) {
@@ -3328,59 +3347,19 @@ export class SparkingEngine {
         self.addKi(-rush.pendingKiCost);
       }
 
-      // 多段瞬移乱舞连打！
-      const totalHits = rush.totalHits;
-      const perHit = (rush.totalDmg * 0.68) / Math.max(1, totalHits - 1);
-      const finalDmg = rush.totalDmg * 0.32;
-      const stepDt = rush.isDeepSeek ? 0.082 : 0.105;
-      const rushDur = totalHits * stepDt + 0.35;
+      // 以接敌方向为基准做步法。整套连击共享一条时间轴，顿帧、时停与慢放同步。
+      const axis = toFoe.setY(0);
+      if (axis.lengthSq() < 0.001) axis.copy(self.forward);
+      axis.normalize();
+      rush.elapsed = 0;
+      self.rushStrike = { rush, axis, index: 0, phase: 0, finisher: false, nextHit: 0 };
       self.state = 'rush_cinematic';
-      self.stateTimer = rushDur;
-      self.invulnTimer = Math.max(self.invulnTimer, rushDur);
+      self.stateTimer = rush.totalHits * (rush.isDeepSeek ? 0.082 : 0.105) + 0.35;
+      self.invulnTimer = Math.max(self.invulnTimer, self.stateTimer);
       foe.invulnTimer = 0;
-
-      for (let h = 0; h < totalHits - 1; h++) {
-        this.schedule(h * stepDt, self.profile.id, () => {
-          if (foe.state === 'ko' || self.state !== 'rush_cinematic') return;
-          const ang = (h * 1.55) % (Math.PI * 2);
-          self.pos.copy(foe.pos).add(new THREE.Vector3(Math.cos(ang) * 2.0, (h % 2) * 0.35, Math.sin(ang) * 2.0));
-          self.faceTowards(foe.pos, 1);
-          const res = foe.takeDamage(perHit, 0.42, null, { guardable: false, isHeavyOrSkill: true, isSkill: true });
-          self.registerHitDealt(res.dealt, 'skill');
-          this.sound.playHit(h % 3 === 2);
-          this.effects.spawnHitSpark(foe.chestPos, rush.colorOuter, h % 3 === 2);
-          this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, rush.colorCore, 0.25);
-          this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
-        });
-      }
-
-      this.schedule((totalHits - 1) * stepDt + 0.08, self.profile.id, () => {
-        if (foe.state === 'ko') return;
-        const knockDir = foe.pos.clone().sub(self.pos).setY(0).normalize();
-        if (knockDir.lengthSq() < 0.01) knockDir.set(0, 0, 1);
-        const knockVel = rush.isSonnetUlt
-          ? new THREE.Vector3(knockDir.x * 16, -24, knockDir.z * 16)
-          : knockDir.multiplyScalar(34).add(new THREE.Vector3(0, 10, 0));
-
-        const res = foe.takeDamage(finalDmg, 0.95, knockVel, { guardable: false, isHeavyOrSkill: true, isSkill: true });
-        self.registerHitDealt(res.dealt, 'skill');
-        this.sound.playExplosion();
-        this.effects.spawnHitSpark(foe.chestPos, rush.colorCore, true);
-        this.effects.spawnShockwaveRing(foe.chestPos, rush.colorOuter, 0.8, 34, 0.45, true);
-        if (rush.isSonnetUlt) {
-          this.effects.spawnLightPillar(foe.pos, 2.4, '#ffc93c', '#ffffff', 0.6);
-        }
-        this.callbacks.onFlash('#ffffff', 0.48);
-        this.shakeIntensity = Math.max(this.shakeIntensity, 0.9);
-        this.triggerHitstop(0.105, { victim: foe, vibrateAmp: 0.13, fovPunchDeg: 2.8 });
-
-        if (rush.vanishChaseAfter) {
-          self.vanishChaseDelay = 0.08;
-          self.vanishChaseWindow = 1.05;
-          self.vanishChaseCueShown = false;
-          self.vanishChaseCount = 0;
-        }
-      });
+      // 确认命中后用短暂的接触前摇收完最后一段距离，防止目标在第一拳前移出。
+      foe.freezeTimer = Math.max(foe.freezeTimer, RUSH_WINDUP_SEC);
+      this.stepRushStrikes(self, foe, dt);
       return;
     }
 
@@ -3390,6 +3369,124 @@ export class SparkingEngine {
       self.vel.multiplyScalar(0.25);
       self.state = 'skill_cast';
       self.stateTimer = Math.min(0.32, rush.recoverySec);
+    }
+  }
+
+  /** 接敌后的踏步、出拳、受击与收招。phase 0 到 0.5 出拳，0.5 到 1 回收。 */
+  private stepRushStrikes(self: Fighter, foe: Fighter, dt: number): void {
+    const strike = self.rushStrike!;
+    const { rush, axis, nextHit } = strike;
+    const interval = rush.isDeepSeek ? 0.082 : 0.105;
+    const last = rush.totalHits - 1;
+    const finishAt = RUSH_WINDUP_SEC + last * interval + 0.08;
+    rush.elapsed += dt;
+    self.stateTimer -= dt;
+    if (self.stateTimer <= 0 || foe.state === 'ko') {
+      self.rushStrike = null;
+      self.state = 'idle';
+      self.vel.set(0, 0, 0);
+      return;
+    }
+    if (nextHit > last) {
+      // 终结击出手后留在原地制动，不追着已击飞的对手继续滑行。
+      const recover = Math.min(1, (rush.elapsed - finishAt) / 0.24);
+      strike.phase = 0.5 + 0.5 * recover;
+      self.vel.copy(axis).multiplyScalar(-2 * (1 - recover) ** 2);
+      return;
+    }
+
+    // 反制闪至身后或被其他攻击击飞后，停止追着空位打，不再把攻击者搬到目标身边。
+    if (nextHit > 0 && foe.pos.distanceToSquared(self.pos) > 2.2 ** 2) {
+      self.rushStrike = null;
+      self.state = 'skill_cast';
+      self.stateTimer = Math.min(0.32, rush.recoverySec);
+      self.invulnTimer = Math.min(self.invulnTimer, self.stateTimer);
+      self.vel.set(0, 0, 0);
+      return;
+    }
+    const hitAt = nextHit === last ? finishAt : RUSH_WINDUP_SEC + nextHit * interval;
+    const previousAt = nextHit === 0 ? 0 : RUSH_WINDUP_SEC + (nextHit - 1) * interval;
+    const beat = Math.min(1, (rush.elapsed - previousAt) / (hitAt - previousAt));
+    const returning = nextHit > 0 && beat < 0.42;
+    strike.index = returning ? nextHit - 1 : nextHit;
+    strike.finisher = strike.index === last;
+    strike.phase = returning ? 0.5 + 0.5 * beat / 0.42
+      : nextHit === 0 ? beat * 0.5 : 0.5 * (beat - 0.42) / 0.58;
+
+    // 以接敌时的轴线做有限侧步，转身始终朝向目标。终结前扩大引拳距离。
+    const t = Math.min(1, rush.elapsed / finishAt);
+    const arc = Math.sin(Math.PI * t);
+    const sway = Math.sin(2 * Math.PI * t);
+    const impact = Math.sin(Math.PI * strike.phase);
+    const gap = .94 + (1 - impact) * (nextHit === last ? .37 : .12);
+    let angle = 0.13 * sway;
+    let elevation = 0.08 * arc;
+    if (self.isGpt) {
+      // ChatGPT 向上切入，逐渐俯冲出掌。
+      angle = 0.28 * arc;
+      elevation = 0.29 * arc;
+    } else if (self.isGemini) {
+      // Gemini 两次交叉侧步。
+      angle = 0.5 * Math.sin(4 * Math.PI * t);
+      elevation = 0.17 * Math.abs(sway);
+    } else if (self.isDeepSeek) {
+      // DeepSeek 沿低弧线切向侧腹，后半段反向上挑。
+      angle = -0.66 * arc;
+      elevation = 0.10 * (1 - Math.cos(Math.PI * t));
+    } else if (rush.isSonnetUlt || rush.isOpusHammer) {
+      elevation = 0.38 * t ** 3;
+    }
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const dir = new THREE.Vector3(axis.x * c - axis.z * s, 0, axis.z * c + axis.x * s);
+    const goal = foe.pos.clone().addScaledVector(dir, -gap);
+    goal.y += elevation;
+    // 只交给常规物理积分一次，保留地形和墙面碰撞。
+    self.vel.subVectors(goal, self.pos).divideScalar(Math.max(0.001, dt))
+      .clampLength(0, nextHit === 0 ? rush.speed : 16);
+    self.faceTowards(self.pos.clone().add(dir), 1 - Math.exp(-dt * 62));
+    if (rush.elapsed < hitAt) return;
+
+    strike.nextHit++;
+    const contact = foe.chestPos.addScaledVector(dir, -0.3);
+    if (nextHit !== last) {
+      const accent = nextHit === 0 || nextHit % 3 === 2;
+      const res = foe.takeDamage(rush.totalDmg * 0.68 / last, 0.42, null,
+        { guardable: false, isHeavyOrSkill: true, isSkill: true });
+      self.registerHitDealt(res.dealt, 'skill');
+      if (foe.state === 'hitstun') {
+        // 短促后移由受击阻尼自然缓停，最后一击才进入真正的击飞。
+        foe.vel.copy(dir).multiplyScalar(accent ? 3.8 : 2.2);
+        foe.vel.y = self.isDeepSeek ? 0.9 : 0.25;
+      }
+      foe.hitFlash = Math.min(foe.hitFlash, accent ? 0.24 : 0.12);
+      this.sound.playHit(accent);
+      this.effects.spawnHitSpark(contact, rush.colorOuter, accent, dir);
+      this.shakeIntensity = Math.max(this.shakeIntensity, accent ? 0.28 : 0.11);
+      if (accent) this.triggerHitstop(nextHit === 0 ? 0.045 : 0.028, { victim: foe, vibrateAmp: 0.04 });
+      return;
+    }
+
+    const knockVel = rush.isSonnetUlt
+      ? new THREE.Vector3(dir.x * 16, -24, dir.z * 16)
+      : new THREE.Vector3(dir.x * 34, 10, dir.z * 34);
+    const res = foe.takeDamage(rush.totalDmg * 0.32, 0.95, knockVel,
+      { guardable: false, isHeavyOrSkill: true, isSkill: true });
+    self.registerHitDealt(res.dealt, 'skill');
+    foe.hitFlash = Math.min(foe.hitFlash, 0.42);
+    this.sound.playExplosion();
+    this.effects.spawnHitSpark(contact, rush.colorCore, true);
+    this.effects.spawnShockwaveRing(foe.chestPos, rush.colorOuter, 0.8, 34, 0.45, true);
+    if (rush.isSonnetUlt) {
+      this.effects.spawnLightPillar(foe.pos, 2.4, '#ffc93c', '#ffffff', 0.6);
+    }
+    this.callbacks.onFlash('#ffffff', 0.16);
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.9);
+    this.triggerHitstop(0.105, { victim: foe, vibrateAmp: 0.13, fovPunchDeg: 2.8 });
+    if (rush.vanishChaseAfter) {
+      self.vanishChaseDelay = 0.08;
+      self.vanishChaseWindow = 1.05;
+      self.vanishChaseCueShown = false;
+      self.vanishChaseCount = 0;
     }
   }
 
@@ -3473,7 +3570,7 @@ export class SparkingEngine {
     self.comboStep = self.comboStep >= 5 ? 1 : self.comboStep + 1;
     self.comboResetTimer = 0.85;
     self.state = 'attack';
-    self.stateTimer = 0.26 / stats.attackSpeedMul;
+    self.attackDuration = self.stateTimer = 0.26 / stats.attackSpeedMul;
     self.attackCooldown = 0.14 / stats.attackSpeedMul;
     self.attackHasHit = false;
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
@@ -3501,7 +3598,7 @@ export class SparkingEngine {
     self.activeDerivation = trigger;
     self.activeDerivationHoldRatio = holdRatio;
     const stats = self.getEffectiveStats();
-    self.stateTimer = trigger === 'Dash_K' ? 0.4 : 0.38;
+    self.attackDuration = self.stateTimer = trigger === 'Dash_K' ? 0.4 : 0.38;
     self.attackHasHit = false;
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
 
@@ -3558,7 +3655,7 @@ export class SparkingEngine {
     self.activeDerivation = 'Dash_K';
     self.activeDerivationHoldRatio = 0.75;
     self.activeDerivationDamage = 44 * stats.attackMul;
-    self.stateTimer = 0.36;
+    self.attackDuration = self.stateTimer = 0.36;
     self.attackHasHit = false;
     self.superArmorTimer = Math.max(self.superArmorTimer, 0.36);
 
@@ -4615,10 +4712,10 @@ export class SparkingEngine {
     const diff = b.pos.clone().sub(a.pos);
     diff.y = 0;
     const d = diff.length();
-    const minDist =
-      a.state === 'knockdown' || b.state === 'knockdown' || a.state === 'ko' || b.state === 'ko'
-        ? 2.25
-        : 1.95;
+    // 确认突进命中时允许拳掌真正接触目标，避免普通移动的分离半径将两人反复弹开。
+    const inRush = (a.state === 'rush_cinematic' && a.rushStrike) || (b.state === 'rush_cinematic' && b.rushStrike);
+    const lying = a.state === 'knockdown' || b.state === 'knockdown' || a.state === 'ko' || b.state === 'ko';
+    const minDist = inRush ? 0.92 : lying ? 2.25 : 1.95;
     if (d < minDist && d > 0.001) {
       const n = diff.divideScalar(d);
       const overlap = minDist - d;
@@ -5111,6 +5208,8 @@ export class SparkingEngine {
     const e = this.enemy;
     p.activeRush = null;
     e.activeRush = null;
+    p.rushStrike = null;
+    e.rushStrike = null;
     p.dashSmashCharging = false;
     e.dashSmashCharging = false;
     p.vel.set(0, 0, 0);
@@ -5345,6 +5444,8 @@ export class SparkingEngine {
     const e = this.enemy;
     p.activeBeamRef = null;
     e.activeBeamRef = null;
+    p.rushStrike = null;
+    e.rushStrike = null;
     if (p.hp >= e.hp) {
       this.winner = p.profile.id;
       p.state = 'win';

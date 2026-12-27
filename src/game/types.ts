@@ -206,7 +206,7 @@ export const FIGHTER_PROFILES: Record<FighterId, FighterProfile> = {
   claude: {
     id: 'claude',
     name: 'Claude',
-    modelUrl: './models/claude.glb',
+    modelUrl: './models/claude.glb?v=sleeves2',
     primaryColor: '#e28350',
     secondaryColor: '#f6eedc',
     accentColor: '#f5a842',
@@ -229,7 +229,7 @@ export const FIGHTER_PROFILES: Record<FighterId, FighterProfile> = {
   deepseek: {
     id: 'deepseek',
     name: 'DeepSeek',
-    modelUrl: './models/deepseek.glb',
+    modelUrl: './models/deepseek.glb?v=sleeves2',
     primaryColor: '#5e8fcb',
     secondaryColor: '#f5f8ff',
     accentColor: '#7ec5e8',
@@ -252,7 +252,7 @@ export const FIGHTER_PROFILES: Record<FighterId, FighterProfile> = {
   dragon: {
     id: 'dragon',
     name: 'ChatGPT',
-    modelUrl: './models/dragon.glb',
+    modelUrl: './models/dragon.glb?v=sleeves2',
     primaryColor: '#a86cff',
     secondaryColor: '#f6f3ff',
     accentColor: '#e0b3ff',
