@@ -33,7 +33,7 @@ $g.Dispose(); $bmp.Dispose(); $img.Dispose()
   execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { stdio: 'inherit' });
 }
 
-function optimizeGLB(filename) {
+function optimizeGLB(filename, maxDim = 1024, quality = 82) {
   const srcPath = path.join(modelsDir, filename);
   const bakPath = path.join(backupDir, filename);
   if (!fs.existsSync(bakPath)) {
@@ -62,7 +62,7 @@ function optimizeGLB(filename) {
   const rawIn = path.join(tmpDir, `${filename}.in.jpg`);
   const rawOut = path.join(tmpDir, `${filename}.out.jpg`);
   fs.writeFileSync(rawIn, origImgBuf);
-  resizeJpegWindows(rawIn, rawOut, 1024, 82);
+  resizeJpegWindows(rawIn, rawOut, maxDim, quality);
   const newImgBuf = fs.readFileSync(rawOut);
 
   // 仅保留被引用的 bufferView（剔除未使用的 normal / metallicRoughness 贴图数据）
@@ -148,7 +148,9 @@ function optimizeGLB(filename) {
   );
 }
 
-for (const f of ['claude.glb', 'deepseek.glb', 'dragon.glb', 'gemini.glb']) {
-  optimizeGLB(f);
+for (const f of ['claude.glb', 'deepseek.glb', 'dragon.glb']) {
+  optimizeGLB(f, 1024, 82);
 }
+// Gemini 使用新 4K 高模下采样，保留 2048x2048 q86 清晰度
+optimizeGLB('gemini.glb', 2048, 86);
 fs.rmSync(tmpDir, { recursive: true, force: true });

@@ -9,6 +9,7 @@ import type { FighterProfile } from './types';
 export function createCelMaterial(profile: FighterProfile): THREE.ShaderMaterial {
   const isClaude = profile.id === 'claude';
   return new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
     uniforms: {
       uLightDir: { value: new THREE.Vector3(0.52, 0.72, 0.50).normalize() },
       // 按三视图原图精确提取的色板（略加深以抵消 ACES 提亮，THREE.Color 自动 sRGB -> Linear）
@@ -530,6 +531,7 @@ export function createTexturedCelMaterial(
   const hasFaceExpr = isClaude || isDeepSeek;
 
   return new THREE.ShaderMaterial({
+    side: THREE.DoubleSide,
     uniforms: {
       uMap: { value: baseColorMap },
       uLightDir: { value: new THREE.Vector3(0.52, 0.72, 0.50).normalize() },

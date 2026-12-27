@@ -1,10 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { MeshoptSimplifier } from 'meshoptimizer';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
-const srcPath = path.join(rootDir, '20261227014945_b9de6c3f.glb');
+const srcPath = process.argv[2] ? path.resolve(process.argv[2]) : path.join(rootDir, '猫猫.glb');
+const hdOutPath = path.join(rootDir, 'public', 'models', '.hd', 'gemini.glb');
 const outPath = path.join(rootDir, 'public', 'models', 'gemini.glb');
 
 function clamp(v, lo, hi) {
@@ -197,16 +200,16 @@ function buildGeminiSkeleton() {
     { name: 'Head', parent: 4, pos: [0, 1.49, 0] },               // 5
     { name: 'HairBack', parent: 5, pos: [0, 1.50, -0.24] },       // 6
 
-    // 真实手臂位于 y=0.87..1.22，近水平向两侧微微下垂约 28°
-    { name: 'ShoulderL', parent: 3, pos: [0.13, 1.19, -0.04] },   // 7
-    { name: 'UpperArmL', parent: 7, pos: [0.20, 1.14, -0.04] },   // 8
-    { name: 'ForeArmL', parent: 8, pos: [0.35, 1.02, -0.04] },    // 9
-    { name: 'HandL', parent: 9, pos: [0.48, 0.95, -0.03] },       // 10
+    // 真实手臂位于 y=0.86..1.22，近水平向两侧微微下垂，贴合猫猫.glb 实测轨迹
+    { name: 'ShoulderL', parent: 3, pos: [0.13, 1.19, -0.02] },   // 7
+    { name: 'UpperArmL', parent: 7, pos: [0.20, 1.14, -0.01] },   // 8
+    { name: 'ForeArmL', parent: 8, pos: [0.35, 1.02, -0.01] },    // 9
+    { name: 'HandL', parent: 9, pos: [0.48, 0.95, -0.01] },       // 10
 
-    { name: 'ShoulderR', parent: 3, pos: [-0.13, 1.19, -0.04] },  // 11
-    { name: 'UpperArmR', parent: 11, pos: [-0.20, 1.14, -0.04] }, // 12
-    { name: 'ForeArmR', parent: 12, pos: [-0.35, 1.02, -0.04] },  // 13
-    { name: 'HandR', parent: 13, pos: [-0.48, 0.95, -0.03] },     // 14
+    { name: 'ShoulderR', parent: 3, pos: [-0.13, 1.19, -0.02] },  // 11
+    { name: 'UpperArmR', parent: 11, pos: [-0.20, 1.14, -0.01] }, // 12
+    { name: 'ForeArmR', parent: 12, pos: [-0.35, 1.02, -0.01] },  // 13
+    { name: 'HandR', parent: 13, pos: [-0.48, 0.95, -0.01] },     // 14
 
     { name: 'UpLegL', parent: 1, pos: [0.11, 0.56, -0.02] },      // 15
     { name: 'LegL', parent: 15, pos: [0.11, 0.31, -0.02] },       // 16
@@ -329,7 +332,9 @@ function computeGeminiSkinWeights(positions, indices, skel) {
     }
   }
 
-  // 4) 主壳内从左右指尖出发做严格拓扑 BFS，精准分离左右手臂顶点（绝不波及裙摆/飘带/后发！）
+  // 4) 主壳内从左右指尖出发做贴合 A-Pose 斜线的严格拓扑 BFS，精准分离左右手臂顶点（绝不波及裙摆/飘带/后发！）
+  const armMinY = (absX) =>
+    absX >= 0.41 ? 0.83 : 1.01 - smoothstep(0.18, 0.41, absX) * 0.145;
   const armSide = new Int8Array(vertCount); // +1 = 左臂(+X), -1 = 右臂(-X), 0 = 非手臂
   for (const side of [1, -1]) {
     const q = [];
@@ -337,7 +342,7 @@ function computeGeminiSkinWeights(positions, indices, skel) {
       const si = src[i];
       if (si !== i || compId[si] !== mainCompId || armSide[si] !== 0) continue;
       const x = positions[si * 3], y = positions[si * 3 + 1], z = positions[si * 3 + 2];
-      if (x * side > 0.46 && y >= 0.85 && y <= 1.06 && z > -0.15) {
+      if (x * side > 0.43 && y >= 0.83 && y <= 1.10 && z > -0.14 && z < 0.12) {
         armSide[si] = side;
         q.push(si);
       }
@@ -347,12 +352,48 @@ function computeGeminiSkinWeights(positions, indices, skel) {
       for (const v of adj[u]) {
         if (armSide[v] !== 0 || compId[v] !== mainCompId) continue;
         const vx = positions[v * 3], vy = positions[v * 3 + 1], vz = positions[v * 3 + 2];
-        // 严格边界：仅允许手臂筒体（实测 minY = 0.872，z > -0.18）
-        if (vx * side > 0.16 && vy > 0.865 && vy < 1.24 && vz > -0.18) {
+        // 贴合 A-Pose 手臂斜线下限，防止广袖下缘误抓腰侧裙摆
+        if (vx * side > 0.175 && vy >= armMinY(Math.abs(vx)) && vy < 1.23 && vz > -0.155 && vz < 0.125) {
           armSide[v] = side;
           q.push(v);
         }
       }
+    }
+  }
+
+  // 4.5) 手掌/手指孤立顶点形态学闭运算兜底（2 轮），彻底消灭肉色长针
+  for (let pass = 0; pass < 2; pass++) {
+    const toMark = [];
+    for (let i = 0; i < vertCount; i++) {
+      const si = src[i];
+      if (si !== i || compId[si] !== mainCompId || armSide[si] !== 0) continue;
+      const x = positions[si * 3], y = positions[si * 3 + 1], z = positions[si * 3 + 2];
+      const absX = Math.abs(x);
+      const nb = adj[si];
+      if (!nb.length) continue;
+      let cntL = 0, cntR = 0;
+      for (const u of nb) {
+        if (armSide[u] > 0) cntL++;
+        else if (armSide[u] < 0) cntR++;
+      }
+      const inOuterHand = absX > 0.38 && y >= 0.82 && y <= 1.12 && z > -0.14 && z < 0.12;
+      if (inOuterHand && (cntL > 0 || cntR > 0)) {
+        toMark.push([si, cntL >= cntR ? 1 : -1]);
+      } else if (cntL / nb.length > 0.6) {
+        toMark.push([si, 1]);
+      } else if (cntR / nb.length > 0.6) {
+        toMark.push([si, -1]);
+      }
+    }
+    for (const [si, side] of toMark) armSide[si] = side;
+  }
+  // 极少数 |x|>0.41 手指尖兜底
+  for (let i = 0; i < vertCount; i++) {
+    const si = src[i];
+    if (si !== i || compId[si] !== mainCompId || armSide[si] !== 0) continue;
+    const x = positions[si * 3], y = positions[si * 3 + 1], z = positions[si * 3 + 2];
+    if (Math.abs(x) > 0.41 && y >= 0.81 && y <= 1.12 && z > -0.14 && z < 0.12) {
+      armSide[si] = x > 0 ? 1 : -1;
     }
   }
 
@@ -644,7 +685,43 @@ function computeGeminiSkinWeights(positions, indices, skel) {
       if (w > 0.1) usage[topIdx[k]]++;
     }
   }
-  return { joints0, weights0, usage };
+  // 7) 精准剪断非肩关节跨界粘连桥接三角形（消除袖底与裙摆/前胸/后发的紫白蝙蝠翼拉丝）
+  const cleaned = [];
+  let prunedBridges = 0;
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = indices[i], b = indices[i + 1], c = indices[i + 2];
+    const armCnt =
+      (armSide[src[a]] !== 0 ? 1 : 0) +
+      (armSide[src[b]] !== 0 ? 1 : 0) +
+      (armSide[src[c]] !== 0 ? 1 : 0);
+    if (armCnt === 1 || armCnt === 2) {
+      const avgAbsX = (Math.abs(positions[a * 3]) + Math.abs(positions[b * 3]) + Math.abs(positions[c * 3])) / 3;
+      const minY = Math.min(positions[a * 3 + 1], positions[b * 3 + 1], positions[c * 3 + 1]);
+      const minZ = Math.min(positions[a * 3 + 2], positions[b * 3 + 2], positions[c * 3 + 2]);
+      const keepShoulder = avgAbsX <= 0.245 && minY >= 0.96 && minZ > -0.13;
+      if (!keepShoulder) {
+        prunedBridges++;
+        continue;
+      }
+    }
+    cleaned.push(a, b, c);
+  }
+  const cleanedIndices = new Uint32Array(cleaned);
+  let missedOuter = 0;
+  for (let v = 0; v < vertCount; v++) {
+    const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2];
+    if (Math.abs(x) > 0.41 && y >= 0.82 && y <= 1.12 && z > -0.13 && z < 0.12) {
+      let aw = 0;
+      for (let k = 0; k < 4; k++) {
+        const jName = skel.joints[joints0[v * 4 + k]].name;
+        if (/^(UpperArm|ForeArm|Hand)/.test(jName)) aw += weights0[v * 4 + k];
+      }
+      if (aw < 0.5) missedOuter++;
+    }
+  }
+  console.log(`  Pruned sticky arm-bridge tris: ${prunedBridges}`);
+  console.log(`  Missed outer hand verts check (|x|>0.41, y 0.82..1.12, z>-0.13, armW<0.5): ${missedOuter}`);
+  return { joints0, weights0, usage, cleanedIndices };
 }
 
 /**
@@ -1395,21 +1472,105 @@ function writeTexturedSkinnedGLB(targetPath, name, geo, skinData, skel, clips, s
   return glb.length;
 }
 
+function resizeImageWindows(inPath, outPath, maxDim = 2048, quality = 86) {
+  const ps = `
+Add-Type -AssemblyName System.Drawing
+$img = [System.Drawing.Image]::FromFile('${inPath.replace(/'/g, "''")}')
+$w = [Math]::Min($img.Width, ${maxDim})
+$h = [Math]::Min($img.Height, ${maxDim})
+$bmp = New-Object System.Drawing.Bitmap($w, $h)
+$g = [System.Drawing.Graphics]::FromImage($bmp)
+$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+$g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+$g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+$g.DrawImage($img, 0, 0, $w, $h)
+$enc = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
+$ep = New-Object System.Drawing.Imaging.EncoderParameters(1)
+$ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]${quality})
+$bmp.Save('${outPath.replace(/'/g, "''")}', $enc, $ep)
+$g.Dispose(); $bmp.Dispose(); $img.Dispose()
+`;
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { stdio: 'inherit' });
+}
+
+function buildOptimizedBaseColorMeta(src, maxDim = 2048, quality = 86) {
+  const mat = JSON.parse(JSON.stringify(src.materials[0] || {}));
+  const keepTexIdx = mat?.pbrMetallicRoughness?.baseColorTexture?.index;
+  if (keepTexIdx === undefined) return src;
+  const keepTex = src.textures[keepTexIdx];
+  const keepImgIdx = keepTex.source;
+  const origImg = src.images[keepImgIdx];
+  const tmpDir = path.join(rootDir, 'public', 'models', '.tmp_opt');
+  fs.mkdirSync(tmpDir, { recursive: true });
+  const ext = origImg.mimeType === 'image/png' ? 'png' : 'jpg';
+  const rawIn = path.join(tmpDir, `gemini_base.${ext}`);
+  const rawOut = path.join(tmpDir, 'gemini_base_opt.jpg');
+  let newData = origImg.data;
+  try {
+    fs.writeFileSync(rawIn, origImg.data);
+    resizeImageWindows(rawIn, rawOut, maxDim, quality);
+    newData = fs.readFileSync(rawOut);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+  console.log(`  Optimized baseColor: ${maxDim}x${maxDim} q${quality} (${(origImg.data.length / 1024).toFixed(0)}KB -> ${(newData.length / 1024).toFixed(0)}KB)`);
+  mat.pbrMetallicRoughness.baseColorTexture = { index: 0 };
+  delete mat.pbrMetallicRoughness.metallicRoughnessTexture;
+  delete mat.normalTexture;
+  delete mat.occlusionTexture;
+  delete mat.emissiveTexture;
+  return {
+    images: [{ mimeType: 'image/jpeg', data: newData }],
+    materials: [mat],
+    textures: [{ ...(keepTex.sampler !== undefined ? { sampler: keepTex.sampler } : {}), source: 0 }],
+    samplers: src.samplers,
+  };
+}
+
 async function main() {
   const t0 = Date.now();
+  await MeshoptSimplifier.ready;
   console.log(`Reading ${path.basename(srcPath)}...`);
   const src = readSourceGLB(srcPath);
-  const geo = compactMeshWithUV(src.positions, src.normals, src.uvs, src.indices);
+  const srcTris = Math.round(src.indices.length / 3);
+  console.log(
+    `  Source: ${(src.positions.length / 3).toLocaleString()} verts, ${srcTris.toLocaleString()} tris, ${src.images.length} embedded textures (${(src.images.reduce((s, x) => s + x.data.length, 0) / 1024 / 1024).toFixed(2)} MB)`,
+  );
+
+  let workingIndices = src.indices;
+  if (srcTris > 60000) {
+    const targetIndices = 55000 * 3;
+    const [simpIndices, err] = MeshoptSimplifier.simplify(
+      src.indices,
+      src.positions,
+      3,
+      targetIndices,
+      0.015,
+      ['LockBorder'],
+    );
+    workingIndices = simpIndices;
+    console.log(`  Simplified to ${(simpIndices.length / 3).toLocaleString()} tris (error=${err.toFixed(5)})`);
+  }
+
+  const geo = compactMeshWithUV(src.positions, src.normals, src.uvs, workingIndices);
   normalizeToFootOrigin(geo.positions, 2.2);
   geo.normals = computeSmoothNormals(geo.positions, geo.indices);
   console.log(`  Compacted & normalized: ${(geo.positions.length / 3).toLocaleString()} verts, ${(geo.indices.length / 3).toLocaleString()} tris`);
 
   const skel = buildGeminiSkeleton();
   const skinData = computeGeminiSkinWeights(geo.positions, geo.indices, skel);
+  geo.indices = skinData.cleanedIndices;
   const clips = buildGeminiAnimations(skel);
 
-  const byteSize = writeTexturedSkinnedGLB(outPath, 'Gemini', geo, skinData, skel, clips, src);
+  // 先备份完整 4K 三贴图版本至 public/models/.hd/gemini.glb
+  const hdBytes = writeTexturedSkinnedGLB(hdOutPath, 'Gemini', geo, skinData, skel, clips, src);
+  console.log(`  HD backup: ${path.relative(rootDir, hdOutPath)} (${(hdBytes / 1024 / 1024).toFixed(2)} MB)`);
+
+  // 再输出游戏运行时优化版（仅保留 2048x2048 JPEG q86 baseColorTexture）
+  const optMeta = buildOptimizedBaseColorMeta(src, 2048, 86);
+  const byteSize = writeTexturedSkinnedGLB(outPath, 'Gemini', geo, skinData, skel, clips, optMeta);
   console.log(`\nOutput: ${path.relative(rootDir, outPath)} (${(byteSize / 1024 / 1024).toFixed(2)} MB)`);
+  console.log(`Bones: ${skel.joints.length}, Animations: ${clips.length}`);
   console.log('Bone vertex coverage (>10% weight):');
   for (let i = 1; i < skel.joints.length; i++) {
     console.log(`  ${skel.joints[i].name.padEnd(11)} : ${String(skinData.usage[i]).padStart(5)} verts`);

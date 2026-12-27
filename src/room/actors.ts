@@ -19,9 +19,9 @@ function expression(index:number,map:T.Texture){
   const mat=new T.MeshLambertMaterial({map,side:T.DoubleSide});
   const blink={value:0},smile={value:0},open={value:0};
   // 脸部覆盖跟随绑定前的面部坐标，使用贴图鼻梁/眉心纯皮肤区精确采样的真实肤色零色差融合。
-  const eyes=[[.144,1.665,.078,.080],[.139,1.594,.076,.074],[.138,1.516,.080,.076],[.112,1.678,.072,.068]][index];
-  const mouth=[[.001,1.522],[-.005,1.437],[.006,1.389],[.000,1.552]][index];
-  const skinHex=['#fcdfcd','#fcf0ec','#eed0c8','#f4e1de'][index];
+  const eyes=[[.144,1.665,.078,.080],[.139,1.594,.076,.074],[.138,1.516,.080,.076],[.130,1.682,.076,.068]][index];
+  const mouth=[[.001,1.522],[-.005,1.437],[.006,1.389],[-.010,1.574]][index];
+  const skinHex=['#fcdfcd','#fcf0ec','#eed0c8','#f5e6df'][index];
   const eyelid=new T.Color(skinHex);
   const mouthSkin=new T.Color(skinHex);
   mat.onBeforeCompile=shader=>{
@@ -200,12 +200,12 @@ export async function resident(scene:T.Scene,i:number,encoded?:string){
         b.Head.rotation.x+=.07*b1-.14*c-.05*d;
         reach(root,b,1,[
           .19*a+.21*b1+.38*c+(.34+.06*wave)*d,
-          (y-.04)*a+(1.00+breath)*b1+(1.46+.04*up)*c+(1.34+.04*up)*d,
+          (y-.04)*a+(1.00+breath)*b1+(1.34+.04*up)*c+(1.34+.04*up)*d,
           .31*a+.31*b1+.12*c+.22*d
         ],mix(1.05,.35,c));
         reach(root,b,-1,[
           -.19*a-.19*b1-.38*c-.24*d,
-          (y-.04)*a+(1.02+breath+.03*sin(t*4))*b1+(1.46+.04*up)*c+(1.10+.02*bob)*d,
+          (y-.04)*a+(1.02+breath+.03*sin(t*4))*b1+(1.34+.04*up)*c+(1.10+.02*bob)*d,
           .31*a+.32*b1+.12*c+.28*d
         ],mix(1.05,.35,c));
       }else{
