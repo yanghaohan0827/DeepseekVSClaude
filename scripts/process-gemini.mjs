@@ -725,7 +725,7 @@ function computeGeminiSkinWeights(positions, indices, skel) {
 }
 
 /**
- * 19 组严格匹配 Gemini A-Pose 臂轴向的灵动猫娘格斗动画（右手定则验证！）
+ * 19 组严格匹配 Gemini A-Pose 臂轴向的格斗动画（右手定则验证！）
  * - 左臂 (+X): rz < 0 落肩向下, ry < 0 向前摆(+Z), ForeArmL ry < 0 向前屈肘（绝不用大 rx 拧袖子！）
  * - 右臂 (-X): rz > 0 落肩向下, ry > 0 向前摆(+Z), ForeArmR ry > 0 向前屈肘
  * - 躯干/头: rx > 0 低头前倾
@@ -1408,7 +1408,7 @@ function writeTexturedSkinnedGLB(targetPath, name, geo, skinData, skel, clips, s
   const bin = Buffer.concat(chunks, binLength);
 
   const gltf = {
-    asset: { version: '2.0', generator: 'sparking-ai-arena-gemini-rigger-v2' },
+    asset: { version: '2.0', generator: 'ai-arena-gemini-rigger-v2' },
     scene: 0,
     scenes: [{ name: `${name}Scene`, nodes: [meshNodeIdx, 1] }],
     nodes,

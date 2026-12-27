@@ -318,7 +318,7 @@ export const DEEPSEEK_SLOT_ORDER: DeepSeekSkillSlot[] = [
   'ultimate',
 ];
 
-/** 把统一的 BT3 SkillSlot（Claude 与引擎通用）映射到 DeepSeek JSON 的槽位名 */
+/** 把统一的 SkillSlot（Claude 与引擎通用）映射到 DeepSeek JSON 的槽位名 */
 export function mapToDeepSeekSlot(slot: 'blast1_a' | 'blast1_b' | 'blast2_a' | 'blast2_b' | 'ultimate'): DeepSeekSkillSlot {
   switch (slot) {
     case 'blast1_a':

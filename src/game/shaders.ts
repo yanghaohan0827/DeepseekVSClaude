@@ -774,7 +774,7 @@ export function createTexturedCelMaterial(
 
         vec3 baseCol = texture2D(uMap, vUv).rgb;
 
-        // 星轨龙姬的衣摆、龙翼和发梢随形态染色，保留面部原贴图。
+        // ChatGPT的衣摆、龙翼和发梢随形态染色，保留面部原贴图。
         if (uIsGpt > 0.5) {
           float skirt = 1.0 - smoothstep(0.50, 1.22, vLocalPos.y);
           float wings = smoothstep(0.38, 0.74, abs(vLocalPos.x)) * (1.0 - smoothstep(1.25, 1.67, vLocalPos.y));
@@ -782,7 +782,7 @@ export function createTexturedCelMaterial(
           baseCol *= mix(vec3(1.0), uAccentColor * 0.9 + vec3(0.08), trim);
         }
 
-        // 星穹猫娘的裙摆、袖口、猫尾与后发随四素形态微染色，严格保护面部异色瞳与肤色。
+        // Gemini的裙摆、袖口、猫尾与后发随四素形态微染色，严格保护面部异色瞳与肤色。
         if (uIsGemini > 0.5) {
           float skirt = 1.0 - smoothstep(0.45, 1.18, vLocalPos.y);
           float tailOrBackHair = smoothstep(-0.14, -0.34, vLocalPos.z);
@@ -1017,7 +1017,7 @@ export function createSkyDomeMaterial(): THREE.ShaderMaterial {
         float ground = 1.0 - smoothstep(-0.08, 0.04, d.y);
         col = mix(col, vec3(0.14, 0.24, 0.42), ground * 0.65);
 
-        // Sparking / 必杀技天空变色
+        // 爆气 / 必杀技天空变色
         col = mix(col, mix(col * 0.28, uTint * 0.55, 0.38), clamp(uDarken, 0.0, 1.0));
         gl_FragColor = vec4(col, 1.0);
       }

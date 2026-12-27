@@ -271,7 +271,7 @@ function kitchen(p:Group){
   const fridgeLabel=print(514,520,(c,W,H)=>{
     rect(c,0,0,W,H,'#ffedb3');text(c,'302  值日表',256,66,60,'#9b5441');
     line(c,42,114,474,114,5,'#bc8a56');
-    const chores=['Claude    浇花','GPT       洗碗','DeepSeek  买菜','Gemini    整理'];
+    const chores=['Claude    浇花','ChatGPT   洗碗','DeepSeek  买菜','Gemini    整理'];
     for(let i=0;i<chores.length;i++){
       text(c,chores[i],49,168+i*84,44,'#614d41','left');
       if(i<chores.length-1)line(c,36,208+i*84,475,208+i*84,3,'#cdb584')

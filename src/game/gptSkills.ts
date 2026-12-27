@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { SkillRuntimeHost } from './bt3Skills';
+import type { SkillRuntimeHost } from './formSkills';
 import type { Fighter } from './fighter';
 import type { SkillDef } from './data/movesetTypes';
 

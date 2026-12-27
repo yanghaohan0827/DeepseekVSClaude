@@ -110,7 +110,7 @@ export interface BeamClashSpec {
 export interface SkillCost {
   ki?: number;
   blastStock?: number;
-  /** Sparking 中释放 Blast 2 时改为消耗 Sparking 计量 */
+  /**爆气中释放 Blast 2 时改为消耗爆气值 */
   sparkingGaugeIfSparking?: number;
   consumesSparking?: boolean;
   kiAfterUse?: number;

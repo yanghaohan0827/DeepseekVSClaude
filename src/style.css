@@ -200,7 +200,7 @@ body,
   transform: translateY(-50%) skewX(-18deg);
 }
 
-/* 气力条（3格）+ Sparking 燃槽 */
+/* 气力条（3格）+ 爆气槽 */
 .ki-row {
   display: flex;
   align-items: center;
@@ -351,7 +351,7 @@ body,
   color: #ffe8a3;
 }
 
-/* 居中爆发横幅（FIGHT! / 必杀技名 / SPARKING! / K.O.） */
+/* 居中爆发横幅（FIGHT! / 必杀技名 / 爆气！ / K.O.） */
 .center-banner {
   position: absolute;
   top: 32%;
@@ -823,7 +823,7 @@ body,
   100% { opacity: 1; transform: translate(-50%, -50%) skewX(-12deg) scale(1.0); }
 }
 
-/* ===== BT3 四形态 / 气珠槽 / 动态技能栏 / 屏幕特效叠层 ===== */
+/* ===== 四形态 / 气珠槽 / 动态技能栏 / 屏幕特效叠层 ===== */
 .form-pill {
   font-size: 11px;
   font-weight: 800;
@@ -988,7 +988,7 @@ body,
 }
 
 /* =========================================================
-   BT3 多级功能页面 / 白米饭鲸鱼娘皮肤 / 手机端多点触控适配
+   多级功能页面 / 白米饭皮肤 / 手机端多点触控适配
    ========================================================= */
 html, body, #app {
   overscroll-behavior: none;
@@ -1049,7 +1049,7 @@ html, body, #app {
   animation: pulsePop 0.9s infinite alternate ease-in-out;
 }
 
-/* 2) 主菜单页（BT3 斜切竖排，右侧留空给 3D 展示） */
+/* 2) 主菜单页（斜切竖排，右侧用于 3D 展示） */
 .page-home {
   justify-content: center;
   background: linear-gradient(90deg, rgba(6, 12, 26, 0.84) 0%, rgba(6, 12, 26, 0.42) 42%, rgba(6, 12, 26, 0.0) 72%);
@@ -1073,13 +1073,13 @@ html, body, #app {
   filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.8));
 }
 
-.bt3-menu-list {
+.arena-menu-list {
   display: flex;
   flex-direction: column;
   gap: 10px;
 }
 
-.bt3-menu-item {
+.arena-menu-item {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -1096,16 +1096,16 @@ html, body, #app {
   backdrop-filter: blur(8px);
 }
 
-.bt3-menu-item > * {
+.arena-menu-item > * {
   transform: skewX(8deg);
 }
 
-.bt3-menu-item.primary {
+.arena-menu-item.primary {
   border-left-color: #ff9c3b;
   background: linear-gradient(90deg, rgba(255, 130, 35, 0.34), rgba(10, 18, 36, 0.82));
 }
 
-.bt3-menu-item:hover {
+.arena-menu-item:hover {
   transform: skewX(-8deg) translateX(8px);
   border-color: #ffd86e;
   background: rgba(255, 180, 70, 0.22);
@@ -1253,7 +1253,7 @@ html, body, #app {
   flex-shrink: 0;
 }
 
-.bt3-primary-btn {
+.arena-primary-btn {
   padding: 11px 28px;
   font-family: 'Chakra Petch', 'Noto Sans SC', sans-serif;
   font-size: 16px;
@@ -1268,12 +1268,12 @@ html, body, #app {
   transition: transform 0.12s ease, filter 0.12s ease;
 }
 
-.bt3-primary-btn:hover {
+.arena-primary-btn:hover {
   transform: translateY(-2px);
   filter: brightness(1.08);
 }
 
-.bt3-ghost-btn {
+.arena-ghost-btn {
   padding: 10px 22px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.28);
@@ -1284,12 +1284,12 @@ html, body, #app {
   cursor: pointer;
 }
 
-.bt3-ghost-btn:hover {
+.arena-ghost-btn:hover {
   border-color: #ffd86e;
   background: rgba(255, 195, 80, 0.18);
 }
 
-.bt3-ghost-btn.danger:hover {
+.arena-ghost-btn.danger:hover {
   border-color: #ff6b6b;
   background: rgba(255, 80, 80, 0.22);
 }
@@ -1754,7 +1754,7 @@ html, body, #app {
   color: #fff;
 }
 
-/* 白米饭鲸鱼娘皮肤 UI（饭团气珠 / 干饭弹字 / 语音字幕） */
+/* 白米饭皮肤 UI（饭团气珠 / 干饭弹字 / 语音字幕） */
 .stock-orb.rice {
   border-radius: 4px 4px 6px 6px;
   transform: rotate(45deg) scale(0.92);
@@ -2526,11 +2526,11 @@ html.force-landscape .mc-skills {
     line-height: 1.05;
   }
 
-  .bt3-menu-list {
+  .arena-menu-list {
     gap: 4px;
   }
 
-  .bt3-menu-item {
+  .arena-menu-item {
     padding: 5px 12px;
     gap: 8px;
   }
@@ -2803,11 +2803,11 @@ html.force-landscape .home-logo {
   line-height: 1.05;
 }
 
-html.force-landscape .bt3-menu-list {
+html.force-landscape .arena-menu-list {
   gap: 4px;
 }
 
-html.force-landscape .bt3-menu-item {
+html.force-landscape .arena-menu-item {
   padding: 5px 12px;
   gap: 8px;
 }
@@ -4497,7 +4497,7 @@ html.force-landscape .ml-grid.details-mode {
 }
 .page-overlay .sub-header h2 { color: var(--ba-ink); font-weight: 900; text-shadow: none; }
 
-.page-overlay .bt3-primary-btn {
+.page-overlay .arena-primary-btn {
   border-radius: 999px;
   background: linear-gradient(135deg, #1690ff 0%, #42c5ff 100%);
   border: 2.5px solid #ffffff;
@@ -4507,7 +4507,7 @@ html.force-landscape .ml-grid.details-mode {
   text-shadow: none;
   transform: none;
 }
-.page-overlay .bt3-ghost-btn {
+.page-overlay .arena-ghost-btn {
   border-radius: 999px;
   background: #f0f7ff;
   border: 1.5px solid #c7e0f6;

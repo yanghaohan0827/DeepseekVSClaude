@@ -1239,7 +1239,7 @@ function writeTexturedSkinnedGLB(targetPath, name, geo, skinData, skel, clips, s
   const bin = Buffer.concat(chunks, binLength);
 
   const gltf = {
-    asset: { version: '2.0', generator: 'sparking-ai-arena-textured-rigger' },
+    asset: { version: '2.0', generator: 'ai-arena-textured-rigger' },
     scene: 0,
     scenes: [{ name: `${name}Scene`, nodes: [0, 1] }],
     nodes,

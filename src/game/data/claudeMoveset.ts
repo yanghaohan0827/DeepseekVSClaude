@@ -306,7 +306,7 @@ const sonnetSkills: SkillDef[] = [
       ],
       sfx: ['power_up_burst', 'voice_volta'],
     },
-    designNote: '瞬时满气爆气：瞬间 Ki 满 5 格并直接进入 Sparking。与「再变身 opus（2 珠）」构成气珠二选一博弈。',
+    designNote: '瞬时满气爆气：瞬间 Ki 满 5 格并直接进入爆气状态。与「再变身 opus（2 珠）」构成气珠二选一博弈。',
   },
   {
     id: 'SONNET_B2_LANCE',
@@ -541,7 +541,7 @@ const opusSkills: SkillDef[] = [
       sfx: ['spirit_gather', 'giant_ball_throw', 'mega_explosion'],
       titleCard: 'MAGNUM OPUS',
     },
-    designNote: '巨型能量球（元气弹式）：飞行慢但可穿透一切气弹；被光束迎击时进入「推球」对波（opus 方推力 1.2）。',
+    designNote: '巨型能量球：飞行慢但可穿透一切气弹；被光束迎击时进入「推球」对波（opus 方推力 1.2）。',
   },
 ];
 
@@ -713,10 +713,10 @@ export const CLAUDE_MOVESET: CharacterMoveset = {
       effects: [
         '轻攻击不再造成自身硬直（霸体对 J 类攻击）',
         '龙冲速度 ×1.25，龙冲不耗 Ki',
-        '气功弹与 Z 瞬移追击不耗 Ki（改耗 Sparking 计量）',
-        'Blast 2 改为每格消耗 10 Sparking 计量',
+        '气功弹与 Z 瞬移追击不耗 Ki（改耗爆气计量）',
+        'Blast 2 改为每格消耗  10 点爆气值',
         'J 连击可无限循环第 3~5 段（受连段上限与补正约束）',
-        '解锁 ↓+L+I 终极奥义；释放后 Sparking 结束，Ki 降至 100',
+        '解锁 ↓+L+I 终极奥义；释放后爆气结束，Ki 降至 100',
       ],
     },
     blastStock: { max: 5, start: 1, regenIntervalMs: 15000, damageTakenPerStock: 150 },
@@ -1003,7 +1003,7 @@ export const CLAUDE_MOVESET: CharacterMoveset = {
         timeLimitMaxMs: 40000,
         kiDrainPerSec: 0,
         forcedRevertTo: 'opus',
-        forcedRevertCondition: '篇章计时归零（Ki 设为 100，Sparking 结束）',
+        forcedRevertCondition: '篇章计时归零（Ki 设为 100，爆气结束）',
       },
       visual: {
         celUniforms: { uPrimaryColor: '#d9d4ec', uSecondaryColor: '#ffffff', uAccentColor: '#b9a8ff', uHairTip: '#c9f3ff', uEyeLight: '#9ff3ff', uEyeColor: '#3a2a7a', uGoldTrim: '#e8e8ff', uOrangeRibbon: '#a89bff', uShadowTint: '#9a92c8' },

@@ -1522,7 +1522,7 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
       return out;
     },
 
-    /** 精确检测两点间 3D 线段是否被未倒塌建筑遮挡（对齐 BT3 BtlChars_UpdateSightFlag / flag 0xBA） */
+    /** 精确检测两点间 3D 线段是否被未倒塌建筑遮挡 */
     isLineOfSightBlocked(a: THREE.Vector3, b: THREE.Vector3): boolean {
       const dx = b.x - a.x;
       const dz = b.z - a.z;

@@ -4,7 +4,7 @@ import {GLTFLoader} from 'three/examples/jsm/loaders/GLTFLoader.js';
 import {Group,P,group,put,box,cyl,rod,cord,plane,patch,print,ring,vase,oval,pi,tau,sin,cos,dice,lit,glow,v,ease,mix,batch} from './kit';
 import {walnut,honey,cedar,cream,brass,ink,novel,handheld,rice,kitty,mug,starPrism,tablet} from './props';
 
-export const people=['Claude','GPT','DeepSeek','Gemini'];
+export const people=['Claude','ChatGPT','DeepSeek','Gemini'];
 const files=['claude','dragon','deepseek','gemini'];
 const seats:P[]=[[-1.531,.162,-.338],[.081,.149,-.311],[1.801,.037,.101],[-2.52,.084,.92]];
 export const poses=[

@@ -179,7 +179,6 @@ export type FighterState =
 export interface FighterProfile {
   id: FighterId;
   name: string;
-  title: string;
   modelUrl: string;
   primaryColor: string;
   secondaryColor: string;
@@ -204,8 +203,7 @@ export interface FighterProfile {
 export const FIGHTER_PROFILES: Record<FighterId, FighterProfile> = {
   claude: {
     id: 'claude',
-    name: 'CLAUDE',
-    title: '推理策士 · 温暖辉光',
+    name: 'Claude',
     modelUrl: './models/claude.glb',
     primaryColor: '#e28350',
     secondaryColor: '#f6eedc',
@@ -228,8 +226,7 @@ export const FIGHTER_PROFILES: Record<FighterId, FighterProfile> = {
   },
   deepseek: {
     id: 'deepseek',
-    name: 'DEEPSEEK',
-    title: '鲸影行者 · 极速脉冲',
+    name: 'DeepSeek',
     modelUrl: './models/deepseek.glb',
     primaryColor: '#5e8fcb',
     secondaryColor: '#f5f8ff',
@@ -252,8 +249,7 @@ export const FIGHTER_PROFILES: Record<FighterId, FighterProfile> = {
   },
   dragon: {
     id: 'dragon',
-    name: 'GPT',
-    title: '星轨龙姬 · 四阶共振',
+    name: 'ChatGPT',
     modelUrl: './models/dragon.glb',
     primaryColor: '#a86cff',
     secondaryColor: '#f6f3ff',
@@ -276,8 +272,7 @@ export const FIGHTER_PROFILES: Record<FighterId, FighterProfile> = {
   },
   gemini: {
     id: 'gemini',
-    name: 'GEMINI',
-    title: '星穹猫娘 · 四素星变',
+    name: 'Gemini',
     modelUrl: './models/gemini.glb',
     primaryColor: '#5c7cff',
     secondaryColor: '#f6f0ff',

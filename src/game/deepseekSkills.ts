@@ -9,7 +9,7 @@ import {
 } from './data/deepseekData';
 import type { SkillSlot } from './data/movesetTypes';
 import type { Fighter } from './fighter';
-import type { SkillRuntimeHost } from './bt3Skills';
+import type { SkillRuntimeHost } from './formSkills';
 
 /** 执行 DeepSeek 三阶（Flash / Pro / R）全部 15 个专属技能 */
 export function tryCastDeepSeekSkill(
@@ -22,10 +22,10 @@ export function tryCastDeepSeekSkill(
   const skill = getDeepSeekSkill(formId, slot);
   if (!skill) return false;
 
-  // Sparking 前置检查（全面去除技能 CD，只要有足够资源即可释放！）
+  // 爆气前置检查（全面去除技能 CD，只要有足够资源即可释放！）
   if (skill.sparkingRequired && !self.sparking) {
     if (host.isPlayer(self)) {
-      host.showBanner('需要 SPARKING!', '满气长按 [O] 爆气后按 ↓+O+I', '#67e7ff', 0.95);
+      host.showBanner('需要进入爆气状态', '满气长按 [O] 爆气后按 ↓+O+I', '#67e7ff', 0.95);
     }
     return false;
   }
@@ -55,7 +55,7 @@ export function tryCastDeepSeekSkill(
     return false;
   }
 
-  // 扣费（统一对齐 BT3 / Claude：非终极 Rush 起手仅扣 50%，命中进演出才扣剩余 50%；终极耗尽 Sparking 并置 Token=100）
+  // 扣费（非终极 Rush 起手仅扣 50%，命中进演出才扣剩余 50%；终极耗尽爆气并置 Token=100）
   const isTwoStageRush =
     !isUlt && (skill.id === 'flash_thousand_chain_whale_song' || skill.id === 'pro_tidal_tail_rampage');
   let rushPendingKi = 0;
@@ -91,16 +91,16 @@ export function tryCastDeepSeekSkill(
   const startupSec = skill.frames.startup / 60;
   const recoverySec = skill.frames.recovery / 60;
 
-  // 语音字幕（白米饭鲸鱼娘人格层开启时展示）
+  // 语音字幕（白米饭皮肤开启时展示）
   if (self.ricePersonaEnabled && host.showSubtitle) {
     const line = pickRiceLine(`skill.${skill.id}`);
-    if (line) host.showSubtitle('DEEPSEEK', line, pal.sonarRingPrimary, isUlt ? 2.4 : 1.7);
+    if (line) host.showSubtitle(self.profile.name, line, pal.sonarRingPrimary, isUlt ? 2.4 : 1.7);
   }
 
   const ultPrefix = self.ricePersonaEnabled && isUlt ? `${DEEPSEEK_CONFIG.ricePersona.uiSkin.ultimateBannerZh} · ` : '';
   host.showBanner(
     `${ultPrefix}${skill.nameZh}`,
-    `DEEPSEEK ${formId.toUpperCase()} · ${skill.nameEn}`,
+    `${self.profile.name} ${formId.toUpperCase()} · ${skill.nameEn}`,
     pal.auraEdge,
     isUlt ? 1.5 : 1.05
   );
@@ -204,7 +204,7 @@ export function tryCastDeepSeekSkill(
         host.effects.spawnDomeBurst(self.pos, 6.5, pal.sonarRingPrimary, 0.48);
         host.effects.spawnShockwaveRing(self.pos, '#ffffff', 0.8, 38, 0.5);
         if (self.ricePersonaEnabled && host.showSubtitle) {
-          host.showSubtitle('DEEPSEEK', pickRiceLine('sparking_instant') || '加饭！满上！', pal.sonarRingPrimary, 1.8);
+          host.showSubtitle(self.profile.name, pickRiceLine('sparking_instant') || '加饭！满上！', pal.sonarRingPrimary, 1.8);
         }
         if (self.pos.distanceTo(foe.pos) <= 5.8) {
           const push = foe.pos.clone().sub(self.pos).setY(0).normalize().multiplyScalar(18).add(new THREE.Vector3(0, 5, 0));
@@ -501,7 +501,7 @@ export function startDeepSeekTransformation(
   self.stateTimer = dur;
   self.invulnTimer = dur;
   self.vel.set(0, 0, 0);
-  // BT3 BtlAct_TransformA：变身演出期间冻结对手
+  // 变身演出期间冻结对手
   if (foe.state !== 'ko' && foe.state !== 'transform') {
     foe.freezeTimer = Math.max(foe.freezeTimer, dur);
   }
@@ -519,7 +519,7 @@ export function startDeepSeekTransformation(
   );
 
   if (!isRevert && self.ricePersonaEnabled && host.showSubtitle) {
-    host.showSubtitle('DEEPSEEK', targetForm === 'r' ? '深度思考链已闭合——准备迎接深渊。' : '潮汐重构完成，饭量也要升级了。', pal.sonarRingPrimary, 2.0);
+    host.showSubtitle(self.profile.name, targetForm === 'r' ? '深度思考链已闭合——准备迎接深渊。' : '潮汐重构完成，饭量也要升级了。', pal.sonarRingPrimary, 2.0);
   }
 
   host.schedule(isRevert ? 0.24 : 0.34, self.profile.id, () => {

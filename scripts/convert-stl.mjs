@@ -269,7 +269,7 @@ function writeGLB(outPath, name, positions, normals, colors, indices) {
 
   const vertCount = positions.length / 3;
   const gltf = {
-    asset: { version: '2.0', generator: 'sparking-ai-arena-converter' },
+    asset: { version: '2.0', generator: 'ai-arena-converter' },
     scene: 0,
     scenes: [{ name: `${name}Scene`, nodes: [0] }],
     nodes: [{ name, mesh: 0 }],

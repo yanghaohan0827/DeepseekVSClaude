@@ -82,7 +82,7 @@ export class FighterAI {
   private beliefAttack = 0.3;
   private beliefGrab = 0.08;
 
-  /** 帧率无关概率（以 60Hz 基准概率 p60 换算至当前 dt，对齐 BT3 稳定行为速率） */
+  /** 帧率无关概率（以 60Hz 基准概率 p60 换算至当前 dt，避免随帧率变化） */
   private rollFrame(p60: number, dt: number): boolean {
     if (p60 <= 0) return false;
     if (p60 >= 1) return true;
@@ -434,7 +434,7 @@ export class FighterAI {
     this.clashPickCooldown = Math.max(0, this.clashPickCooldown - dt);
     this.aiVanishCooldown = Math.max(0, this.aiVanishCooldown - dt);
 
-    // 丢失锁定：公平遵守 BT3 脱锁机制，绕障升空或短停聚气扩大气息搜索范围重锁！
+    // 丢失锁定：公平遵守脱锁机制，绕障升空或短停聚气扩大气息搜索范围重锁！
     if (!self.lockedOn && !easy) {
       if (self.blindTimer <= 0 && self.sightBlocked) {
         inp.moveUp = self.pos.y < 24 ? 0.85 : 0.2;
@@ -819,7 +819,7 @@ export class FighterAI {
       this.strafeDir = Math.random() < 0.5 ? -1 : 1;
     }
 
-    // 丢失锁定：零作弊遵守 BT3 脱锁规则，升空绕障或聚气扩窗搜敌！
+    // 丢失锁定：零作弊遵守脱锁规则，升空绕障或聚气扩窗搜敌！
     if (!self.lockedOn) {
       this.resetBlastCharge();
       this.superChargeHold = 0;
@@ -937,7 +937,7 @@ export class FighterAI {
       const eta = pDist / spd;
 
       if (!proj.isEnergyBall && !proj.isSkill && eta <= 0.15) {
-        // BT3 单次弹体感知：每颗普通气弹只判定一次弹反，保留极高水准但不做 0 帧 100% 脚本必反！
+        // 单次弹体感知：每颗普通气弹只判定一次弹反，保留极高水准但不做 0 帧 100% 脚本必反！
         this.resetBlastCharge();
         if (!proj.aiSeen) {
           proj.aiSeen = true;
@@ -1254,7 +1254,7 @@ export class FighterAI {
       return inp;
     }
 
-    // 11) 主动争夺废墟掉落物（米饭回血/Token 续航/算力块充 Sparking，不留给玩家白嫖！）
+    // 11) 主动争夺废墟掉落物（米饭回血/Token 续航/算力块用于爆气，不留给玩家白嫖！）
     if (dist > 8 || target.state === 'knockdown' || target.state === 'knockback') {
       const pk = this.findBestPickup(self, target, pickups, 28, true);
       if (pk) {
@@ -1266,7 +1266,7 @@ export class FighterAI {
       }
     }
 
-    // 12) 空蓝 / 低气保全（修复 ki 120..199 决策死角；冲 Sparking! 先校验持有 >=1 颗算力！）
+    // 12) 空蓝 / 低气保全（修复 ki 120..199 决策死角；进入爆气状态 先校验持有 >=1 颗算力！）
     const targetKi = this.getMinBlast2KiCost(self);
     const lowKi = self.ki < 120 && !self.sparking;
     if (lowKi && dist < 18) {
@@ -1373,7 +1373,7 @@ export class FighterAI {
       inp.dash = true;
       inp.hyperDash = (self.ki > 160 || self.sparking) && (dist > 14 || self.sparking);
 
-      // 对手聚气（尤其满 Token 霸体冲 Sparking!）：优先突进技/爆发冲刺绕背重击/必杀技打断，不拿轻拳硬挠！
+      // 对手聚气（尤其满 Token 霸体进入爆气状态）：优先突进技/爆发冲刺绕背重击/必杀技打断，不拿轻拳硬挠！
       if (target.state === 'charge' && dist < 38) {
         const sparkArmor = target.ki >= target.maxKi - 1 && !target.sparking;
         const punisher = this.findRushSlot(self) ?? this.findBestOffenseSlot(self, false);
@@ -1387,7 +1387,7 @@ export class FighterAI {
           return inp;
         }
       }
-      // BT3 边冲边蓄重拳：中距冲刺逼近对手龟防时直接边飞边蓄，贴脸自动碎盾破防！
+      // 边冲边蓄重拳：中距冲刺逼近对手龟防时直接边飞边蓄，贴脸自动碎盾破防！
       if (
         self.state === 'dash' &&
         dist >= 6.5 &&
@@ -1452,7 +1452,7 @@ export class FighterAI {
       }
     }
 
-    // 15) 常态高价值必杀技与 Sparking 终极奥义收割（适度提高频率增强大招观赏性！）
+    // 15) 常态高价值必杀技与爆气终极奥义收割（适度提高频率增强大招观赏性！）
     if (self.sparking && dist > 5.5 && dist < 48 && !target.isBusyLocked()) {
       const ult = this.getSkillInfo(self, 'ultimate');
       const wantUlt = self.sparkingGauge < 32 || this.rollFrame(0.048, dt);

@@ -194,7 +194,7 @@ export class HudView {
         <div class="loading-bar">
           <div class="loading-bar-fill" style="width:${Math.min(100, Math.max(0, pct))}%"></div>
         </div>
-        ${canRetry ? '<button class="bt3-primary-btn" id="btn-retry-load" style="margin-top:8px;">刷新重试</button>' : ''}
+        ${canRetry ? '<button class="arena-primary-btn" id="btn-retry-load" style="margin-top:8px;">刷新重试</button>' : ''}
       </div>
     `;
     if (canRetry) {
@@ -440,9 +440,9 @@ export class HudView {
               ${statsHtml}
               <div class="ko-quote">${wp.name}：${wp.winQuote}</div>
               <div class="ko-btns">
-                ${snap.hasKoReplay ? '<button class="bt3-ghost-btn" id="btn-replay-ko">▶ 重播 KO 慢放</button>' : ''}
-                <button class="bt3-primary-btn" id="btn-rematch">再来一局</button>
-                <button class="bt3-ghost-btn" id="btn-menu-ko">返回主菜单</button>
+                ${snap.hasKoReplay ? '<button class="arena-ghost-btn" id="btn-replay-ko">▶ 重播 KO 慢放</button>' : ''}
+                <button class="arena-primary-btn" id="btn-rematch">再来一局</button>
+                <button class="arena-ghost-btn" id="btn-menu-ko">返回主菜单</button>
               </div>
             </div>
           `;
@@ -489,7 +489,7 @@ export class HudView {
         <div class="ba-title-top">
           <div class="ba-kicker">AI BRAWL ARENA // 3D ANIME FIGHTER</div>
           <h1 class="ba-game-title">AI 大乱斗</h1>
-          <div class="ba-subtitle">🌼 太阳菊少女　🐳 小鲸鱼女仆　✨ 星轨龙姬</div>
+          <div class="ba-subtitle">${Object.values(FIGHTER_PROFILES).map(({ name }) => name).join(' · ')}</div>
         </div>
         <div class="ba-title-bottom">
           <button class="ba-cta-btn" id="btn-enter-menu">
@@ -663,7 +663,7 @@ export class HudView {
           </div>
 
           <div class="sub-footer">
-            <button class="bt3-primary-btn" id="mode-next">下一步：选择角色 ›</button>
+            <button class="arena-primary-btn" id="mode-next">下一步：选择角色 ›</button>
           </div>
         </div>
       </div>
@@ -784,7 +784,6 @@ export class HudView {
               <span class="vs-cur-tag">${isSpec ? `${tierLabel(snap.aiVsAiP1Tier)} · ${persLabel(snap.aiVsAiP1Personality)}` : '玩家主控'}</span>
             </div>
             <div class="vs-hero-name">${pProf.name}</div>
-            <div class="vs-hero-desc">${pProf.title}</div>
             <div class="vs-section-lb">切换角色</div>
             <div class="vs-char-grid">${sideRoster('p1', snap.playerId)}</div>
             <div class="vs-section-lb">形态预览</div>
@@ -804,7 +803,6 @@ export class HudView {
               <span class="vs-cur-tag">${isTrain ? '自动回血' : isSpec ? `${tierLabel(snap.aiVsAiP2Tier)} · ${persLabel(snap.aiVsAiP2Personality)}` : `${tierLabel(snap.mode === 'easy' || snap.mode === 'hard' || snap.mode === 'super_ai' ? snap.mode : 'pve')} · ${persLabel(snap.aiPersonality)}`}</span>
             </div>
             <div class="vs-hero-name">${eProf.name}</div>
-            <div class="vs-hero-desc">${eProf.title}</div>
             <div class="vs-section-lb">对手角色</div>
             <div class="vs-char-grid">${sideRoster('p2', snap.enemyId)}</div>
             <div class="vs-section-lb">形态预览</div>
@@ -919,10 +917,10 @@ export class HudView {
   /** 5) 招式图鉴页（含完整招式详情 + 连招与体术派生表） */
   private renderMovelistPage(inBattle: boolean): void {
     const tabs: Array<{ id: FighterId; label: string }> = [
-      { id: 'deepseek', label: 'DEEPSEEK（三阶）' },
-      { id: 'claude', label: 'CLAUDE（四阶）' },
-      { id: 'dragon', label: 'GPT（四阶）' },
-      { id: 'gemini', label: 'GEMINI（四阶）' },
+      { id: 'deepseek', label: FIGHTER_PROFILES.deepseek.name },
+      { id: 'claude', label: FIGHTER_PROFILES.claude.name },
+      { id: 'dragon', label: FIGHTER_PROFILES.dragon.name },
+      { id: 'gemini', label: FIGHTER_PROFILES.gemini.name },
     ];
     const kb = this.latestSnap?.keyBindings ?? DEFAULT_KEY_BINDINGS;
     const stockUnit = this.movelistChar === 'deepseek' && this.latestSnap?.ricePersonaEnabled ? '饭团' : '算力';
@@ -993,7 +991,7 @@ export class HudView {
         contentHtml = DEEPSEEK_SLOT_ORDER.map((slot) => {
           const s = df.skills[slot];
           const costText = s.isUltimate
-            ? `Sparking + ${s.cost.kiBars}格Token`
+            ? `爆气 + ${s.cost.kiBars}格Token`
             : s.cost.blastStocks > 0
               ? `${s.cost.blastStocks}${stockUnit}`
               : `${s.cost.kiBars}格Token`;
@@ -1108,7 +1106,7 @@ export class HudView {
             <div class="ml-combo-row"><kbd>移动中点按${kK}</kbd><div class="ml-cr-main"><strong>持续冲刺锁存</strong><span class="ml-cr-meta">保持摇杆/方向移动即维持冲刺（松开或防御/受击自动解除）</span></div></div>
             <div class="ml-combo-row"><kbd>${kO}+${kK}+${kJ}</kbd><div class="ml-cr-main"><strong>爆发冲刺重击</strong><span class="ml-cr-meta">耗 35 Token / 8 SP · 瞬切绕背强击飞（绕开正面防御）</span></div></div>
             <div class="ml-combo-row"><kbd>${kO}+${kK}+${kI}</kbd><div class="ml-cr-main"><strong>爆气瞬闪裂空连弹</strong><span class="ml-cr-meta">耗 45 Token / 10 SP · 瞬移斜上方侧翼连发 3 枚不可弹反强追踪气弹</span></div></div>
-            <div class="ml-combo-row"><kbd>受大招瞬间${kU}</kbd><div class="ml-cr-main"><strong>Z-VANISH 瞬闪</strong><span class="ml-cr-meta">耗 45 Token / 10 SP · 必杀/终极命中瞬间防御，瞬移至对方侧后方反击位</span></div></div>
+            <div class="ml-combo-row"><kbd>受大招瞬间${kU}</kbd><div class="ml-cr-main"><strong>受击瞬闪</strong><span class="ml-cr-meta">耗 45 Token / 10 SP · 必杀/终极命中瞬间防御，瞬移至对方侧后方反击位</span></div></div>
             <div class="ml-combo-row"><kbd>追击↑/↓/←→+${kJ}</kbd><div class="ml-cr-main"><strong>Z 瞬移追击派生</strong><span class="ml-cr-meta">↑高速抽飞撞楼 / ↓垂直下砸造坑 / ←→横绕背踢</span></div></div>
           </div>
         `;
@@ -1131,7 +1129,7 @@ export class HudView {
           .map((s) => {
             const costText =
               s.slot === 'ultimate'
-                ? 'Sparking'
+                ? '爆气'
                 : s.cost.blastStock
                   ? `${s.cost.blastStock}算力`
                   : `${Math.round((s.cost.ki ?? 0) / 100)}格Token`;
@@ -1251,7 +1249,7 @@ export class HudView {
             <div class="ml-combo-row"><kbd>移动中点按${kK}</kbd><div class="ml-cr-main"><strong>持续冲刺锁存</strong><span class="ml-cr-meta">保持摇杆/方向移动即维持冲刺（松开或防御/受击自动解除）</span></div></div>
             <div class="ml-combo-row"><kbd>${kO}+${kK}+${kJ}</kbd><div class="ml-cr-main"><strong>爆发冲刺重击</strong><span class="ml-cr-meta">耗 35 Token / 8 SP · 瞬切绕背强击飞（绕开正面防御）</span></div></div>
             <div class="ml-combo-row"><kbd>${kO}+${kK}+${kI}</kbd><div class="ml-cr-main"><strong>爆气瞬闪裂空连弹</strong><span class="ml-cr-meta">耗 45 Token / 10 SP · 瞬移斜上方侧翼连发 3 枚不可弹反强追踪气弹</span></div></div>
-            <div class="ml-combo-row"><kbd>受大招瞬间${kU}</kbd><div class="ml-cr-main"><strong>Z-VANISH 瞬闪</strong><span class="ml-cr-meta">耗 45 Token / 10 SP · 必杀/终极命中瞬间防御，瞬移至对方侧后方反击位</span></div></div>
+            <div class="ml-combo-row"><kbd>受大招瞬间${kU}</kbd><div class="ml-cr-main"><strong>受击瞬闪</strong><span class="ml-cr-meta">耗 45 Token / 10 SP · 必杀/终极命中瞬间防御，瞬移至对方侧后方反击位</span></div></div>
             <div class="ml-combo-row"><kbd>追击↑/↓/←→+${kJ}</kbd><div class="ml-cr-main"><strong>Z 瞬移追击派生</strong><span class="ml-cr-meta">↑抽飞撞楼 / ↓下砸造坑 / ←→横绕背踢</span></div></div>
           </div>
         `;
@@ -1281,7 +1279,7 @@ export class HudView {
             <span><kbd>${kO}+${kK}</kbd> 高速3D移动</span>
             <span><kbd>${kU}</kbd> 防御(拍飞/极限反弹/被抓瞬甩)</span>
             <span><kbd>${kU}+${kI}</kbd> 识破弹反</span>
-            <span><kbd>${kO}</kbd> 充Token(满进Sparking)</span>
+            <span><kbd>${kO}</kbd> 充Token(满后进入爆气)</span>
             <span><kbd>${kM}/${kN}</kbd> 升降</span>
             <span><kbd>${kP}</kbd> 变身(<kbd>↓+${kP}</kbd>降阶/长按解除)</span>
           </div>
@@ -1358,7 +1356,7 @@ export class HudView {
         <div class="setting-row">
           <div>
             <div class="st-label">战斗动态 BGM</div>
-            <div class="st-desc">常态合成器燃曲，任意角色 Sparking! 自动切换加速高潮轨</div>
+            <div class="st-desc">任意角色爆气时，背景音乐自动切换到加速曲目</div>
           </div>
           <button class="toggle-btn ${snap.audioSettings.bgmEnabled ? 'on' : ''}" id="set-bgm">${snap.audioSettings.bgmEnabled ? '开启' : '关闭'}</button>
         </div>
@@ -1379,7 +1377,7 @@ export class HudView {
 
         <div class="setting-row">
           <div>
-            <div class="st-label">🍚 白米饭鲸鱼娘皮肤（DeepSeek）</div>
+            <div class="st-label">🍚 白米饭皮肤（DeepSeek）</div>
             <div class="st-desc">独立白米饭碗挂件、饭团算力图标、干饭弹字与语音字幕（不影响战斗数值）</div>
           </div>
           <button class="toggle-btn ${snap.ricePersonaEnabled ? 'on' : ''}" id="set-rice">${snap.ricePersonaEnabled ? '开启' : '关闭'}</button>
@@ -1736,7 +1734,7 @@ export class HudView {
           <span class="fighter-name" id="${prefix}-name" style="color:${prof.accentColor}">${prof.name}</span>
           <span class="fighter-badge">${badgeText}</span>
           <span class="form-pill" id="${prefix}-form" style="display:none;"></span>
-          <span class="sparking-pill ${prof.id}" id="${prefix}-spark" style="display:none;">SPARKING!</span>
+          <span class="sparking-pill ${prof.id}" id="${prefix}-spark" style="display:none;">爆气！</span>
         </div>
         <div class="hp-shell">
           <div class="hp-trail" id="${prefix}-hp-trail" style="width:100%"></div>
@@ -1881,13 +1879,13 @@ export class HudView {
         <div class="sub-panel narrow">
           <div class="sub-header"><h2>战斗暂停</h2></div>
           <div class="pause-menu">
-            <button class="bt3-primary-btn" id="pz-resume">继续战斗</button>
-            <button class="bt3-ghost-btn" id="pz-movelist">查看招式图鉴</button>
-            <button class="bt3-ghost-btn" id="pz-touch">自定义按键位置</button>
-            <button class="bt3-ghost-btn" id="pz-mute">${snap.muted ? '取消静音' : '静音音效'}</button>
-            <button class="bt3-ghost-btn" id="pz-rice">${snap.ricePersonaEnabled ? '关闭白米饭皮肤' : '开启白米饭皮肤'}</button>
-            <button class="bt3-ghost-btn" id="pz-restart">重新开始本局</button>
-            <button class="bt3-ghost-btn danger" id="pz-menu">返回主菜单</button>
+            <button class="arena-primary-btn" id="pz-resume">继续战斗</button>
+            <button class="arena-ghost-btn" id="pz-movelist">查看招式图鉴</button>
+            <button class="arena-ghost-btn" id="pz-touch">自定义按键位置</button>
+            <button class="arena-ghost-btn" id="pz-mute">${snap.muted ? '取消静音' : '静音音效'}</button>
+            <button class="arena-ghost-btn" id="pz-rice">${snap.ricePersonaEnabled ? '关闭白米饭皮肤' : '开启白米饭皮肤'}</button>
+            <button class="arena-ghost-btn" id="pz-restart">重新开始本局</button>
+            <button class="arena-ghost-btn danger" id="pz-menu">返回主菜单</button>
           </div>
         </div>
       </div>
@@ -1937,7 +1935,7 @@ export class HudView {
     const cs = this.comboAnimState[id] ?? (this.comboAnimState[id] = { lastCombo: 0, dispDmg: 0, targetDmg: 0 });
     if (st.combo >= 2) {
       el.style.display = 'flex';
-      // 每次新增命中重触发 comboBounce 弹跳动画（对齐 BT3 hud_combo.c）
+      // 每次新增命中重触发 comboBounce 弹跳动画
       if (st.combo !== cs.lastCombo) {
         cs.lastCombo = st.combo;
         el.style.animation = 'none';
@@ -1970,7 +1968,7 @@ export class HudView {
     if (fill) fill.style.width = `${hpPct}%`;
     if (trail) trail.style.width = `${trailPct}%`;
     if (num) num.textContent = String(st.hp);
-    // 重击受创时给血条容器触发短促微颤（对齐 BT3 HudGauge_ShakeHp）
+    // 重击受创时给血条容器触发短促微颤
     if (st.hp + 28 < this.lastHpByPrefix[prefix]) {
       const bar = fill?.parentElement;
       if (bar) {
@@ -2003,7 +2001,7 @@ export class HudView {
     const spark = this.root.querySelector(`#${prefix}-spark`) as HTMLElement | null;
     if (spark) {
       spark.style.display = st.sparking ? 'inline-block' : 'none';
-      spark.textContent = st.id === 'deepseek' && riceEnabled ? '干饭魂!' : 'SPARKING!';
+      spark.textContent = st.id === 'deepseek' && riceEnabled ? '干饭魂!' : '爆气！';
     }
 
     for (let i = 0; i < 5; i++) {

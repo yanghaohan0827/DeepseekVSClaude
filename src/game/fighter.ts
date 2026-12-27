@@ -72,7 +72,7 @@ export interface ActiveRushChase {
   vanishChaseAfter: boolean;
   isSonnetUlt: boolean;
   isOpusHammer: boolean;
-  pendingKiCost?: number; // BT3 两段式扣气：命中进演出时才扣另一半！
+  pendingKiCost?: number; // 两段式扣气：命中进演出时才扣另一半！
   pendingSparkCost?: number;
 }
 
@@ -122,9 +122,9 @@ export class Fighter {
   public damageAccumForStock = 0;
   public sparking = false;
   public sparkingGauge = 0; // 0..100
-  public sparkingChargeHold = 0; // 满气按住 L 1.0s 进入 Sparking!
+  public sparkingChargeHold = 0; // 满气按住 L 1.0s 进入爆气状态
 
-  // 多形态系统（CLAUDE 四阶 / DEEPSEEK 三阶，Silveria 为 null）
+  // 角色形态状态
   public formId: AnyFormId | null = null;
   // HUD 沿用原字段，两位四阶角色共享剩余时间。Astra 每次变身另有总续时额度。
   public fableTimer = 0;
@@ -230,12 +230,12 @@ export class Fighter {
   public vanishChaseFreeFirst = false;
   public zCounterWindow = 0;
   public zCounterChain = 0;
-  public guardPerfectTimer = 0; // 按下防御瞬间极限反弹窗口（对齐 BT3，误按进冷却）
+  public guardPerfectTimer = 0; // 按下防御瞬间极限反弹窗口（误按进入冷却）
   public guardPerfectLockTimer = 0; // 误按防连按惩罚冷却
   public guardDeflectTimer = 0; // 按住防御左右摇杆拍飞窗口（380ms）
   public guardDeflectCooldown = 0;
   public guardLastStrafeSign = 0;
-  // BT3 独立冻帧、确定性受击横颤、同反应连吃保护、气竭硬直 (0xBE / 0xEA)
+  // 独立冻帧、确定性受击横颤、同反应连吃保护、气竭硬直
   public freezeTimer = 0;
   public freezeDelay = 0;
   public shakeTimer = 0;
@@ -245,16 +245,16 @@ export class Fighter {
   public kiRecoverGoal = 110;
   public lightCharging = false; // 长按 J 蓄力中（期间拥有霸体！）
   public lightChargeTime = 0;
-  public dashSmashCharging = false; // BT3 BtlAct_DashSmashHandler：边高速追踪冲刺边蓄重拳！
+  public dashSmashCharging = false; // 边高速追踪冲刺边蓄重拳！
   public dashSmashChargeTime = 0;
-  public dashTurnMul = 1.0; // BT3 0xF：急转弯速度倍率 1.0..1.5
+  public dashTurnMul = 1.0; // 急转弯速度倍率 1.0..1.5
   public dashLastMoveDir = new THREE.Vector3();
-  public vanishStepTimer = 0; // BT3 0x20..0x23：7帧无敌残影闪侧（继承对手速度跟移）
-  public dashLungeTimer = 0; // BT3 0x84：满蓄重击爆发扑脸突进期
+  public vanishStepTimer = 0; // 7帧无敌残影闪侧（继承对手速度跟移）
+  public dashLungeTimer = 0; // 满蓄重击爆发扑脸突进期
   public isHyperDashing = false; // 当前是否处于 O+K 超高速爆冲状态（供爆发冲刺重击判定）
   public isBurstSmash = false; // 当前重击是否为爆发冲刺绕背重击
   public sparkChargeRingTimer = 0;
-  // BT3 锁定与脱锁搜索状态（flag 5 / flag 0xBA / searchAngle / searchRange）
+  // 锁定与脱锁搜索状态
   public lockedOn = true;
   public sightBlocked = false;
   public sightBlockedTimer = 0;
@@ -1001,7 +1001,7 @@ export class Fighter {
     return true;
   }
 
-  /** BT3 连段补正（btl_char_member.c）：1~4 击不衰减，第 5 击起每击平滑 -3%，下限 50%；移除技能起手 0.85 惩罚 */
+  /** 连段补正：1~4 击不衰减，第 5 击起每击平滑 -3%，下限 50%；移除技能起手 0.85 惩罚 */
   public getProration(_isSkill = false): number {
     const extraHits = this.comboCount - 4;
     if (extraHits <= 0) return 1.0;
@@ -1011,7 +1011,7 @@ export class Fighter {
   public registerHitDealt(dmg: number, source: 'melee' | 'blast' | 'skill' = 'melee'): void {
     this.comboCount += 1;
     this.comboDamage += Math.round(dmg);
-    // BT3 动态连击保持计时器：1.2s ~ 3.0s
+    // 动态连击保持计时器：1.2s ~ 3.0s
     this.comboDisplayTimer = Math.min(3.0, Math.max(1.2, 1.0 + this.comboDamage * 0.0025));
 
     if ((this.isGpt || this.isGemini) && source === 'melee' && dmg > 0 && ++this.resonanceHits === 3) {
@@ -1058,7 +1058,7 @@ export class Fighter {
     if (this.state === 'super_charge' && (isKiBlast || !isHeavyOrSkill)) return true;
     // 长按 J 蓄力重击 / 边冲边蓄重拳期间：普通攻击不能轻易打断（霸体）！
     if ((this.lightCharging || this.dashSmashCharging) && !isHeavyOrSkill) return true;
-    // 满 Token 继续按住聚气冲入 Sparking! 期间自带霸体（重击/必杀/扑抓仍可打断！）
+    // 满 Token 继续按住聚气进入爆气状态，期间自带霸体（重击/必杀/扑抓仍可打断！）
     if (this.state === 'charge' && this.ki >= this.maxKi - 1 && !this.sparking && !isHeavyOrSkill) return true;
     if (this.sparking && !isHeavyOrSkill) return true;
     return false;
@@ -1086,7 +1086,7 @@ export class Fighter {
       return { dealt: 0, guarded: false, guardBroken: false, emptyKiDevolved: false, isBackHit: false, kiExhaustedTriggered: false };
     }
 
-    // BT3 BtlHit_IsFromBehind：攻击者朝向与受击者朝向夹角 < 90° => 背面命中（近战/气弹/光束全部生效，直接破防 +20% 伤！）
+    // 攻击者朝向与受击者朝向夹角 < 90° => 背面命中（近战/气弹/光束全部生效，直接破防 +20% 伤！）
     let isBackHit = false;
     if (opts?.attackerYaw !== undefined) {
       let diff = this.yaw - opts.attackerYaw;
@@ -1113,7 +1113,7 @@ export class Fighter {
     const chipRatio = opts?.chipRatio ?? 0.25;
     let kiExhaustedTriggered = false;
 
-    // BT3 BtlHit_ApplyGuard result 5：防御挡招支付 Token；若 Token 归零立即进气竭喘息态 (0xBE -> 0xEA)！
+    // 防御挡招支付 Token；若 Token 归零立即进气竭喘息态！
     if (guarded && !this.sparking) {
       const cost = opts?.guardKiCost ?? (opts?.isHeavyOrSkill ? 14 : 6);
       this.addKi(-cost);
@@ -1139,7 +1139,7 @@ export class Fighter {
       return { dealt: finalDmg, guarded: false, guardBroken: true, emptyKiDevolved: false, isBackHit, kiExhaustedTriggered };
     }
 
-    // BT3 flags = 0xC：防御削血绝不致死（最低保底 1 HP）！
+    // 防御削血绝不致死（最低保底 1 HP）！
     const rawFinal = guarded ? dmg * mult * chipRatio : dmg * mult;
     const finalDmg = guarded ? Math.min(Math.max(0, this.hp - 1), rawFinal) : rawFinal;
     this.hp = Math.max(guarded ? 1 : 0, this.hp - finalDmg);
@@ -1184,7 +1184,7 @@ export class Fighter {
         this.state === 'transform' ||
         this.state === 'rush_cinematic';
       if (!armored) {
-        // BT3 同反应连吃保护 & 不可覆盖吹飞/眩晕保护
+        // 同反应连吃保护 & 不可覆盖吹飞/眩晕保护
         const isLockedReact = this.state === 'knockback' || this.state === 'gut_stun';
         const reactKey = opts?.reactKey ?? (opts?.gutStun ? 'gut' : opts?.isHeavyOrSkill ? 'heavy' : 'light');
         if (!knockVel && !opts?.isSkill && this.state === 'hitstun' && this.lastReactKey === reactKey) {
@@ -1301,13 +1301,13 @@ export class Fighter {
       if (mode === 'revert' || mode === 'revert_all') {
         return { ok: tier > 0, target: tier ? GPT_ORDER[mode === 'revert' ? tier - 1 : 0] : null, cost: 0 };
       }
-      // GPT 始终逐阶升格，双击变身也只前进一步。
+      // ChatGPT 始终逐阶升格，双击变身也只前进一步。
       const target = GPT_ORDER[tier + 1] ?? null;
       if (!target) return { ok: false, target, cost: 0, reason: '已达 Astra' };
       const cost = 2;
       if (this.transformCooldown > 0) return { ok: false, target, cost, reason: '变身冷却中' };
       if (target === 'astra' && !this.fourthTierUnlocked) {
-        return { ok: false, target, cost, reason: '需 HP≤50% 或 Sparking' };
+        return { ok: false, target, cost, reason: '需 HP≤50% 或处于爆气状态' };
       }
       if (this.blastStock < cost) return { ok: false, target, cost, reason: '需要 2 算力' };
       return { ok: true, target, cost };
@@ -1322,7 +1322,7 @@ export class Fighter {
       const cost = 2;
       if (this.transformCooldown > 0) return { ok: false, target, cost, reason: '变身冷却中' };
       if (target === 'carbon' && !this.fourthTierUnlocked) {
-        return { ok: false, target, cost, reason: '需 HP≤50% 或 Sparking' };
+        return { ok: false, target, cost, reason: '需 HP≤50% 或处于爆气状态' };
       }
       if (this.blastStock < cost) return { ok: false, target, cost, reason: '需要 2 算力' };
       return { ok: true, target, cost };
@@ -1356,7 +1356,7 @@ export class Fighter {
     if (idx >= FORM_ORDER.length - 1) return { ok: false, target: null, cost: 0, reason: '已达终极形态（↓+L 降阶 / 长按 L 解除）' };
     const nextForm = FORM_ORDER[idx + 1];
     if (nextForm === 'fable' && !fableUnlocked) {
-      return { ok: false, target: nextForm, cost: 2, reason: '需 HP≤50% 或 Sparking' };
+      return { ok: false, target: nextForm, cost: 2, reason: '需 HP≤50% 或处于爆气状态' };
     }
     if (this.blastStock < 2) {
       return { ok: false, target: nextForm, cost: 2, reason: `需要 2 ${this.tokenUnit}` };
@@ -1486,7 +1486,7 @@ export class Fighter {
       }
     }
 
-    // 血条滞后尾迹（对齐 BT3 分段加速：缺口越大掉得越快！）
+    // 血条滞后尾迹（分段加速：缺口越大掉得越快！）
     if (this.hpTrail > this.hp) {
       const gap = this.hpTrail - this.hp;
       const drainSpeed = gap > 220 ? 480 : gap > 110 ? 340 : 210;
@@ -1533,7 +1533,7 @@ export class Fighter {
       }
     }
 
-    // Sparking 爆气衰减（对齐 BT3 flag 0xBB：必杀/乱舞/变身/对波演出期间暂停衰减！）
+    // 爆气衰减（必杀/乱舞/变身/对波演出期间暂停衰减！）
     const pauseSparkDrain =
       this.state === 'super_charge' ||
       this.state === 'super_fire' ||
@@ -1671,7 +1671,7 @@ export class Fighter {
     root.rotation.y = this.yaw;
 
     // 目标气焰强度：变身形态不再常驻厚重气焰（背后 AI 标志光盘已足够！）
-    // 平时仅随气力比例极轻柔泛光；仅 Sparking / 主动聚气 / 开大 / 变身瞬间显现明显火焰！
+    // 平时仅随气力比例极轻柔泛光；仅 爆气 / 主动聚气 / 开大 / 变身瞬间显现明显火焰！
     const kiRatio = this.ki / this.maxKi;
     let targetAura = kiRatio * 0.34;
     if (this.sparking) targetAura = Math.max(targetAura, 0.94);
@@ -1801,7 +1801,7 @@ export class Fighter {
         case 'gut_stun':
         case 'guard_broken':
         case 'ki_exhausted': {
-          // BT3 确定性正交横摆受击震颤（奇偶步交替，绝不无规律抖碎！）
+          // 确定性正交横摆受击震颤（奇偶步交替，绝不无规律抖碎！）
           if (this.shakeTimer > 0) {
             const odd = (Math.floor(this.shakeTimer * 48) & 1) ? 1 : -1;
             ox = odd * 0.085;

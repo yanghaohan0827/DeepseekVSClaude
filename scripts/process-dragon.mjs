@@ -570,7 +570,7 @@ function buildDragonAnimations(skel) {
     TailTip: [0, Math.sin(p - 1.4) * tailAmp * 1.65, 0],
   });
 
-  // 1) idle — 优雅龙姬战斗护架 + 双翼轻缓呼吸 + 龙尾轻摆
+  // 1) idle — 战斗护架 + 双翼轻缓呼吸 + 龙尾轻摆
   {
     const frames = [];
     const N = 9, dur = 1.6;
@@ -1107,7 +1107,7 @@ function buildDragonAnimations(skel) {
     },
   ]);
 
-  // 19) win — 圣龙姬欢快振翅跳跃 + 挥手 + 龙尾飞扬！
+  // 19) win — 振翅跳跃 + 挥手 + 龙尾飞扬！
   {
     const frames = [];
     const N = 9, dur = 1.6;
@@ -1237,7 +1237,7 @@ function writeTexturedSkinnedGLB(targetPath, name, geo, skinData, skel, clips, s
   const bin = Buffer.concat(chunks, binLength);
 
   const gltf = {
-    asset: { version: '2.0', generator: 'sparking-ai-arena-dragon-rigger' },
+    asset: { version: '2.0', generator: 'ai-arena-dragon-rigger' },
     scene: 0,
     scenes: [{ name: `${name}Scene`, nodes: [meshNodeIdx, 1] }],
     nodes,
@@ -1332,7 +1332,7 @@ async function main() {
   const skinData = computeDragonSkinWeights(geo.positions, geo.indices, skel);
   const clips = buildDragonAnimations(skel);
 
-  const byteSize = writeTexturedSkinnedGLB(outPath, 'Silveria', geo, skinData, skel, clips, src);
+  const byteSize = writeTexturedSkinnedGLB(outPath, 'ChatGPT', geo, skinData, skel, clips, src);
   console.log(`\nOutput: ${path.relative(rootDir, outPath)} (${(byteSize / 1024 / 1024).toFixed(2)} MB)`);
   console.log(`Bones: ${skel.joints.length}, Animations: ${clips.length} (${clips.map((c) => c.name).join(', ')})`);
   console.log('Bone vertex coverage (>10% weight):');

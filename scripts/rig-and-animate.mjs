@@ -462,7 +462,7 @@ function computeSkinWeights(positions, indices, skel) {
 }
 
 /**
- * 构建全套《龙珠 Z：电光火石 3》风格关键帧骨骼动画！
+ * 构建格斗动作的关键帧骨骼动画。
  *
  * 右手定则速查（角色正面朝 +Z，头顶 +Y，左侧 +X）：
  * - rx > 0：前倾/弯腰/低头；手臂/腿从 -Y 往后摆
@@ -551,7 +551,7 @@ function buildAnimations(skel) {
           Head: [-0.08 - b * 0.04, -0.1, 0],
           HairBack: [0.14 + Math.sin(p - 0.6) * 0.1, 0, 0],
           Skirt: [0.08 + b * 0.05, 0, 0],
-          // 经典龙珠格斗护架：双拳微抬护身！
+          // 格斗护架：双拳微抬护身！
           UpperArmL: [-0.55 - b * 0.05, 0.2, 0.22],
           ForeArmL: [-0.85, 0, -0.25],
           HandL: [-0.15, 0, 0],
@@ -871,7 +871,7 @@ function buildAnimations(skel) {
     },
   ]);
 
-  // 10) super_charge — 经典龟派气功式侧身腰际聚能（0.65s 循环）
+  // 10) super_charge — 侧身腰际聚能（0.65s 循环）
   {
     const frames = [];
     const N = 7;
@@ -941,7 +941,7 @@ function buildAnimations(skel) {
         rot: {
           Hips: [-0.14, 0, 0], Spine: [-0.12, 0, 0], Chest: [-0.16, 0, 0], Head: [-0.28, 0, 0],
           HairBack: [0.65 + v * 0.16, 0, 0], Skirt: [0.45 + v * 0.14, 0, 0],
-          // 双臂高举向天聚起元气弹/星芒核！
+          // 双臂高举向天聚起星芒核！
           UpperArmL: [-2.68 + v * 0.06, 0, 0.38], ForeArmL: [-0.2, 0, 0], HandL: [-0.35, 0, 0],
           UpperArmR: [-2.68 - v * 0.06, 0, -0.38], ForeArmR: [-0.2, 0, 0], HandR: [-0.35, 0, 0],
           UpLegL: [-0.22, 0, 0.18], LegL: [0.42, 0, 0], UpLegR: [-0.22, 0, -0.18], LegR: [0.42, 0, 0],
@@ -1320,7 +1320,7 @@ function writeSkinnedGLB(outPath, name, geo, skinData, skel, clips) {
   const bin = Buffer.concat(chunks, binLength);
 
   const gltf = {
-    asset: { version: '2.0', generator: 'sparking-ai-arena-auto-rigger' },
+    asset: { version: '2.0', generator: 'ai-arena-auto-rigger' },
     scene: 0,
     scenes: [{ name: `${name}Scene`, nodes: [meshNodeIdx, 1] }],
     nodes,

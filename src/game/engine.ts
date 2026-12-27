@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { FighterAI } from './ai';
 import { buildArena, type ArenaHandles } from './arena';
 import { SoundEngine } from './audio';
-import { startTransformation, tryCastFormSkill, type SkillRuntimeHost } from './bt3Skills';
+import { startTransformation, tryCastFormSkill, type SkillRuntimeHost } from './formSkills';
 import { startDeepSeekTransformation, tryCastDeepSeekSkill } from './deepseekSkills';
 import CLAUDE_MOVESET from './data/claudeMoveset';
 import { DEEPSEEK_CONFIG, pickRiceLine } from './data/deepseekData';
@@ -156,7 +156,7 @@ export class SparkingEngine {
   private roundTimer = 180;
   private winner: FighterId | null = null;
 
-  // 打击感系统（4 槽并发 dt 驱动震屏队列 + BT3 分层停帧/受击微震/FOV Punch）
+  // 打击感系统（4 槽并发 dt 驱动震屏队列 + 分层停帧/受击微震/FOV Punch）
   private hitstop = 0;
   private hitstopVictim: Fighter | null = null;
   private hitstopVibrateAmp = 0;
@@ -211,7 +211,7 @@ export class SparkingEngine {
   private bannerKey = 0;
   private bannerTimer = 0;
 
-  // 白米饭鲸鱼娘人格层 & 语音字幕 & 干饭弹字 & 手机端设置
+  // 白米饭皮肤 & 语音字幕 & 干饭弹字 & 手机端设置
   private ricePersonaEnabled = DEEPSEEK_CONFIG.ricePersona.enabledByDefault;
   private mobileControlsMode: MobileControlsMode = 'auto';
   private subtitleText = '';
@@ -291,7 +291,7 @@ export class SparkingEngine {
   private playerBeam: ActiveBeam | null = null;
   private enemyBeam: ActiveBeam | null = null;
 
-  // BT3 组合输入状态
+  // 组合输入状态
   private keys = new Set<string>();
   private lightDownAt = 0;
   private lightChargeFired = false;
@@ -426,7 +426,7 @@ export class SparkingEngine {
     const deepseek = new Fighter(FIGHTER_PROFILES.deepseek, deepseekRig);
 
     this.scene.add(claude.rig.root, deepseek.rig.root);
-    // 先用 claude/deepseek 占位，Silveria 与 Gemini 在进入首页后后台静默懒加载！
+    // 先用 claude/deepseek 占位，ChatGPT 与 Gemini 在进入首页后后台静默懒加载！
     this.fighters = { claude, deepseek, dragon: claude, gemini: claude };
 
     this.positionForMenu();
@@ -505,7 +505,7 @@ export class SparkingEngine {
     if (this.pendingDragonPick !== slot) return;
     this.pendingDragonPick = null;
     if (!this.dragonReady) {
-      this.showBanner('GPT 加载失败', '请重新选择角色', '#be8aff', 2);
+      this.showBanner(`${FIGHTER_PROFILES.dragon.name} 加载失败`, '请重新选择角色', '#be8aff', 2);
       return;
     }
     if (slot === 'p1') this.selectPlayer('dragon');
@@ -520,7 +520,7 @@ export class SparkingEngine {
     if (this.pendingGeminiPick !== slot) return;
     this.pendingGeminiPick = null;
     if (!this.geminiReady) {
-      this.showBanner('GEMINI 加载失败', '请重新选择角色', '#7b6dff', 2);
+      this.showBanner(`${FIGHTER_PROFILES.gemini.name} 加载失败`, '请重新选择角色', '#7b6dff', 2);
       return;
     }
     if (slot === 'p1') this.selectPlayer('gemini');
@@ -1076,7 +1076,7 @@ export class SparkingEngine {
       const p = this.player;
       const inChase = p.vanishChaseWindow > 0 && p.vanishChaseDelay <= 0;
       const inCombo = p.state === 'attack';
-      // 冲刺/爆冲不再强制秒出，先走长按/点按分流：点按(<165ms)出 Dash_J / Burst Smash，长按(≥150ms)进 BT3 边冲边蓄重拳！
+      // 冲刺/爆冲不再强制秒出，先走长按/点按分流：点按(<165ms)出 Dash_J / Burst Smash，长按(≥150ms)边冲刺边蓄重拳！
       if (inChase || inCombo) {
         this.queued.attack = true;
         this.lightImmediateAttack = true;
@@ -1275,7 +1275,7 @@ export class SparkingEngine {
     if ((p.isDeepSeek || e.isDeepSeek) && this.ricePersonaEnabled) {
       const ds = p.isDeepSeek ? p : e;
       ds.riceBowlShowTimer = 1.45;
-      this.showSubtitle('DEEPSEEK', pickRiceLine('intro') || '开饭了，鱼片。先干饭，再干活。', '#67e7ff', 2.0);
+      this.showSubtitle(FIGHTER_PROFILES.deepseek.name, pickRiceLine('intro') || '开饭了，鱼片。先干饭，再干活。', '#67e7ff', 2.0);
     }
 
     this.phase = 'intro';
@@ -1742,7 +1742,7 @@ export class SparkingEngine {
   }
 
   private registerClashMash(): void {
-    // 前 0.35s 开场特写期不吃连打（对齐 BT3 btl_clash.c）
+    // 前 0.35s 开场特写期不吃连打
     if (this.clashElapsed < 0.35) return;
     this.clashMashCount += 1;
     const eff = this.clashPlayerMashEff;
@@ -1750,7 +1750,7 @@ export class SparkingEngine {
     const eTierMul = 1 + this.enemy.getFormTier() * 0.22;
     const formAdv = THREE.MathUtils.clamp(pTierMul / eTierMul, 0.65, 1.65);
     const pow = this.clashPlayerPower / Math.max(0.5, this.clashEnemyPower);
-    // BT3 非线性阻尼位移：接近极端时越难一秒推死
+    // 非线性阻尼位移：接近极端时越难一秒推死
     const lead = (this.clashProgress - 0.5) * 2;
     const damp = Math.max(0.35, 1 - Math.abs(lead) * 0.55);
     this.clashProgress = Math.min(0.98, this.clashProgress + 0.056 * eff * pow * formAdv * damp);
@@ -1947,7 +1947,7 @@ export class SparkingEngine {
       // 双方防穿模分离 & 对拼冷却
       this.clashCooldown = Math.max(0, this.clashCooldown - dt);
       this.resolveBodySeparation(p, e);
-      // 双方同时爆气冲刺 / O+K 超高速冲刺 / 肉身突进技能正面相撞 => 触发 BT3 高速连打！
+      // 双方同时爆气冲刺 / O+K 超高速冲刺 / 肉身突进技能正面相撞 => 触发高速连打！
       if (this.checkRushClash(p, e)) {
         return;
       }
@@ -2151,7 +2151,7 @@ export class SparkingEngine {
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
       this.showBanner('因果回响!', '你的出招已被提前算出！', '#b994ff', 1.15);
       if (defender.ricePersonaEnabled) {
-        this.showSubtitle('DEEPSEEK', DEEPSEEK_CONFIG.ricePersona.uiSkin.counterPopupZh, '#b994ff', 1.6);
+        this.showSubtitle(FIGHTER_PROFILES.deepseek.name, DEEPSEEK_CONFIG.ricePersona.uiSkin.counterPopupZh, '#b994ff', 1.6);
       }
       return true;
     }
@@ -2274,7 +2274,7 @@ export class SparkingEngine {
       return true;
     }
 
-    // 5.5) BT3 原型 Z-VANISH：被大招/必杀技/突进乱舞/光束/能量球击中的一瞬间精准按防御 U（200ms 窗口）
+    // 5.5) 受击瞬闪：被大招/必杀技/突进乱舞/光束/能量球击中的一瞬间精准按防御 U（200ms 窗口）
     //      直接快速消失并瞬移至攻击者侧后方攻击范围附近！
     const isSuperHit =
       isUltimate ||
@@ -2341,12 +2341,12 @@ export class SparkingEngine {
       this.sound.stopCharge();
     }
 
-    // 时停冻结或 BT3 逐角色独立冻帧（变身冻对手 / 防反独立帧差）
+    // 时停冻结或逐角色独立冻帧（变身冻对手 / 防反独立帧差）
     if (self.state === 'time_stopped' || (self.freezeTimer > 0 && self.freezeDelay <= 0)) {
       return;
     }
 
-    // 按下防御键 U 瞬间开启严格 130ms 极限反弹窗（BT3 防连按惩罚：误按进入 360ms 锁死冷却！）
+    // 按下防御键 U 瞬间开启严格 130ms 极限反弹窗（防连按惩罚：误按进入 360ms 锁死冷却！）
     if (inp.guardPressed && self.state !== 'ko' && self.state !== 'clash') {
       if (self.guardPerfectLockTimer <= 0) {
         self.guardPerfectTimer = 0.13;
@@ -2404,7 +2404,7 @@ export class SparkingEngine {
       return;
     }
 
-    // Z-Counter 瞬移反击（BT3 收紧窗口与气耗：仅在受击硬直刚发生/前半段或 Z 窗有效，耗 45 Token！）
+    // Z-Counter 瞬移反击（仅在受击硬直刚发生/前半段或 Z 窗有效，耗 45 Token！）
     if (
       inp.guardPressed &&
       (self.zCounterWindow > 0 || (self.state === 'hitstun' && self.stateTimer >= 0.14) || (self.state === 'knockback' && self.stateTimer >= 0.42)) &&
@@ -2510,7 +2510,7 @@ export class SparkingEngine {
       } else if (self.stateTimer <= 0 && self.state !== 'ki_exhausted') {
         self.state = 'idle';
       }
-      // BT3 倒地 4 向翻滚受身（0xE2~0xE5）：倒地中按方向+按键立即带无敌翻滚起身躲压制！
+      // 倒地 4 向翻滚受身：倒地中按方向+按键立即带无敌翻滚起身躲压制！
       if (
         self.state === 'knockdown' &&
         (Math.abs(inp.moveForward) > 0.25 || Math.abs(inp.moveRight) > 0.25) &&
@@ -2528,7 +2528,7 @@ export class SparkingEngine {
         this.sound.playVanish();
         this.effects.spawnAfterimage(self.rig.ghostGeometry, self.pos, self.yaw, colors.outer, 0.2);
       }
-      // BT3 气竭喘息硬直 (0xEA)：连打按键 ×4 加速回气解锁！
+      // 气竭喘息硬直：连打按键 ×4 加速回气解锁！
       if (
         self.state === 'ki_exhausted' &&
         (inp.attackPressed || inp.blastPressed || inp.guardPressed || inp.dashPressed)
@@ -2536,7 +2536,7 @@ export class SparkingEngine {
         self.addKi(28);
         self.stateTimer = Math.max(0, self.stateTimer - 0.12);
       }
-      // BT3 受击/倒地/破防/腹击狂按加速挣脱（每次按键缩短 0.08s ≈ 3~5 帧！）
+      // 受击/倒地/破防/腹击狂按加速挣脱（每次按键缩短 0.08s ≈ 3~5 帧！）
       if (
         (self.state === 'hitstun' || self.state === 'gut_stun' || self.state === 'knockdown' || self.state === 'guard_broken') &&
         (inp.attackPressed || inp.blastPressed || inp.guardPressed || inp.dashPressed)
@@ -2552,7 +2552,7 @@ export class SparkingEngine {
       return;
     }
 
-    // BT3 BtlAct_VanishStepHandler（0x20..0x23）：7帧全无敌残影闪侧，继承对手速度跟移！
+    // 7帧全无敌残影闪侧，继承对手速度跟移！
     if (self.vanishStepTimer > 0) {
       self.invulnTimer = Math.max(self.invulnTimer, 0.06);
       self.pos.addScaledVector(foe.vel, dt * 0.55);
@@ -2658,7 +2658,7 @@ export class SparkingEngine {
         }
       }
 
-      // BT3 连段中耗气残影闪侧（U + 左右/后方向）：7 帧无敌贴侧并继承对手速度跟移，无缝续连！
+      // 连段中耗气残影闪侧（U + 左右/后方向）：7 帧无敌贴侧并继承对手速度跟移，无缝续连！
       if (
         (self.attackHasHit || self.stateTimer < 0.2) &&
         inp.guardPressed &&
@@ -2726,7 +2726,7 @@ export class SparkingEngine {
         return;
       }
 
-      // 续接下一段 J（命中确认放宽取消窗 0.18s，挥空收紧 0.10s；Sparking 允许突破 5 段延至 8 段！）
+      // 续接下一段 J（命中确认放宽取消窗 0.18s，挥空收紧 0.10s；爆气时允许突破 5 段延至 8 段！）
       const maxStr = self.sparking ? 8 : 5;
       const hitInString = self.comboStep > 0 && self.comboStep % maxStr === 0;
       const cancelWin = self.attackHasHit ? 0.18 : 0.1;
@@ -2755,7 +2755,7 @@ export class SparkingEngine {
           this.resolveHeavyHit(self, foe);
         }
       }
-      // 重击命中后同样支持耗气冲刺取消（Dash Cancel）与直接取消进必杀技（BT3 QueueComboFinish）！
+      // 重击命中后同样支持耗气冲刺取消（Dash Cancel）与直接取消进必杀技！
       if (self.attackHasHit && inp.skillSlotPressed) {
         if (!self.isDeepSeek && tryCastFormSkill(self, foe, inp.skillSlotPressed, this.createSkillHost())) return;
         if (self.isDeepSeek && tryCastDeepSeekSkill(self, foe, inp.skillSlotPressed, this.createSkillHost())) return;
@@ -2795,7 +2795,7 @@ export class SparkingEngine {
       if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 16);
       self.state = 'dash';
 
-      // 耗气（非 Sparking）
+      // 耗气（非爆气状态）
       if (!self.sparking) {
         self.addKi(-(self.isHyperDashing ? 16 : 7) * dt);
       }
@@ -2923,7 +2923,7 @@ export class SparkingEngine {
       return;
     }
 
-    // 4) 冲刺攻击四段体系（全面对齐 BT3 BtlAct_DashSmashHandler）：
+    // 4) 冲刺攻击四段体系：
     //    - O+K 超高速爆冲中按 I：爆气瞬闪裂空连弹
     //    - 冲刺/爆冲中长按 J (≥150ms)：不断冲刺！进入「边飞边蓄重拳 dashSmashCharging」，靠近自动轰飞或松手挥拳！
     //    - 爆冲中点按 J (<165ms)：Burst Smash 瞬切绕背重击
@@ -3047,7 +3047,7 @@ export class SparkingEngine {
       self.guardLastStrafeSign = 0;
     }
 
-    // 9) 聚气 O：集气速率与满槽进入 Sparking! 的读条均按 1 / GLOBAL_GAME_SPEED 还原至 0.8 倍速之前原速！
+    // 9) 聚气 O：集气速率与满槽进入爆气状态的读条均按 1 / GLOBAL_GAME_SPEED 还原至 0.8 倍速之前原速！
     if (inp.charge) {
       const chargeDt = dt / GLOBAL_GAME_SPEED;
       self.state = 'charge';
@@ -3065,7 +3065,7 @@ export class SparkingEngine {
         self.rockTimer = 0.11;
       }
       if (!self.sparking && self.ki >= self.maxKi - 1) {
-        // BT3 进入 Sparking! 必须持有至少 1 颗算力/饭团（练习无限豁免）！
+        // 进入爆气状态须持有至少 1 颗算力/饭团（练习无限豁免）！
         const canSpark = infTok || infSp || self.blastStock >= 1;
         if (!canSpark) {
           self.sparkingChargeHold = 0;
@@ -3090,7 +3090,7 @@ export class SparkingEngine {
             this.effects.setSpeedLines(1.0, colors.core);
             this.callbacks.onFlash(colors.core, 0.5);
             this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
-            this.showBanner('SPARKING!', '', colors.outer, 1.05);
+            this.showBanner('爆气！', '', colors.outer, 1.05);
           }
         }
       } else {
@@ -3112,7 +3112,7 @@ export class SparkingEngine {
       // 未锁定时 AI 可用左右输入自然转身搜敌
       self.yaw -= inp.moveRight * dt * 2.4;
     } else if (isHuman && Math.abs(inp.moveRight) > 0.2) {
-      // 未锁定时玩家按左右方向键自由转向搜敌（对齐 BT3 ChrCam_UpdateFreeYaw）
+      // 未锁定时玩家按左右方向键自由转向搜敌
       self.yaw -= inp.moveRight * dt * 2.6;
     }
     const toEnemy3D = foe.chestPos.clone().sub(self.chestPos);
@@ -3126,10 +3126,10 @@ export class SparkingEngine {
     const isSmallDash = inp.dash && !canHyper;
     const isDashing = canHyper || isSmallDash;
 
-    // 解决"冲刺没办法跨 Z 轴（垂直高度 Y 轴）不同高度无法冲刺"，并加入 BT3 CircleDash 绕背弧线冲刺：
+    // 解决"冲刺没办法跨 Z 轴（垂直高度 Y 轴）不同高度无法冲刺"，并加入绕背弧线冲刺：
     const moveDir = new THREE.Vector3();
     if (canHyper && Math.abs(inp.moveRight) > 0.35 && Math.abs(inp.moveForward) < 0.65) {
-      // BT3 BtlAct_CircleDashHandler (0x33)：O+K + 左右方向 => 高速弧线绕向对手侧后方！
+      // O+K + 左右方向 => 高速弧线绕向对手侧后方！
       const tangent = right.clone().multiplyScalar(inp.moveRight >= 0 ? 0.88 : -0.88);
       moveDir.copy(tangent).addScaledVector(toEnemyFlat, dist3D > 12 ? 0.58 : 0.25);
       moveDir.y = inp.moveUp * 0.65 + (toEnemy3D.y / dist3D) * 0.35;
@@ -3150,7 +3150,7 @@ export class SparkingEngine {
     const moving = moveDir.lengthSq() > 0.01;
     if (moving) {
       moveDir.normalize();
-      // BT3 0xF：普通冲刺急转折返（夹角 >95°）每次叠加 +0.1 速度倍率（上限 ×1.5）
+      // 普通冲刺急转折返（夹角 >95°）每次叠加 +0.1 速度倍率（上限 ×1.5）
       if (isSmallDash) {
         if (self.dashLastMoveDir.lengthSq() > 0.1 && self.dashLastMoveDir.dot(moveDir) < -0.1) {
           self.dashTurnMul = Math.min(1.5, self.dashTurnMul + 0.1);
@@ -3198,7 +3198,7 @@ export class SparkingEngine {
     this.applyPhysics(self, dt);
   }
 
-  /** 长按普通攻击 J 蓄力重击（支持方向派生 Up_K 挑飞 / Down_K 下砸；BT3 Just-Frame 满蓄突进+无敌！） */
+  /** 长按普通攻击 J 蓄力重击（支持方向派生 Up_K 挑飞 / Down_K 下砸；Just-Frame 满蓄突进+无敌！） */
   private startChargedLightSmash(self: Fighter, foe: Fighter, holdMs: number, moveForward = 0): void {
     const ratio = Math.min(1, Math.max(0, (holdMs - 150) / 870));
     const stats = self.getEffectiveStats();
@@ -3216,7 +3216,7 @@ export class SparkingEngine {
     self.superArmorTimer = Math.max(self.superArmorTimer, 0.34);
     if (self.blindTimer <= 0) self.faceTowards(foe.pos, 1);
 
-    // BT3 BtlAct_SmashChargeHandler (flag 0x84)：仅刚满蓄的黄金窗口（820~1040ms）松手触发 Just-Frame 爆发突进与无敌！
+    // 仅刚满蓄的黄金窗口（820~1040ms）松手触发 Just-Frame 爆发突进与无敌！
     const isJustFull = holdMs >= 820 && holdMs <= 1040;
     if (isJustFull) {
       self.dashLungeTimer = 0.14;
@@ -3230,7 +3230,7 @@ export class SparkingEngine {
     this.sound.playDash();
   }
 
-  /** BT3 BtlAct_DashSmashHandler 挥拳释放：支持方向派生与撞身刹停！ */
+  /** 冲刺重击释放：支持方向派生与撞身刹停！ */
   private startDashSmashRelease(self: Fighter, foe: Fighter, holdMs: number, autoImpact: boolean, moveForward = 0): void {
     const ratio = Math.min(1, Math.max(0, (holdMs - 150) / 700));
     const isFull = holdMs >= 850;
@@ -3292,7 +3292,7 @@ export class SparkingEngine {
         return;
       }
 
-      // 首击防住且非破防 -> BT3 BtlHit_CheckRush：攻击者弹开，防御方硬扣 100 Token（归零进气竭喘息 0xEA！）
+      // 首击防住且非破防 -> 攻击者弹开，防御方硬扣 100 Token（归零进气竭喘息！）
       if (foe.state === 'guard' && !rush.guardCrush) {
         this.sound.playGuard();
         this.effects.spawnShockwaveRing(foe.chestPos, '#fff5cc', 0.5, 18, 0.25, true);
@@ -3324,7 +3324,7 @@ export class SparkingEngine {
         return;
       }
 
-      // BT3 BtlAct_SuperRushSequenceHandler：命中进演出才扣除剩余 50% 气耗！
+      // 命中进演出才扣除剩余 50% 气耗！
       if (rush.pendingSparkCost && rush.pendingSparkCost > 0 && self.sparking) {
         self.sparkingGauge = Math.max(0, self.sparkingGauge - rush.pendingSparkCost);
         if (self.sparkingGauge <= 0) self.sparking = false;
@@ -3397,7 +3397,7 @@ export class SparkingEngine {
     }
   }
 
-  /** 触发 BT3 分层顿帧（真实帧时间）+ 受击方高频微震 + FOV 瞬间推进 */
+  /** 触发分层顿帧（真实帧时间）+ 受击方高频微震 + FOV 瞬间推进 */
   private triggerHitstop(
     durationSec: number,
     opts?: { victim?: Fighter | null; vibrateAmp?: number; fovPunchDeg?: number }
@@ -3635,7 +3635,7 @@ export class SparkingEngine {
     }
   }
 
-  /** 正面 ±100° 锥角判定（对齐 BT3，杜绝背朝对手也能蹭出判定！） */
+  /** 正面 ±100° 锥角判定 */
   private isTargetInFrontCone(attacker: Fighter, target: Fighter, halfAngleRad = Math.PI * 0.56): boolean {
     const toT = target.pos.clone().sub(attacker.pos).setY(0);
     if (toT.lengthSq() < 0.04) return true;
@@ -3644,7 +3644,7 @@ export class SparkingEngine {
     return fwd.dot(toT) >= Math.cos(halfAngleRad);
   }
 
-  /** BT3 BtlHit_ResolveTrades：双人同帧互中时按优先级裁决（平手双弹开零伤！） */
+  /** 双人同帧互中时按优先级裁决（平手双弹开零伤！） */
   private resolveMeleeTrades(p: Fighter, e: Fighter): void {
     const ph = p.tradePending;
     const eh = e.tradePending;
@@ -3702,7 +3702,7 @@ export class SparkingEngine {
       self.registerHitDealt(res.dealt, 'melee');
       if (hit.isPlayer) this.statDamageDealt += res.dealt;
     } else {
-      // 逐角色独立冻帧：防御反击帧优势（对齐 BT3 BtlHit_ApplyGuard result 7/8）
+      // 逐角色独立冻帧：防御反击帧优势
       self.freezeDelay = 0.025;
       self.freezeTimer = Math.max(self.freezeTimer, 0.04);
       foe.freezeTimer = Math.max(foe.freezeTimer, 0.06);
@@ -3854,7 +3854,7 @@ export class SparkingEngine {
     };
   }
 
-  /** 耗气冲刺取消（Dash Cancel）：消耗半格气(50 Ki)或 10 Sparking 槽，立即取消攻击硬直突进续连！ */
+  /** 耗气冲刺取消（Dash Cancel）：消耗半格气(50 Ki)或 10 点爆气值，立即取消攻击硬直突进续连！ */
   private tryDashCancel(self: Fighter, foe: Fighter, inp: FighterInput): boolean {
     if (self.sparking) {
       self.sparkingGauge = Math.max(0, self.sparkingGauge - 10);
@@ -3916,7 +3916,7 @@ export class SparkingEngine {
     const lateral = Math.abs(sideInput) > 0.3 && Math.abs(dirInput) <= 0.45;
     const sideSign = sideInput >= 0 ? 1 : -1;
 
-    // BT3 BtlAct_SmashVanishHandler：按对手当前飞行速度计算提前量（0.08s 拦截点），避免高速飞离打空！
+    // 按对手当前飞行速度计算提前量（0.08s 拦截点），避免高速飞离打空！
     const leadPos = foe.pos.clone().addScaledVector(foe.vel, 0.08);
     const intercept = lateral
       ? leadPos.clone().addScaledVector(rightAxis, -sideSign * 2.45)
@@ -4000,7 +4000,7 @@ export class SparkingEngine {
   private fireKiBlast(self: Fighter, foe: Fighter, inp: FighterInput): void {
     const formDef = self.getFormDef();
     const colors = self.getThemeColors();
-    // BT3 BlastLimit：严格限制同屏在场普通/蓄力气弹上限（常态 3 发，Sparking 5 发）
+    // 严格限制同屏在场普通/蓄力气弹上限（常态 3 发，爆气 5 发）
     const activeOwnBlasts = this.effects.projectiles.filter(
       (pr) => pr.owner === self.profile.id && !pr.isSkill && !pr.isEnergyBall && !pr.deflected
     ).length;
@@ -4160,7 +4160,7 @@ export class SparkingEngine {
       if (f.state === 'knockback') {
         const heavySlam = prevVy < -22;
         if (prevVy < -14 && f.groundBounceCount < 1) {
-          // 现实单次阻尼回弹 + BT3 砸地伤害（未受身时触发 25 伤！）
+          // 现实单次阻尼回弹 + 砸地伤害（未受身时触发 25 伤！）
           f.groundBounceCount += 1;
           f.vel.y = Math.min(12.5, -prevVy * 0.34);
           f.vel.x *= 0.66;
@@ -4266,7 +4266,7 @@ export class SparkingEngine {
       }
     }
 
-    // 竞技场半径边界反弹（BT3 0xE8 wall_splat：击飞撞边沿回弹中心并加短暂受击僵直，方便追击！）
+    // 竞技场半径边界反弹（击飞撞边沿回弹中心并加短暂受击僵直，方便追击！）
     const maxR = this.arena.radius - 1.5;
     const horizDist = Math.hypot(f.pos.x, f.pos.z);
     if (horizDist > maxR) {
@@ -4617,7 +4617,7 @@ export class SparkingEngine {
     ) {
       return;
     }
-    // BT3 BtlMove_PushOut：先检查垂直高度重叠，高空错位飞过绝不横向弹开！
+    // 先检查垂直高度重叠，高空错位飞过绝不横向弹开！
     if (Math.abs(a.pos.y - b.pos.y) > 2.25) return;
     const diff = b.pos.clone().sub(a.pos);
     diff.y = 0;
@@ -4661,7 +4661,7 @@ export class SparkingEngine {
         proj.mesh.rotation.x += dt * 1.4;
       }
 
-      // 气弹追踪分流（BT3 收紧追踪锥角，且未锁定时不自动拐弯锁敌！）
+      // 气弹追踪分流（收紧追踪锥角，且未锁定时不自动拐弯锁敌！）
       if (proj.homingDegPerSec > 0 && attacker.lockedOn && attacker.blindTimer <= 0) {
         const toTarget = target.chestPos.clone().sub(proj.pos);
         const dist = toTarget.length();
@@ -4687,7 +4687,7 @@ export class SparkingEngine {
         }
       }
 
-      // 0) 气弹 vs 气弹分级对消（BT3 eft_detect.c EftDet_ClashPass）
+      // 0) 气弹 vs 气弹分级对消
       if (!proj.deflected) {
         let destroyedByClash = false;
         for (let j = i - 1; j >= 0; j--) {
@@ -4724,12 +4724,12 @@ export class SparkingEngine {
       const hitDist = proj.isEnergyBall ? proj.radius + 1.4 : proj.radius + 1.2;
       const deflectDist = hitDist + 0.95;
       const distToTarget = proj.pos.distanceTo(target.chestPos);
-      // 来弹方向是否在受击者正面半球（BT3 BtlColl_IsFacing：背面来弹一律不可弹反/拍飞/防御！）
+      // 来弹方向是否在受击者正面半球（背面来弹一律不可弹反/拍飞/防御！）
       const incomingFromFront = proj.vel.x * target.forward.x + proj.vel.z * target.forward.z < 0.15;
       const canAutoDeflectPose =
         target.state === 'idle' || target.state === 'move' || target.state === 'dash' || target.state === 'guard';
 
-      // 0.2) 爆气（Sparking）状态自动弹飞常规小气功弹（仅空闲/移动/冲刺/防御姿态且清空伤害防炸楼！）
+      // 0.2) 爆气状态自动弹飞常规小气功弹（仅空闲/移动/冲刺/防御姿态且清空伤害防炸楼！）
       if (!proj.isEnergyBall && !proj.isSkill && !proj.deflected && target.sparking && canAutoDeflectPose && incomingFromFront && distToTarget < deflectDist) {
         proj.deflected = true;
         proj.damage = 0;
@@ -4771,7 +4771,7 @@ export class SparkingEngine {
       }
       if (hitBuilding) continue;
 
-      // 1) 极限时间按下防御 U：仅正面来弹可反弹（对齐 BT3，算力奖励收敛至 +0.12！）
+      // 1) 极限时间按下防御 U：仅正面来弹可反弹（算力奖励 +0.12）
       if (!proj.isEnergyBall && !proj.isSkill && !proj.deflected && incomingFromFront && target.guardPerfectTimer > 0 && distToTarget < deflectDist) {
         target.guardPerfectTimer = 0;
         const nextReflects = (proj.reflectCount ?? 0) + 1;
@@ -4804,7 +4804,7 @@ export class SparkingEngine {
         continue;
       }
 
-      // 2) 按住防御 U 并左右摇动摇杆/方向键：仅正面来弹可拍飞！（对齐 BT3：奖励 +0.06 算力）
+      // 2) 按住防御 U 并左右摇动摇杆/方向键：仅正面来弹可拍飞！（奖励 +0.06 算力）
       if (
         !proj.isEnergyBall &&
         !proj.isSkill &&
@@ -4992,7 +4992,7 @@ export class SparkingEngine {
       beam.length = Math.min(beam.maxLength, beam.length + dt * 145);
       this.effects.updateBeamTransform(beam);
 
-      // BT3 EftHit_Clash：必杀光束直接吞噬湮灭路径上及施法者身前保护区内的全部敌方非巨球气弹！
+      // 必杀光束直接吞噬湮灭路径上及施法者身前保护区内的全部敌方非巨球气弹！
       for (let pi = this.effects.projectiles.length - 1; pi >= 0; pi--) {
         const pr = this.effects.projectiles[pi];
         if (pr.owner === beam.owner || pr.isEnergyBall) continue;
@@ -5151,7 +5151,7 @@ export class SparkingEngine {
     this.clashTimer -= dt;
     this.clashElapsed += dt;
 
-    // 接入双方专属 clashPower / mashEfficiency + 变身档位推力优势 + BT3 非线性阻尼！
+    // 接入双方专属 clashPower / mashEfficiency + 变身档位推力优势 + 非线性阻尼！
     const pTierMul = 1 + p.getFormTier() * 0.22;
     const eTierMul = 1 + e.getFormTier() * 0.22;
     const tierPush = (t: AiTier | GameMode): number =>
@@ -5211,7 +5211,7 @@ export class SparkingEngine {
       // 使用当前变身形态色绘制对波光球！
       this.effects.updateClashOrb(true, clashPoint, pCol.outer, eCol.outer, this.elapsed);
 
-      // BT3 btl_clash.c 多机位快切分镜：开场轮流给双方特写 → 均势偏摆中景 → 占优侧仰近景 → 终结推镜！
+      // 多机位快切分镜：开场轮流给双方特写 → 均势偏摆中景 → 占优侧仰近景 → 终结推镜！
       const mid = p.chestPos.clone().lerp(e.chestPos, 0.5);
       const axis = e.pos.clone().sub(p.pos).setY(0).normalize();
       const side = new THREE.Vector3(-axis.z, 0, axis.x);
@@ -5282,7 +5282,7 @@ export class SparkingEngine {
       const winOrigDmg = playerWon ? this.clashPlayerDmg : this.clashEnemyDmg;
       const loseOrigDmg = playerWon ? this.clashEnemyDmg : this.clashPlayerDmg;
 
-      // BT3 btl_clash.c：对波败者承受「胜招全伤 + 败招 50% 反噬」；拼拳胜者返还一半气量（+100 Ki）！
+      // 对波败者承受「胜招全伤 + 败招 50% 反噬」；拼拳胜者返还一半气量（+100 Ki）！
       const clashDmg =
         this.clashKind === 'rush'
           ? THREE.MathUtils.clamp(140 + this.clashMashCount * 12, 140, 260)
@@ -5382,7 +5382,7 @@ export class SparkingEngine {
       eYaw: e.yaw,
     };
     if (this.winner === 'deepseek' && this.ricePersonaEnabled) {
-      this.showSubtitle('DEEPSEEK', pickRiceLine('victory') || '吃饱了才有力气推理。鱼片，下一碗你请。', '#67e7ff', 4.5);
+      this.showSubtitle(FIGHTER_PROFILES.deepseek.name, pickRiceLine('victory') || '吃饱了才有力气推理。鱼片，下一碗你请。', '#67e7ff', 4.5);
     }
     const score =
       this.statMaxCombo * 8 +
@@ -5980,7 +5980,7 @@ export class SparkingEngine {
       return;
     }
 
-    // 丢失锁定 / 致盲时切换 BT3 ChrCam_CalcFree 自由随身朝向视角！
+    // 丢失锁定 / 致盲时切换为自由随身朝向视角！
     if (!p.lockedOn || p.blindTimer > 0) {
       const fwd = p.forward.clone().setY(0);
       if (fwd.lengthSq() < 0.01) fwd.set(0, 0, 1);
@@ -6041,7 +6041,7 @@ export class SparkingEngine {
     this.applyCameraShake();
   }
 
-  /** 对齐 BT3 BtlChars_UpdateSightFlag + BtlChar_UpdateLockOn + BtlAct_SearchHandler 的丢失锁定与气息搜敌系统 */
+  /** 丢失锁定与气息搜敌系统 */
   private updateLockOnSystem(p: Fighter, e: Fighter, dt: number): void {
     const blocked = this.arena.isLineOfSightBlocked(p.chestPos, e.chestPos);
     p.sightBlocked = blocked;
@@ -6097,7 +6097,7 @@ export class SparkingEngine {
         if (!relocked && !blocked && dist < 42 && relAngle <= THREE.MathUtils.degToRad(52)) {
           relocked = true;
         }
-        // 3) 气息搜索窗口扩展（聚气时 2x 加速！对齐 BT3 BtlAct_GrowSearchWindow）
+        // 3) 气息搜索窗口扩展（聚气时 2x 加速）
         if (!relocked && (self.state === 'idle' || self.state === 'move' || self.state === 'charge')) {
           const boost = self.state === 'charge' ? 2.0 : 1.0;
           self.searchAngle = Math.min(Math.PI, self.searchAngle + 1.45 * boost * dt);
@@ -6147,12 +6147,12 @@ export class SparkingEngine {
           : [this.player.chestPos, this.enemy.chestPos];
       this.arena.updateCameraOcclusion(this.camera.position, targets, dt);
     }
-    // BT3 CamShake_Calc：同时叠加微小俯仰/偏航旋转抖动，远距大招震感依然扎实！
+    // 同时叠加微小俯仰/偏航旋转抖动，远距大招震感依然扎实！
     if (amp > 0.005) {
       this.camera.rotation.x += (Math.random() - 0.5) * amp * 0.028;
       this.camera.rotation.y += (Math.random() - 0.5) * amp * 0.028;
     }
-    // BT3 FOV Punch：命中顿帧期间锁定镜头推进定格，顿帧结束后弹性回弹至基础视野
+    // FOV Punch：命中顿帧期间锁定镜头推进定格，顿帧结束后弹性回弹至基础视野
     const targetFov = this.phase === 'menu' ? this.baseFov : this.baseFov + this.fovPunch;
     if (Math.abs(this.camera.fov - targetFov) > 0.02) {
       const lerpRate = targetFov < this.camera.fov ? 28 : 11;

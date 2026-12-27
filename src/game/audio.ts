@@ -4,8 +4,8 @@ import type { AudioSettings } from './types';
 /**
  * 程序化 Web Audio 战斗音效 + 双轨动态 BGM 引擎
  * 零外部音频文件依赖，打造爽快 3D 动漫格斗音效质感：
- * 瞬移“咻”、重击爆响、气弹、蓄气嗡鸣、爆气 Sparking、光束炮、对波轰鸣、蒸馏、KO、
- * 以及常态/Sparking! 自动切换的合成器摇滚格斗 BGM 与独立音量控制。
+ * 瞬移“咻”、重击爆响、气弹、蓄气嗡鸣、爆气、光束炮、对波轰鸣、蒸馏、KO、
+ * 以及常态/爆气自动切换的合成器摇滚格斗 BGM 与独立音量控制。
  */
 export class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -79,7 +79,7 @@ export class SoundEngine {
     return this.muted;
   }
 
-  /** 动态双轨合成器格斗 BGM（常态 142 BPM / Sparking! 爆气 164 BPM 无缝切换） */
+  /** 动态双轨合成器格斗 BGM（常态 142 BPM / 爆气 164 BPM 无缝切换） */
   public updateBgm(dt: number, active: boolean, sparking: boolean): void {
     if (!active || this.muted || !this.audioSettings.bgmEnabled || this.audioSettings.bgmVolume <= 0.01) {
       this.bgmTimer = 0;
@@ -98,14 +98,14 @@ export class SoundEngine {
     this.bgmStep += 1;
     const now = ctx.currentTime;
 
-    // 贝斯音阶（A minor / F / G / E 张力进行，Sparking 升调至 B minor！）
+    // 贝斯音阶（A minor / F / G / E 张力进行，爆气时升调至 B minor！）
     const rootShift = sparking ? 2 : 0;
     const hz = (midi: number) => 440 * Math.pow(2, (midi + rootShift - 69) / 12);
     const barIdx = Math.floor((this.bgmStep - 1) / 16) % 4;
     const bassRoots = [45, 41, 43, 40]; // A2, F2, G2, E2
     const rootMidi = bassRoots[barIdx];
 
-    // 1) 贝斯脉冲（Sparking 全八分疾走！）
+    // 1) 贝斯脉冲（爆气时全八分疾走！）
     if (sparking || step % 2 === 0 || step === 15) {
       const bOsc = ctx.createOscillator();
       const bFilt = ctx.createBiquadFilter();
@@ -186,7 +186,7 @@ export class SoundEngine {
     return this.ctx;
   }
 
-  /** 连接轻量立体声像与距离衰减节点（对齐 BT3 BtlCharSnd_CalcVolPan） */
+  /** 连接轻量立体声像与距离衰减节点 */
   private makeSpatialOut(ctx: AudioContext, pan = 0, distScale = 1): AudioNode {
     const g = ctx.createGain();
     g.gain.value = Math.max(0.18, Math.min(1.0, distScale));
@@ -226,7 +226,7 @@ export class SoundEngine {
     if (!ctx) return;
     const now = ctx.currentTime;
     const dest = this.makeSpatialOut(ctx, pan, distScale);
-    // 奇偶交替微调音高防止连击听觉疲劳（对齐 BT3 BtlChar_FrameMod(2)）
+    // 奇偶交替微调音高防止连击听觉疲劳
     this.hitToggle = 1 - this.hitToggle;
     const pitchMul = (this.hitToggle ? 1.07 : 0.94) * (0.96 + Math.random() * 0.08);
 
@@ -410,7 +410,7 @@ export class SoundEngine {
     src.stop(now + 0.32);
   }
 
-  /** 角色差异化气弹音效：Claude 清脆星鸣 / DeepSeek 水声脉冲 / GPT 紫炎低沉 */
+  /** 角色差异化气弹音效：Claude 清脆星鸣 / DeepSeek 水声脉冲 / ChatGPT 紫炎低沉 */
   public playBlastForFighter(fighterId: string): void {
     const ctx = this.ready();
     if (!ctx) return;
@@ -479,7 +479,7 @@ export class SoundEngine {
     }
   }
 
-  /** 动态战斗氛围音（Sparking 嗡鸣 + 最后 30s 脉冲心跳） */
+  /** 动态战斗氛围音（爆气嗡鸣 + 最后 30s 脉冲心跳） */
   public updateAmbient(dt: number, sparkingActive: boolean, lowTime: boolean): void {
     const ctx = this.ready();
     if (!ctx) return;

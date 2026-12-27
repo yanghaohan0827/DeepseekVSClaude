@@ -156,7 +156,7 @@ export function formatKeyCode(code: string): string {
   return code;
 }
 
-/** 动态生成 BT3 技能槽按键文案，始终与当前自定义键位同步 */
+/** 动态生成 技能槽按键文案，始终与当前自定义键位同步 */
 export function formatSlotKey(
   slot: 'blast1_a' | 'blast1_b' | 'blast2_a' | 'blast2_b' | 'ultimate' | 'transform',
   kb: KeyBindings

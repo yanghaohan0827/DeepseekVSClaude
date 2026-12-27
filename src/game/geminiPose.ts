@@ -1,7 +1,7 @@
 import type { Fighter } from './fighter';
 
 /**
- * GEMINI 星穹猫娘程序化骨骼姿态增强（严格遵循 A-Pose 骨骼右手定则，杜绝拧袖子）：
+ * GEMINI Gemini程序化骨骼姿态增强（严格遵循 A-Pose 骨骼右手定则，杜绝拧袖子）：
  * - 左臂 (+X): rz < 0 落肩向下, ry < 0 向前挥 (+Z), ForeArmL ry < 0 向前屈肘
  * - 右臂 (-X): rz > 0 落肩向下, ry > 0 向前挥 (+Z), ForeArmR ry > 0 向前屈肘
  */

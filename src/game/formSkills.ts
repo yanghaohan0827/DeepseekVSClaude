@@ -40,13 +40,13 @@ export function tryCastFormSkill(
   // 前置校验（全面去除技能 CD，只要有足够资源即可释放！）
   if (skill.requirement.sparkingOnly && !self.sparking) {
     if (host.isPlayer(self)) {
-      host.showBanner('需要 SPARKING!', '满气长按 [O] 爆气后按 ↓+O+I', '#ffd466', 0.9);
+      host.showBanner('需要进入爆气状态', '满气长按 [O] 爆气后按 ↓+O+I', '#ffd466', 0.9);
     }
     return false;
   }
   if (skill.requirement.notWhileSparking && self.sparking) return false;
 
-  // 扣费（BT3 对齐：非终极 Rush 技起手仅扣一半 Ki/Sparking，命中进入乱舞演出时才扣另一半！）
+  // 扣费（非终极 Rush 技起手仅扣一半 Ki/爆气，命中进入乱舞演出时才扣另一半！）
   const isTwoStageRush =
     skill.slot !== 'ultimate' && skill.type === 'rush_super';
   let rushPendingKi = 0;
@@ -554,7 +554,7 @@ function fireRushSkill(
   const totalHits = (self.isGpt || self.isGemini) ? skill.hit!.hits : skill.id === 'OPUS_B2_HAMMER' ? 6 : skill.id === 'SONNET_ULT_COUPLET' ? 10 : 8;
   const totalDmg = (skill.hit?.totalDamage ?? 165) * self.getProration(true);
 
-  // BT3 BtlAct_SuperRushDashHandler：起手前摇给对手施加短暂冻帧特写，飞行期非全程无敌（可被反制或对拼！）
+  // 起手前摇给对手施加短暂冻帧特写，飞行期非全程无敌（可被反制或对拼！）
   if (foe.state !== 'ko' && foe.state !== 'transform') {
     foe.freezeTimer = Math.max(foe.freezeTimer, 0.18);
   }
@@ -578,7 +578,7 @@ function fireRushSkill(
     colorCore: colors.core,
     colorOuter: colors.outer,
     recoverySec: skill.frames.recovery / 60,
-    vanishChaseAfter: false, // BT3 乱舞演出结束后不白送追击窗
+    vanishChaseAfter: false, // 乱舞演出结束后不白送追击窗
     isSonnetUlt: skill.id === 'SONNET_ULT_COUPLET',
     isOpusHammer: skill.id === 'OPUS_B2_HAMMER',
     pendingKiCost,
@@ -616,7 +616,7 @@ export function startTransformation(
   self.stateTimer = dur;
   self.invulnTimer = dur;
   self.vel.set(0, 0, 0);
-  // BT3 BtlAct_TransformA：变身演出期间冻结对手（不可白打或白蓄气！）
+  // 变身演出期间冻结对手（不可白打或白蓄气！）
   if (foe.state !== 'ko' && foe.state !== 'transform') {
     foe.freezeTimer = Math.max(foe.freezeTimer, dur);
   }
@@ -637,7 +637,7 @@ export function startTransformation(
     1.4
   );
 
-  // 第 22f 切换外观（取消主动退变白嫖大量 Token，对齐 BT3）
+  // 第 22f 切换外观（取消主动退变白嫖大量 Token）
   host.schedule(isRevert ? 0.25 : 0.36, self.profile.id, () => {
     if (self.state !== 'transform' || !self.pendingTransformTarget) return;
     self.setForm(self.pendingTransformTarget);
@@ -650,7 +650,7 @@ export function startTransformation(
     host.sound.playSparkingBurst();
   });
 
-  // 第 40f 震飞冲击波（BT3 BtlActChange_PushBack：纯推开 + 清弹，无不可防伤害！）
+  // 第 40f 震飞冲击波（纯推开 + 清弹，无不可防伤害！）
   if (!isRevert) {
     host.schedule(0.66, self.profile.id, () => {
       if (self.state !== 'transform') return;
