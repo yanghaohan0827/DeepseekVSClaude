@@ -13,6 +13,7 @@ import { loadFighterRig } from './modelLoader';
 import {
   DEFAULT_KEY_BINDINGS,
   DEFAULT_TOUCH_LAYOUT,
+  assignKeyBinding,
   formatSlotKey,
   loadKeyBindings,
   loadTouchLayout,
@@ -131,12 +132,10 @@ export class SparkingEngine {
   };
   private chaseCamTimer = 0;
   private statMaxCombo = 0;
-  private statGuardBreaks = 0;
   private statDeflects = 0;
   private statReflects = 0;
   private statBuildingsDestroyed = 0;
   private statTokensSpent = 0;
-  private statDamageDealt = 0;
   private statDistillReverts = 0;
   private statGrabTechs = 0;
   private statClashesWon = 0;
@@ -689,14 +688,7 @@ export class SparkingEngine {
   }
 
   public setKeyBinding(action: BindableAction, code: string): void {
-    const prevCode = this.keyBindings[action];
-    // 防冲突：若新键已被别的动作占用，则自动互换
-    for (const k of Object.keys(this.keyBindings) as BindableAction[]) {
-      if (k !== action && this.keyBindings[k] === code) {
-        this.keyBindings[k] = prevCode;
-      }
-    }
-    this.keyBindings[action] = code;
+    if (!assignKeyBinding(this.keyBindings, action, code)) return;
     saveKeyBindings(this.keyBindings);
     this.sound.playUI();
     this.emitHud();
@@ -958,9 +950,37 @@ export class SparkingEngine {
     }
   };
 
+  private get acceptsPlayerInput(): boolean {
+    return !this.paused && this.mode !== 'ai_vs_ai' &&
+      (this.phase === 'fight' || this.phase === 'intro' || this.phase === 'clash');
+  }
+
+  /** 取消输入时不派发松键攻击，也不把按住的时间或连按窗口带入下一段战斗。 */
+  private resetBattleInput(): void {
+    this.keys.clear();
+    this.virtualMove = { forward: 0, right: 0, up: 0 };
+    this.virtualHolds = { dash: false, charge: false, guard: false, attack: false, blast: false };
+    this.dashLatch = false;
+    this.lastDashTapAt = this.lastTransformTapAt = 0;
+    this.lastBlastDownAt = this.lastGuardDownAt = 0;
+    this.lightDownAt = this.heavyDownAt = this.blastDownAt = 0;
+    this.lightChargeFired = this.lightImmediateAttack = false;
+    this.blastChargeFired = this.suppressBlastRelease = false;
+    this.clearQueuedActions();
+    for (const key of Object.keys(this.inputBuffers) as (keyof typeof this.inputBuffers)[]) {
+      this.inputBuffers[key] = null;
+    }
+  }
+
   public setPaused(p: boolean): void {
     this.paused = p;
     if (p) {
+      this.resetBattleInput();
+      // 清空攻击键后不能让蓄力状态在恢复首帧被判定为主动松手。
+      if (this.fighters && this.mode !== 'ai_vs_ai') {
+        this.player.lightCharging = this.player.dashSmashCharging = false;
+        this.player.lightChargeTime = this.player.dashSmashChargeTime = 0;
+      }
       this.sound.stopCharge();
       this.sound.stopBeam();
       this.sound.stopAmbient();
@@ -969,12 +989,14 @@ export class SparkingEngine {
   }
 
   public setVirtualMove(forward: number, right: number, up?: number): void {
+    if (!this.acceptsPlayerInput) return;
     this.virtualMove.forward = forward;
     this.virtualMove.right = right;
     if (up !== undefined) this.virtualMove.up = up;
   }
 
   public setVirtualUp(up: number): void {
+    if (!this.acceptsPlayerInput) return;
     this.virtualMove.up = up;
   }
 
@@ -1022,6 +1044,7 @@ export class SparkingEngine {
   }
 
   public setVirtualHold(btn: 'dash' | 'charge' | 'guard' | 'attack', held: boolean): void {
+    if (!this.acceptsPlayerInput) return;
     this.sound.unlock();
     if (this.phase === 'clash' && held && btn === 'charge') {
       this.registerClashMash();
@@ -1101,6 +1124,7 @@ export class SparkingEngine {
   }
 
   public triggerVirtualPress(btn: 'attack' | 'heavy' | 'blast' | 'perception'): void {
+    if (!this.acceptsPlayerInput) return;
     if (this.phase === 'clash') {
       this.registerClashMash();
       return;
@@ -1147,6 +1171,7 @@ export class SparkingEngine {
   }
 
   public triggerVirtualRelease(btn: 'attack' | 'heavy' | 'blast', holdMs: number): void {
+    if (!this.acceptsPlayerInput || (btn !== 'heavy' && !this.virtualHolds[btn])) return;
     if (btn === 'attack') {
       this.virtualHolds.attack = false;
       if (this.lightDownAt > 0) {
@@ -1172,6 +1197,7 @@ export class SparkingEngine {
   }
 
   public triggerVirtualSkill(slot: SkillSlot): void {
+    if (!this.acceptsPlayerInput) return;
     if (this.phase === 'clash') {
       this.registerClashMash();
       return;
@@ -1181,11 +1207,13 @@ export class SparkingEngine {
   }
 
   public triggerVirtualTransform(): void {
+    if (!this.acceptsPlayerInput || this.phase === 'clash') return;
     this.sound.unlock();
-    this.queued.transformAction = 'next';
+    this.queueTransform(performance.now());
   }
 
   public returnToMenu(): void {
+    this.resetBattleInput();
     this.sound.unlock();
     this.sound.playUI();
     this.sound.stopCharge();
@@ -1213,6 +1241,7 @@ export class SparkingEngine {
   }
 
   public startBattle(): void {
+    this.resetBattleInput();
     this.pendingDragonPick = null;
     this.pendingGeminiPick = null;
     if (!this.fighters) return;
@@ -1232,12 +1261,10 @@ export class SparkingEngine {
     this.roundTimer = 180;
     this.arena.resetDestructibles();
     this.statMaxCombo = 0;
-    this.statGuardBreaks = 0;
     this.statDeflects = 0;
     this.statReflects = 0;
     this.statBuildingsDestroyed = 0;
     this.statTokensSpent = 0;
-    this.statDamageDealt = 0;
     this.statDistillReverts = 0;
     this.statGrabTechs = 0;
     this.statClashesWon = 0;
@@ -1353,32 +1380,30 @@ export class SparkingEngine {
   };
 
   private handleKeyDown = (e: KeyboardEvent): void => {
-    if (this.suspendKeys) return;
+    if (this.suspendKeys || this.paused) return;
+    if (this.mode === 'ai_vs_ai' && (this.phase === 'fight' || this.phase === 'intro')) {
+      if (e.code === 'Tab' || e.code === 'KeyC') {
+        e.preventDefault();
+        if (e.repeat) return;
+        const order: SpectatorCamMode[] = ['broadcast', 'follow_p1', 'follow_p2', 'overhead'];
+        const next = order[(order.indexOf(this.spectatorCamMode) + 1) % order.length];
+        this.setSpectatorCamMode(next);
+      }
+      return;
+    }
+    if (!this.acceptsPlayerInput) return;
     const kb = this.keyBindings;
     if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code) || e.code === kb.up || e.code === kb.down) {
       e.preventDefault();
     }
     this.sound.unlock();
-    const firstPress = !this.keys.has(e.code);
+    if (e.repeat || this.keys.has(e.code)) return;
     this.keys.add(e.code);
     const now = performance.now();
 
-    if (!firstPress) return;
-
     if (this.phase === 'clash') {
-      // 观战模式禁止玩家介入拼波；其余模式统一狂按 J / I / O 对拼！
-      if (this.mode !== 'ai_vs_ai' && (e.code === kb.light || e.code === kb.ki || e.code === kb.charge)) {
+      if (e.code === kb.light || e.code === kb.ki || e.code === kb.charge) {
         this.registerClashMash();
-      }
-      return;
-    }
-
-    if (this.mode === 'ai_vs_ai' && (this.phase === 'fight' || this.phase === 'intro')) {
-      if (e.code === 'Tab' || e.code === 'KeyC') {
-        e.preventDefault();
-        const order: SpectatorCamMode[] = ['broadcast', 'follow_p1', 'follow_p2', 'overhead'];
-        const next = order[(order.indexOf(this.spectatorCamMode) + 1) % order.length];
-        this.setSpectatorCamMode(next);
       }
       return;
     }
@@ -1498,8 +1523,8 @@ export class SparkingEngine {
   }
 
   private handleKeyUp = (e: KeyboardEvent): void => {
+    if (!this.keys.delete(e.code) || !this.acceptsPlayerInput) return;
     const kb = this.keyBindings;
-    this.keys.delete(e.code);
     const now = performance.now();
     if (e.code === kb.light && this.lightDownAt > 0) {
       this.onLightUp(now - this.lightDownAt);
@@ -1519,7 +1544,7 @@ export class SparkingEngine {
 
   private handleMouseDown = (e: MouseEvent): void => {
     // 屏蔽手机/触屏设备点击空白区域派发的兼容 mousedown 误触发轻击！
-    if (this.isTouchDevice) return;
+    if (this.isTouchDevice || !this.acceptsPlayerInput) return;
     if (this.phase !== 'fight' && this.phase !== 'clash') return;
     this.sound.unlock();
     if (this.phase === 'clash') {
@@ -1657,6 +1682,11 @@ export class SparkingEngine {
       transformAction: this.queued.transformAction,
     };
 
+    this.clearQueuedActions();
+    return inp;
+  }
+
+  private clearQueuedActions(): void {
     this.queued.attack = false;
     this.queued.attackReleased = false;
     this.queued.attackHoldMs = 0;
@@ -1672,7 +1702,6 @@ export class SparkingEngine {
     this.queued.perception = false;
     this.queued.skillSlot = null;
     this.queued.transformAction = null;
-    return inp;
   }
 
   private schedule(delay: number, ownerId: FighterId, fn: () => void): void {
@@ -1708,7 +1737,7 @@ export class SparkingEngine {
 
   private registerClashMash(): void {
     // 前 0.35s 开场特写期不吃连打
-    if (this.clashElapsed < 0.35) return;
+    if (!this.acceptsPlayerInput || this.phase !== 'clash' || this.clashElapsed < 0.35) return;
     this.clashMashCount += 1;
     const eff = this.clashPlayerMashEff;
     const pTierMul = 1 + this.player.getFormTier() * 0.22;
@@ -1899,7 +1928,10 @@ export class SparkingEngine {
 
       // 练习模式自动缓慢回血 + 沙盒开关
       if (this.mode === 'training') {
-        if (e.state !== 'hitstun' && e.state !== 'knockback' && e.state !== 'knockdown' && e.state !== 'guard_broken' && e.hp < e.profile.maxHp) {
+        if (
+          e.hp > 0 && e.hp < e.profile.maxHp && e.state !== 'ko' &&
+          e.state !== 'hitstun' && e.state !== 'knockback' && e.state !== 'knockdown' && e.state !== 'guard_broken'
+        ) {
           e.hp = Math.min(e.profile.maxHp, e.hp + dt * 110);
         }
         if (this.trainingSandbox.infiniteSparking && !p.sparking) {
@@ -2289,7 +2321,9 @@ export class SparkingEngine {
     const isHuman = isPlayer && this.mode !== 'ai_vs_ai';
     const infTok = isPlayer && this.mode === 'training' && this.trainingSandbox.infiniteTokens;
     const infSp = isPlayer && this.mode === 'training' && this.trainingSandbox.infiniteSparking;
-    const timerRes = self.updateTimers(dt, infTok, infSp);
+    const transformInput = inp.transformAction && !self.isBusyLocked() && self.freezeTimer <= 0
+      ? inp.transformAction : null;
+    const timerRes = self.updateTimers(dt, infTok, infSp, transformInput);
     if (timerRes.autoRevertTo) {
       const targetName = self.isClaude
         ? CLAUDE_MOVESET.forms[timerRes.autoRevertTo as 'haiku' | 'sonnet' | 'opus' | 'fable']?.nameZh ?? timerRes.autoRevertTo
@@ -2395,6 +2429,11 @@ export class SparkingEngine {
       if (sk?.requirement.usableInGuard && tryCastFormSkill(self, foe, inp.skillSlotPressed, this.createSkillHost())) {
         return;
       }
+    }
+
+    if (isHuman && self.state === 'transform' && inp.transformAction === 'skip') {
+      self.trySkipPendingTransform();
+      this.inputBuffers.transform = null;
     }
 
     // 处于硬直/必杀/变身/击飞/扑抓蒸馏状态时更新计时与物理
@@ -3261,17 +3300,9 @@ export class SparkingEngine {
       if (foe.state === 'guard' && !rush.guardCrush) {
         this.sound.playGuard();
         this.effects.spawnShockwaveRing(foe.chestPos, '#fff5cc', 0.5, 18, 0.25, true);
-        if (!foe.sparking) {
-          foe.addKi(-100);
-          if (foe.ki <= 0.1) {
-            foe.ki = 0;
-            foe.kiExhausted = true;
-            foe.kiRecoverGoal = 110;
-            foe.state = 'ki_exhausted';
-            foe.stateTimer = 2.4;
-            this.triggerGuardBreakFx(foe.chestPos, '#9beaff', foe);
-            this.showBanner('EXHAUSTED!', `${foe.profile.name} Token 耗尽气竭`, '#ff8855', 1.0);
-          }
+        if (foe.resolveGuardHit(100, false, 2.4)) {
+          this.triggerGuardBreakFx(foe.chestPos, '#9beaff', foe);
+          this.showBanner('EXHAUSTED!', `${foe.profile.name} Token 耗尽气竭`, '#ff8855', 1.0);
         }
         foe.vel.addScaledVector(self.forward, 12);
         self.state = 'skill_cast';
@@ -3406,7 +3437,6 @@ export class SparkingEngine {
     this.callbacks.onFlash('#e6faff', 0.55);
     this.triggerHitstop(0.155, { victim, vibrateAmp: 0.175, fovPunchDeg: 4.8 });
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.88);
-    this.statGuardBreaks += 1;
   }
 
   /** 光束结束时施加一次终结击飞（确保光束全段伤害都能打满！） */
@@ -3665,7 +3695,6 @@ export class SparkingEngine {
     // 修复 Bug：防御格挡绝不计入连击数、押韵层数与伤害衰减！
     if (!res.guarded) {
       self.registerHitDealt(res.dealt, 'melee');
-      if (hit.isPlayer) this.statDamageDealt += res.dealt;
     } else {
       // 逐角色独立冻帧：防御反击帧优势
       self.freezeDelay = 0.025;
@@ -3921,7 +3950,6 @@ export class SparkingEngine {
     const res = foe.takeDamage(dmg, 0.9, knock, { guardable: false, isHeavyOrSkill: true });
     self.registerHitDealt(res.dealt, 'melee');
     self.addTokenProgress(0.14);
-    if (self === this.player) this.statDamageDealt += res.dealt;
     this.chaseCamTimer = 0.24; // 瞬移追击微拉镜特写！
 
     // 连续互踢达到第 4 次：触发「冲击弹开」结束追击循环回中距，避免无限拉锯耗空蓝条！
@@ -5349,9 +5377,11 @@ export class SparkingEngine {
     if (this.winner === 'deepseek' && this.ricePersonaEnabled) {
       this.showSubtitle(FIGHTER_PROFILES.deepseek.name, pickRiceLine('victory') || '吃饱了才有力气推理。鱼片，下一碗你请。', '#67e7ff', 4.5);
     }
+    // 一对一战斗中，以对手本局实际承受的伤害与破防计分，覆盖反击、飞行物和击飞撞击。
+    const guardBreaks = e.guardBreaksTakenThisBattle;
     const score =
       this.statMaxCombo * 8 +
-      this.statGuardBreaks * 35 +
+      guardBreaks * 35 +
       this.statReflects * 40 +
       this.statDeflects * 12 +
       this.statBuildingsDestroyed * 18 +
@@ -5362,12 +5392,12 @@ export class SparkingEngine {
     const grade: BattleStats['grade'] = score >= 300 ? 'S' : score >= 190 ? 'A' : score >= 100 ? 'B' : 'C';
     this.finalBattleStats = {
       maxCombo: this.statMaxCombo,
-      guardBreaks: this.statGuardBreaks,
+      guardBreaks,
       deflects: this.statDeflects,
       reflects: this.statReflects,
       buildingsDestroyed: this.arena.destroyedCount,
       tokensSpent: this.statTokensSpent,
-      damageDealt: Math.round(this.statDamageDealt),
+      damageDealt: Math.round(e.damageTakenThisBattle),
       distillReverts: this.statDistillReverts,
       grabTechs: this.statGrabTechs,
       clashesWon: this.statClashesWon,

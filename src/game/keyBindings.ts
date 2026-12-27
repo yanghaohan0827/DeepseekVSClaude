@@ -81,16 +81,29 @@ export const DEFAULT_TOUCH_LAYOUT: TouchLayout = {
 const STORAGE_KEYS_KEY = 'sparking_ai_key_bindings_v3';
 const STORAGE_TOUCH_KEY = 'sparking_ai_touch_layout_v2';
 
+// 移动由引擎固定读取，不能同时绑定战斗动作。
+export const MOVEMENT_KEYS: ReadonlySet<string> = new Set([
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight',
+]);
+
+export function assignKeyBinding(bindings: KeyBindings, action: BindableAction, code: string): boolean {
+  if (!code || code === 'Escape' || MOVEMENT_KEYS.has(code)) return false;
+  const occupied = BINDABLE_ACTIONS.find((other) => other !== action && bindings[other] === code);
+  if (occupied) bindings[occupied] = bindings[action];
+  bindings[action] = code;
+  return true;
+}
+
 export function loadKeyBindings(): KeyBindings {
   try {
     const raw = localStorage.getItem(STORAGE_KEYS_KEY);
     if (!raw) return { ...DEFAULT_KEY_BINDINGS };
     const parsed = JSON.parse(raw) as Partial<Record<string, string>>;
     const result = { ...DEFAULT_KEY_BINDINGS };
+    // 旧存档可能占用了移动键，逐个恢复有效绑定并沿用互换逻辑，避免回退时重键。
     for (const act of BINDABLE_ACTIONS) {
-      if (typeof parsed[act] === 'string' && parsed[act]!.length > 0) {
-        result[act] = parsed[act]!;
-      }
+      const code = parsed[act];
+      if (typeof code === 'string') assignKeyBinding(result, act, code);
     }
     return result;
   } catch {

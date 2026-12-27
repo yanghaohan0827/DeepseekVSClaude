@@ -1,10 +1,7 @@
-import { GPT_FORMS, isGptForm } from './data/gptMoveset';
 import { castGptSpecial } from './gptSkills';
-import { GEMINI_FORMS, isGeminiForm } from './data/geminiMoveset';
 import { castGeminiSpecial } from './geminiSkills';
 import * as THREE from 'three';
-import CLAUDE_MOVESET from './data/claudeMoveset';
-import type { FormId, SkillDef, SkillSlot } from './data/movesetTypes';
+import type { SkillDef, SkillSlot } from './data/movesetTypes';
 import type { ActiveBeam, EffectsManager } from './effects';
 import type { Fighter, TransformAction } from './fighter';
 import type { SoundEngine } from './audio';
@@ -620,24 +617,18 @@ export function startTransformation(
   self.pendingTransformTarget = targetForm;
   self.transformShockwaveDone = false;
 
-  const formDef = isGptForm(targetForm)
-    ? GPT_FORMS[targetForm]
-    : isGeminiForm(targetForm)
-      ? GEMINI_FORMS[targetForm]
-      : CLAUDE_MOVESET.forms[targetForm as FormId];
   host.sound.playSuperCharge();
-  host.showBanner(
-    `TRANSFORM! ${formDef.id.toUpperCase()}`,
-    `${formDef.nameZh} · ${formDef.archetype}`,
-    formDef.visual.aura.outer,
-    1.4
-  );
 
-  // 第 22f 切换外观
+  // 300 ms 的双击窗口结束后再使用最终形态，避免重复提示、回气或播放冲击波。
   host.schedule(0.36, self.profile.id, () => {
-    if (self.state !== 'transform' || !self.pendingTransformTarget) return;
-    self.setForm(self.pendingTransformTarget);
-    self.addKi(40);
+    if (!self.applyPendingTransform()) return;
+    const formDef = self.getFormDef()!;
+    host.showBanner(
+      `TRANSFORM! ${formDef.id.toUpperCase()}`,
+      `${formDef.nameZh} · ${formDef.archetype}`,
+      formDef.visual.aura.outer,
+      1.4
+    );
     host.flash(formDef.visual.aura.core, 0.55);
     host.sound.playSparkingBurst();
   });
@@ -645,6 +636,7 @@ export function startTransformation(
   // 第 40f 震飞冲击波（纯推开 + 清弹，无不可防伤害！）
   host.schedule(0.66, self.profile.id, () => {
     if (self.state !== 'transform') return;
+    const formDef = self.getFormDef()!;
     const radius = formDef.tier === 3 ? 8 : formDef.tier === 2 ? 7 : 6;
     host.effects.spawnDomeBurst(self.chestPos, radius, formDef.visual.aura.outer, 0.45);
     host.effects.spawnShockwaveRing(self.pos, formDef.visual.aura.core, 0.8, 38, 0.48);

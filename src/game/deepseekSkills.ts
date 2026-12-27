@@ -504,31 +504,29 @@ export function startDeepSeekTransformation(
   }
   self.pendingTransformTarget = targetForm;
 
-  const df = getDeepSeekForm(targetForm);
-  const pal = df.visuals.palette;
   host.sound.playSuperCharge();
-  host.showBanner(
-    `TRANSFORM! ${df.nameZh}`,
-    df.archetypeZh.split('：')[0],
-    pal.sonarRingPrimary,
-    1.35
-  );
-
-  if (self.ricePersonaEnabled && host.showSubtitle) {
-    host.showSubtitle(self.profile.name, targetForm === 'r' ? '深度思考链已闭合——准备迎接深渊。' : '潮汐重构完成，饭量也要升级了。', pal.sonarRingPrimary, 2.0);
-  }
 
   host.schedule(0.34, self.profile.id, () => {
-    if (self.state !== 'transform' || !self.pendingTransformTarget) return;
-    self.setForm(self.pendingTransformTarget);
-    self.addKi(40);
+    if (!self.applyPendingTransform()) return;
+    const df = getDeepSeekForm(self.deepSeekFormId);
+    const pal = df.visuals.palette;
+    host.showBanner(
+      `TRANSFORM! ${df.nameZh}`,
+      df.archetypeZh.split('：')[0],
+      pal.sonarRingPrimary,
+      1.35
+    );
+    if (self.ricePersonaEnabled && host.showSubtitle) {
+      host.showSubtitle(self.profile.name, self.deepSeekFormId === 'r' ? '深度思考链已闭合——准备迎接深渊。' : '潮汐重构完成，饭量也要升级了。', pal.sonarRingPrimary, 2.0);
+    }
     host.flash(pal.auraCore, 0.55);
     host.sound.playSparkingBurst();
   });
 
   host.schedule(0.62, self.profile.id, () => {
     if (self.state !== 'transform') return;
-    const radius = targetForm === 'r' ? 8.5 : 6.5;
+    const pal = getDeepSeekForm(self.deepSeekFormId).visuals.palette;
+    const radius = self.deepSeekFormId === 'r' ? 8.5 : 6.5;
     host.effects.spawnDomeBurst(self.chestPos, radius, pal.auraEdge, 0.45);
     host.effects.spawnShockwaveRing(self.pos, pal.sonarRingPrimary, 0.8, 38, 0.48);
     host.shake(0.72);

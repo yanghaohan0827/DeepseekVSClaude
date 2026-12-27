@@ -326,12 +326,12 @@
   "inputMap": {
     "buttons": {
       "light": "J",
-      "heavy": "K",
+      "heavy": "J",
       "ki": "I",
-      "charge": "L",
-      "guard": "O",
-      "dragonDash": "Shift",
-      "transformShortcut": "T"
+      "charge": "O",
+      "guard": "U",
+      "dragonDash": "O+K",
+      "transformShortcut": "L"
     },
     "directional": {
       "forwardUp": [
@@ -352,51 +352,51 @@
       ]
     },
     "vertical": {
-      "rise": "Space",
-      "descend": "C"
+      "rise": "M",
+      "descend": "N"
     },
     "chords": {
       "blast1Primary": [
-        "L",
-        "O"
+        "O",
+        "U"
       ],
       "blast1Up": [
         "↑",
-        "L",
-        "O"
+        "O",
+        "U"
       ],
       "blast2Primary": [
-        "L",
+        "O",
         "I"
       ],
       "blast2Up": [
         "↑",
-        "L",
+        "O",
         "I"
       ],
       "ultimate": [
         "↓",
-        "L",
+        "O",
         "I"
       ],
       "perception": [
-        "O",
+        "U",
         "I"
       ],
       "transform": [
         "↓",
-        "L",
-        "O"
+        "O",
+        "U"
       ]
     },
     "timings": {
       "chordToleranceFrames": 3,
       "inputBufferFrames": 12,
-      "dashDoubleTapMs": 220
+      "dashDoubleTapMs": 320
     },
     "rulesZh": [
       "forwardUp 同时作为移动前/上与组合键的 ↑，backDown 同时作为移动后/下与组合键的 ↓；left/right 对应 A/← 与 D/→。",
-      "按钮字符串即键盘物理键位；Space/C 为升降；transformShortcut T 仅为 ↓+L+O 的别名，不引入其他按键。",
+      "按钮字符串即键盘物理键位；M/N 为升降；transformShortcut L 仅为 ↓+O+U 的别名，不引入其他按键。",
       "输入规则见 inputRulesZh 与各 Profile.rulesZh。"
     ]
   },
@@ -483,15 +483,12 @@
     ]
   },
   "inputRulesZh": [
-    "瞬发组合键在最后一方按键按下的瞬间确认，先按的键/方向必须仍处于按下状态；组合键容差 3f（50 ms）。方向在最后键按下时采样：↑/↓ 参与选择，←/→ 在 L+O、L+I 组合中视为中立方向。",
-    "L 组合最高优先级：↓+L+O / T = 升阶；L+O = Blast 1-1；↑+L+O = Blast 1-2；L+I = Blast 2-1；↑+L+I = Blast 2-2；↓+L+I = 终极奥义（不满足爆气或资源时整条指令失败，不回退成 L+I）。",
-    "O+I 识破：在未按 L 时于 3f 内先后按下 O、I 并同时按住；触发时消耗识破 Ki。若 O 已按住超过 3f，再按 I 不组成识破（防御中不产生普通气弹）。",
-    "O：按下并持续按住为防御；在受击前 6–7f 内从非防御状态“新按下”O 为 Z-Counter。防御与 Z-Counter 的优先级按“是否已按住 O”判定。",
-    "L 单键按住为蓄气；在 Ki=500 时持续按住至 600 ms 触发爆气。任何合法的 L+方向+I/O 组合都会抢占该次蓄气。爆气时禁止蓄气。",
-    "I 单键：移动/龙冲中为滑步气弹；静止时点按为普通气弹、按住 ≥minHoldMs 为蓄力气弹（松键发射）；连点按 tapCadenceFrames 上限计数。",
-    "Shift：0.22 s 内双击启动龙冲；在形态对应的取消窗口（Flash 4–16f / Pro 4–18f / R 5–20f）内按 J/K 取消为 Dash Strike；自己的上挑/吹飞命中后 20f 内单按 Shift 或 J 触发 Z 瞬移追击（此上下文优先于龙冲）。",
-    "J/K 方向组合：↑+K 上挑、↓+K 下砸；J 连段中 J1–J4 后接 K 取对应派生（J4→K 仅命中后可派生）；J5 及追加段不派生 K。所有输入先进入 12f 缓冲，再按当前状态取首个合法动作。",
-    "所有组合键要求实体键盘的 ↑/↓ 方向键或 W/S；本设计不引入新按键。T 仅是 ↓+L+O 的升阶快捷别名，不能用于其他技能。"
+    "单按 L 或按 ↓+O+U 升一阶。Flash 在 300 毫秒内双击变身键，算力足够时直接升至 R。",
+    "O+U 和 ↑+O+U 为战术技，O+I 和 ↑+O+I 为必杀，↓+O+I 为终极奥义。",
+    "U 防御，U+I 识破。按住 O 充 Token，满格后继续按住可进入爆气。",
+    "I 点按发射气弹，长按蓄力。J 点按轻攻击，长按重攻击。",
+    "K 冲刺，双击 K 扑抓蒸馏，O+K 高速移动。",
+    "W/S 或 ↑/↓ 可作为组合技的方向键，M/N 用于升降。"
   ],
   "sparking": {
     "entryKi": 500,
@@ -563,21 +560,21 @@
   },
   "transformation": {
     "command": {
-      "display": "↓ + L + O",
+      "display": "↓ + O + U",
       "keys": [
         "↓",
-        "L",
-        "O"
+        "O",
+        "U"
       ],
       "direction": "down",
-      "shortcut": "T",
+      "shortcut": "L",
       "gesture": "press"
     },
     "upgradeSteps": [
       {
         "from": "flash",
         "to": "pro",
-        "blastStockCost": 2,
+        "blastStockCost": 1,
         "frames": {
           "startup": 18,
           "active": 4,
@@ -613,7 +610,7 @@
       {
         "from": "pro",
         "to": "r",
-        "blastStockCost": 2,
+        "blastStockCost": 1,
         "frames": {
           "startup": 22,
           "active": 5,
@@ -648,7 +645,7 @@
       }
     ],
     "sharedRulesZh": [
-      "Flash → Pro → R，每次升一阶消耗 2 算力。Flash 可消耗 4 算力跳至 R。",
+      "Flash → Pro → R，每次升一阶消耗 1 算力。Flash 可在 300ms 内双击变身键，消耗 2 算力跳至 R。",
       "按下变身键时检查资源和角色状态，条件满足才会扣除算力并开始升阶。",
       "切换形态时恢复 40 Token，保留爆气剩余时间。",
       "升阶冲击波推开附近的对手，清除范围内的敌方飞行物。"

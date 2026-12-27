@@ -49,35 +49,30 @@
     ],
     "skillInComboMul": 0.85,
     "keyMap": {
-      "J": "□ 轻攻击",
-      "K": "△ 重攻击 / 派生",
-      "I": "○ 气功弹 / 必杀",
-      "L": "L2 蓄气 / 技能修饰",
-      "O": "R1 防御 / 战术修饰",
-      "Shift": "龙冲 Dragon Dash",
-      "Space": "上升",
-      "C": "下降",
-      "T": "变身快捷键（等价 ↓+L+O）"
+      "J": "轻攻击 / 长按重攻击",
+      "K": "冲刺 / 双击扑抓",
+      "I": "气弹 / 必杀",
+      "O": "充 Token / 技能修饰",
+      "U": "防御 / 战术修饰",
+      "M": "上升",
+      "N": "下降",
+      "L": "变身升阶（等价 ↓+O+U）"
     }
   },
   "transformation": {
     "input": {
       "next": {
         "tokens": [
-          "Down",
-          "L",
-          "O"
+          "L"
         ],
-        "note": "单按：升一阶（T 单按等价）"
+        "note": "单按 L 升一阶，二、三阶各 1 算力，四阶 2 算力。"
       },
       "skipToMax": {
         "tokens": [
-          "Down",
-          "L",
-          "O"
+          "L"
         ],
         "tapCount": 2,
-        "note": "300ms 内双击：跳至可负担的最高阶"
+        "note": "300ms 内双击 L 可连升两阶，消耗两阶费用之和。"
       }
     },
     "totalFrames": 54,
@@ -112,7 +107,7 @@
       }
     },
     "onComplete": {
-      "kiGain": 100,
+      "kiGain": 40,
       "keepsSparking": true,
       "resetsSkillCooldowns": false
     },
@@ -120,13 +115,13 @@
       {
         "from": "haiku",
         "to": "sonnet",
-        "blastStockCost": 2,
+        "blastStockCost": 1,
         "conditions": []
       },
       {
         "from": "sonnet",
         "to": "opus",
-        "blastStockCost": 2,
+        "blastStockCost": 1,
         "conditions": []
       },
       {
@@ -140,7 +135,7 @@
       {
         "from": "haiku",
         "to": "opus",
-        "blastStockCost": 4,
+        "blastStockCost": 2,
         "conditions": [
           "双击跳阶"
         ]
@@ -148,7 +143,7 @@
       {
         "from": "sonnet",
         "to": "fable",
-        "blastStockCost": 4,
+        "blastStockCost": 3,
         "conditions": [
           "双击跳阶",
           "hp <= 500 || sparking"
@@ -1894,7 +1889,7 @@
               "voice_volta"
             ]
           },
-          "designNote": "瞬时满气爆气：瞬间 Ki 满 5 格并直接进入爆气状态。与「再变身 opus（2 珠）」构成气珠二选一博弈。"
+          "designNote": "瞬时满气爆气：瞬间 Ki 满 5 格并直接进入爆气状态。升至 Opus 需要另留 1 点算力。"
         },
         {
           "id": "SONNET_B2_LANCE",

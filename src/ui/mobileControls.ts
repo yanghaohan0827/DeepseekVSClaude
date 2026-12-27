@@ -198,14 +198,11 @@ export class MobileControlsView {
     if (!show) {
       if (this.active) {
         this.active = false;
+        // 卸载前清除各指针的按住状态，包含攻击与气弹。暂停时引擎会忽略松键事件。
+        this.resetAllControls();
         this.teardown();
         this.root.innerHTML = '';
         this.mounted = false;
-        this.actions.onMove(0, 0);
-        this.actions.onUp(0);
-        this.actions.onHold('dash', false);
-        this.actions.onHold('charge', false);
-        this.actions.onHold('guard', false);
       }
       return;
     }

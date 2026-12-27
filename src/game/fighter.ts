@@ -79,6 +79,8 @@ export interface ActiveRushChase {
 }
 
 const FORM_ORDER: FormId[] = ['haiku', 'sonnet', 'opus', 'fable'];
+// 按当前档位索引，分别对应升至二阶、三阶、四阶的单次费用。
+const UPGRADE_COSTS = [1, 1, 2] as const;
 
 const FORM_PRIMARY_HEX: Record<AnyFormId, string> = {
   luna: GPT_FORMS.luna.visual.aura.outer,
@@ -117,10 +119,12 @@ export class Fighter {
 
   public hp: number;
   public hpTrail: number;
+  public damageTakenThisBattle = 0;
+  public guardBreaksTakenThisBattle = 0;
   public ki = 100; // 0..500 (5 bars × 100)
   public readonly maxKi = 500;
   public blastStock = 1; // 0..5
-  public blastStockGauge = 0; // 0..1 进度
+  public blastStockGauge = 0; // 下一格的实际进度，满 5 格时为 0，满条仅供 HUD 显示
   public damageAccumForStock = 0;
   public sparking = false;
   public sparkingGauge = 0; // 0..100
@@ -128,9 +132,9 @@ export class Fighter {
 
   // 角色形态状态
   public formId: AnyFormId | null = null;
-  // HUD 沿用原字段，两位四阶角色共享剩余时间。Astra 每次变身另有总续时额度。
+  // 四阶倒计时沿用 HUD 字段，每次变身的累计续时有独立上限。
   public fableTimer = 0;
-  private astraExtensionLeft = 0;
+  private formExtensionLeft = 0;
 
   private get fourthTierUnlocked(): boolean {
     return this.hp <= this.profile.maxHp * 0.5 || this.sparking;
@@ -138,6 +142,7 @@ export class Fighter {
   public opusZeroKiTimer = 0;
   public opusFatigueTimer = 0;
   public transformCooldown = 0;
+  private upkeepGrace = 0;
   public pendingTransformTarget: AnyFormId | null = null;
   public transformShockwaveDone = false;
 
@@ -642,7 +647,13 @@ export class Fighter {
     this.emblemRotSpeed = formId === 'r' ? 1.35 : formId === 'pro' ? 1.05 : 1.5;
   }
 
+  private resetFormTimer(limit: FormDef['maintenance']): void {
+    this.fableTimer = (limit.timeLimitMs ?? 0) / 1000;
+    this.formExtensionLeft = Math.max(0, (limit.timeLimitMaxMs ?? 0) / 1000 - this.fableTimer);
+  }
+
   public setForm(newForm: AnyFormId): void {
+    this.upkeepGrace = 0;
     if (this.isDeepSeek && (newForm === 'flash' || newForm === 'pro' || newForm === 'r')) {
       this.formId = newForm;
       this.tidalBarrierTimer = 0;
@@ -654,9 +665,7 @@ export class Fighter {
     }
     if (this.isGpt && isGptForm(newForm)) {
       this.formId = newForm;
-      const limit = GPT_FORMS[newForm].maintenance;
-      this.fableTimer = (limit.timeLimitMs ?? 0) / 1000;
-      this.astraExtensionLeft = (limit.timeLimitMaxMs ?? 0) / 1000 - this.fableTimer;
+      this.resetFormTimer(GPT_FORMS[newForm].maintenance);
       this.resonanceHits = 0;
       this.gptCastSlot = null;
       this.applyFormVisuals(newForm);
@@ -664,9 +673,7 @@ export class Fighter {
     }
     if (this.isGemini && isGeminiForm(newForm)) {
       this.formId = newForm;
-      const limit = GEMINI_FORMS[newForm].maintenance;
-      this.fableTimer = (limit.timeLimitMs ?? 0) / 1000;
-      this.astraExtensionLeft = (limit.timeLimitMaxMs ?? 0) / 1000 - this.fableTimer;
+      this.resetFormTimer(GEMINI_FORMS[newForm].maintenance);
       this.resonanceHits = 0;
       this.gptCastSlot = null;
       this.applyFormVisuals(newForm);
@@ -678,11 +685,7 @@ export class Fighter {
     this.rhymeStacks = 0;
     this.lastRhymeType = null;
     this.opusZeroKiTimer = 0;
-    if (newForm === 'fable') {
-      this.fableTimer = 25.0;
-    } else {
-      this.fableTimer = 0;
-    }
+    this.resetFormTimer(CLAUDE_MOVESET.forms[newForm].maintenance);
     if (newForm !== 'opus') {
       this.armorBuffTimer = 0;
     }
@@ -695,6 +698,8 @@ export class Fighter {
     this.yaw = yaw;
     this.hp = this.profile.maxHp;
     this.hpTrail = this.profile.maxHp;
+    this.damageTakenThisBattle = 0;
+    this.guardBreaksTakenThisBattle = 0;
     this.ki = 100;
     this.isHyperDashing = false;
     this.isBurstSmash = false;
@@ -894,7 +899,7 @@ export class Fighter {
 
   public addBlastStock(amount: number): void {
     this.blastStock = Math.max(0, Math.min(5, this.blastStock + amount));
-    if (this.blastStock >= 5) this.blastStockGauge = 1;
+    if (this.blastStock >= 5) this.blastStockGauge = 0;
   }
 
   /** 获取抓取举起右手掌心世界坐标（供被抓者脖颈精准吸附与蒸馏流光落点使用） */
@@ -910,10 +915,7 @@ export class Fighter {
 
   /** 主动增加算力或饭团进度（命中对手与聚气时调用；变身后收集算力更快！） */
   public addTokenProgress(delta: number): void {
-    if (this.blastStock >= 5) {
-      this.blastStockGauge = 1;
-      return;
-    }
+    if (this.blastStock >= 5) return;
     const tier = this.getFormTier();
     const formGainMul = tier === 3 ? 1.65 : tier === 2 ? 1.45 : tier === 1 ? 1.25 : 1.0;
     this.blastStockGauge += delta * formGainMul;
@@ -1008,17 +1010,11 @@ export class Fighter {
       }
       this.lastRhymeType = source;
     }
-    if ((this.formId === 'astra' || this.formId === 'carbon') && this.fableTimer > 0 && dmg > 0 && this.astraExtensionLeft > 0) {
-      const extMs = this.formId === 'carbon'
-        ? GEMINI_FORMS.carbon.maintenance.timeExtendPerHitMs!
-        : GPT_FORMS.astra.maintenance.timeExtendPerHitMs!;
-      const extra = Math.min(this.astraExtensionLeft, extMs / 1000);
-      this.astraExtensionLeft -= extra;
+    if (dmg > 0 && this.fableTimer > 0 && this.formExtensionLeft > 0) {
+      const extMs = this.getFormDef()?.maintenance.timeExtendPerHitMs ?? 0;
+      const extra = Math.min(this.formExtensionLeft, extMs / 1000);
+      this.formExtensionLeft -= extra;
       this.fableTimer += extra;
-    }
-    // fable 命中延长篇章计时 +0.5s（上限 40s）
-    if (this.formId === 'fable' && this.fableTimer > 0) {
-      this.fableTimer = Math.min(40, this.fableTimer + 0.5);
     }
   }
 
@@ -1042,6 +1038,29 @@ export class Fighter {
     if (this.state === 'charge' && this.ki >= this.maxKi - 1 && !this.sparking && !isHeavyOrSkill) return true;
     if (this.sparking && !isHeavyOrSkill) return true;
     return false;
+  }
+
+  /** 按实际扣血累计，回血不会抹掉先前的伤害，防御削血保底 1 HP。 */
+  private loseHp(amount: number, guarded: boolean): number {
+    const dealt = Math.min(Math.max(0, this.hp - (guarded ? 1 : 0)), amount);
+    this.hp -= dealt;
+    this.damageTakenThisBattle += dealt;
+    return dealt;
+  }
+
+  /** 防御被击碎或因格挡耗尽 Token 时记录一次，返回本次是否触发气竭。 */
+  public resolveGuardHit(cost: number, guardCrush = false, exhaustionDuration = 2.6): boolean {
+    if (!this.sparking) this.addKi(-cost);
+    const exhausted = !this.sparking && this.ki <= 0.1;
+    if (guardCrush || exhausted) this.guardBreaksTakenThisBattle += 1;
+    if (exhausted) {
+      this.ki = 0;
+      this.kiExhausted = true;
+      this.kiRecoverGoal = 110;
+      this.state = 'ki_exhausted';
+      this.stateTimer = exhaustionDuration;
+    }
+    return exhausted;
   }
 
   public takeDamage(
@@ -1091,26 +1110,12 @@ export class Fighter {
     const guardable = opts?.guardable !== false && !isBackHit;
     const guarded = this.state === 'guard' && guardable;
     const chipRatio = opts?.chipRatio ?? 0.25;
-    let kiExhaustedTriggered = false;
-
-    // 防御挡招支付 Token；若 Token 归零立即进气竭喘息态！
-    if (guarded && !this.sparking) {
-      const cost = opts?.guardKiCost ?? (opts?.isHeavyOrSkill ? 14 : 6);
-      this.addKi(-cost);
-      if (this.ki <= 0.1) {
-        this.ki = 0;
-        this.kiExhausted = true;
-        this.kiRecoverGoal = 110;
-        this.state = 'ki_exhausted';
-        this.stateTimer = 2.6;
-        kiExhaustedTriggered = true;
-      }
-    }
+    const guardCost = opts?.guardKiCost ?? (opts?.isHeavyOrSkill ? 14 : 6);
+    const kiExhaustedTriggered = guarded && this.resolveGuardHit(guardCost, opts?.guardCrush);
 
     if (guarded && opts?.guardCrush) {
       // 破防！
-      const finalDmg = Math.min(Math.max(0, this.hp - 1), dmg * mult * 0.45);
-      this.hp = Math.max(1, this.hp - finalDmg);
+      const finalDmg = this.loseHp(dmg * mult * 0.45, true);
       this.hitFlash = 1.0;
       this.shakeTimer = 0.14;
       this.state = 'guard_broken';
@@ -1121,8 +1126,7 @@ export class Fighter {
 
     // 防御削血绝不致死（最低保底 1 HP）！
     const rawFinal = guarded ? dmg * mult * chipRatio : dmg * mult;
-    const finalDmg = guarded ? Math.min(Math.max(0, this.hp - 1), rawFinal) : rawFinal;
-    this.hp = Math.max(guarded ? 1 : 0, this.hp - finalDmg);
+    const finalDmg = this.loseHp(rawFinal, guarded);
     this.hitFlash = guarded ? 0.35 : 1.0;
     this.shakeTimer = guarded ? 0.06 : 0.11;
     if (!guarded) {
@@ -1247,81 +1251,66 @@ export class Fighter {
       return { ok: false, target: null, cost: 0, reason: '当前状态不可变身' };
     }
 
-    // DeepSeek 三阶变身：Flash -> Pro (2珠) -> R (2珠)；双击 skip 从 Flash 直跃 R (4珠)，与 Claude 同阶成本对称
-    if (this.isDeepSeek) {
-      const idx = DEEPSEEK_FORM_ORDER.indexOf(this.deepSeekFormId);
-      if (this.transformCooldown > 0) {
-        return { ok: false, target: null, cost: 0, reason: '变身冷却中' };
-      }
-      if (mode === 'skip' && this.deepSeekFormId === 'flash' && this.blastStock >= 4) {
-        return { ok: true, target: 'r', cost: 4 };
-      }
-      if (idx >= DEEPSEEK_FORM_ORDER.length - 1) {
-        return { ok: false, target: null, cost: 0, reason: '已达终极档位 R' };
-      }
-      const step = DEEPSEEK_CONFIG.transformation.upgradeSteps[idx];
-      const nextForm = step?.to ?? DEEPSEEK_FORM_ORDER[idx + 1];
-      const cost = 2; // 统一同阶变身成本（与 Claude Haiku→Sonnet→Opus 1:1 对称）
-      if (this.blastStock < cost) {
-        return { ok: false, target: nextForm, cost, reason: `需要 ${cost} ${this.tokenUnit}` };
-      }
-      return { ok: true, target: nextForm, cost };
+    const tier = this.getFormTier();
+    const target = this.formOrder[tier + 1];
+    if (!target) return { ok: false, target: null, cost: 0, reason: '已达终极形态' };
+    const cost = this.nextTransformCost;
+    if (this.transformCooldown > 0) return { ok: false, target, cost, reason: '变身冷却中' };
+    if (tier === 2 && !this.fourthTierUnlocked) {
+      return { ok: false, target, cost, reason: '需 HP≤50% 或处于爆气状态' };
     }
-
-    if (this.isGpt && isGptForm(this.formId)) {
-      const tier = GPT_ORDER.indexOf(this.formId);
-      // ChatGPT 始终逐阶升格，双击变身也只前进一步。
-      const target = GPT_ORDER[tier + 1] ?? null;
-      if (!target) return { ok: false, target, cost: 0, reason: '已达 Astra' };
-      const cost = 2;
-      if (this.transformCooldown > 0) return { ok: false, target, cost, reason: '变身冷却中' };
-      if (target === 'astra' && !this.fourthTierUnlocked) {
-        return { ok: false, target, cost, reason: '需 HP≤50% 或处于爆气状态' };
-      }
-      if (this.blastStock < cost) return { ok: false, target, cost, reason: '需要 2 算力' };
-      return { ok: true, target, cost };
+    if (this.blastStock < cost) {
+      return { ok: false, target, cost, reason: `需要 ${cost} ${this.tokenUnit}` };
     }
-    if (this.isGemini && isGeminiForm(this.formId)) {
-      const tier = GEMINI_ORDER.indexOf(this.formId);
-      const target = GEMINI_ORDER[tier + 1] ?? null;
-      if (!target) return { ok: false, target, cost: 0, reason: '已达 Carbon' };
-      const cost = 2;
-      if (this.transformCooldown > 0) return { ok: false, target, cost, reason: '变身冷却中' };
-      if (target === 'carbon' && !this.fourthTierUnlocked) {
-        return { ok: false, target, cost, reason: '需 HP≤50% 或处于爆气状态' };
-      }
-      if (this.blastStock < cost) return { ok: false, target, cost, reason: '需要 2 算力' };
-      return { ok: true, target, cost };
-    }
-    if (!this.isClaude || !this.formId) return { ok: false, target: null, cost: 0, reason: '非变身角色' };
-    const idx = FORM_ORDER.indexOf(this.formId as FormId);
-    if (this.transformCooldown > 0) {
-      return { ok: false, target: null, cost: 0, reason: '变身冷却中' };
-    }
-
-    const fableUnlocked = this.fourthTierUnlocked;
-
-    if (mode === 'skip') {
-      if (this.formId === 'haiku' && this.blastStock >= 4) {
-        return { ok: true, target: 'opus', cost: 4 };
-      }
-      if (this.formId === 'sonnet' && this.blastStock >= 4 && fableUnlocked) {
-        return { ok: true, target: 'fable', cost: 4 };
-      }
-    }
-
-    if (idx >= FORM_ORDER.length - 1) return { ok: false, target: null, cost: 0, reason: '已达终极形态' };
-    const nextForm = FORM_ORDER[idx + 1];
-    if (nextForm === 'fable' && !fableUnlocked) {
-      return { ok: false, target: nextForm, cost: 2, reason: '需 HP≤50% 或处于爆气状态' };
-    }
-    if (this.blastStock < 2) {
-      return { ok: false, target: nextForm, cost: 2, reason: `需要 2 ${this.tokenUnit}` };
-    }
-    return { ok: true, target: nextForm, cost: 2 };
+    const skip = mode === 'skip' ? this.skipRoute(0) : null;
+    return { ok: true, ...(skip ?? { target, cost }) };
   }
 
-  public updateTimers(dt: number, infiniteTokens = false, infiniteSparking = false): { autoRevertTo: AnyFormId | null; reason: string } {
+  private get formOrder(): readonly AnyFormId[] {
+    if (this.isDeepSeek) return DEEPSEEK_FORM_ORDER;
+    if (this.isGpt) return GPT_ORDER;
+    if (this.isGemini) return GEMINI_ORDER;
+    return FORM_ORDER;
+  }
+
+  public get nextTransformCost(): number {
+    const tier = this.getFormTier();
+    return tier + 1 < this.formOrder.length ? UPGRADE_COSTS[tier] : 0;
+  }
+
+  // 仅 Claude 与 DeepSeek 能连升两阶，算力不足或第四阶未解锁时保留普通升阶。
+  private skipRoute(prepaid: number): { target: AnyFormId; cost: number } | null {
+    if (!this.isClaude && !this.isDeepSeek) return null;
+    const tier = this.getFormTier();
+    const target = this.formOrder[tier + 2];
+    if (!target || (tier === 1 && !this.fourthTierUnlocked)) return null;
+    const cost = UPGRADE_COSTS[tier] + UPGRADE_COSTS[tier + 1] - prepaid;
+    return this.blastStock >= cost ? { target, cost } : null;
+  }
+
+  // 第二次按键跨帧到达时，演出已经开始。只补差额，不再启动第二次演出。
+  public trySkipPendingTransform(): void {
+    if (this.state !== 'transform' || this.pendingTransformTarget !== this.formOrder[this.getFormTier() + 1]) return;
+    const skip = this.skipRoute(this.nextTransformCost);
+    if (skip && this.spendBlastStock(skip.cost)) this.pendingTransformTarget = skip.target;
+  }
+
+  public applyPendingTransform(): boolean {
+    if (this.state !== 'transform' || !this.pendingTransformTarget) return false;
+    this.setForm(this.pendingTransformTarget);
+    this.pendingTransformTarget = null;
+    this.addKi(40);
+    // 刚好付清升阶费用时，演出后至少有 3 秒积累算力。只延缓耗尽退变，不返还算力。
+    if (this.blastStock === 0) this.upkeepGrace = 3;
+    return true;
+  }
+
+  public updateTimers(
+    dt: number,
+    infiniteTokens = false,
+    infiniteSparking = false,
+    transformInput: TransformAction | null = null
+  ): { autoRevertTo: AnyFormId | null; reason: string } {
     let autoRevertTo: AnyFormId | null = null;
     let reason = '';
 
@@ -1456,9 +1445,10 @@ export class Fighter {
     const stats = this.getEffectiveStats();
     const rate = this.getTokenDrainRate();
     if (this.state !== 'ko' && this.state !== 'transform') {
+      this.upkeepGrace = Math.max(0, this.upkeepGrace - dt);
       if (infiniteTokens) {
         this.blastStock = 5;
-        this.blastStockGauge = 1;
+        this.blastStockGauge = 0;
       } else if (rate > 0) {
         if (this.blastStock < 5) {
           this.blastStockGauge += rate * dt * stats.blastStockRegenMul;
@@ -1466,16 +1456,16 @@ export class Fighter {
             this.blastStockGauge -= 1;
             this.addBlastStock(1);
           }
-        } else {
-          this.blastStockGauge = 1;
         }
-      } else {
-        // 变身期间消耗算力或饭团
+      } else if (!transformInput || !this.canTransform(transformInput).ok) {
+        // 先按玩家看到的余额支付可执行的变身，避免本帧维持费抢先扣走一整格。
         this.blastStockGauge += rate * dt;
         if (this.blastStockGauge < 0) {
           if (this.blastStock > 0) {
             this.blastStock -= 1;
             this.blastStockGauge = 1 + this.blastStockGauge;
+          } else if (this.upkeepGrace > 0) {
+            this.blastStockGauge = 0;
           } else {
             this.blastStockGauge = 0;
             const baseForm = this.getBaseFormId();
@@ -1531,8 +1521,8 @@ export class Fighter {
     // 四阶到期后退回本角色的三阶，结束爆气，保留一格 Token。
     if ((this.formId === 'fable' || this.formId === 'astra' || this.formId === 'carbon') && this.state !== 'ko' && this.state !== 'transform') {
       this.fableTimer -= dt;
-      // 减去固定时间步后可能残留极小正数，避免 Astra/Carbon 多维持一帧。
-      if (this.fableTimer <= (this.formId === 'astra' || this.formId === 'carbon' ? 1e-9 : 0)) {
+      // 减去固定时间步后可能残留极小正数，避免四阶形态多维持一帧。
+      if (this.fableTimer <= 1e-9) {
         autoRevertTo = this.formId === 'astra' ? 'sol' : this.formId === 'carbon' ? 'neon' : 'opus';
         this.setForm(autoRevertTo);
         this.ki = 100;
@@ -2155,7 +2145,7 @@ export class Fighter {
       chips.push({
         key: 'L / ↓+O+U',
         name: tx.target ? `${(isGptForm(tx.target) ? GPT_FORMS[tx.target] : isGeminiForm(tx.target) ? GEMINI_FORMS[tx.target] : CLAUDE_MOVESET.forms[tx.target as FormId]).nameZh}` : '已达终极',
-        cost: (tx.target === 'astra' || tx.target === 'carbon') && !this.fourthTierUnlocked ? '半血或爆气' : tx.target ? `${tx.cost}${stockUnit}` : '',
+        cost: (tx.target === 'astra' || tx.target === 'carbon' || tx.target === 'fable') && !this.fourthTierUnlocked ? '半血或爆气' : tx.target ? `${tx.cost}${stockUnit}` : '',
         ready: tx.ok,
         highlight: tx.ok,
         slot: 'transform',
@@ -2504,7 +2494,7 @@ export class Fighter {
       ki: Math.round(this.ki),
       maxKi: this.maxKi,
       blastStock: this.blastStock,
-      blastStockProgress: this.blastStockGauge,
+      blastStockProgress: this.blastStock >= 5 ? 1 : this.blastStockGauge,
       sparking: this.sparking,
       sparkingGauge: Math.round(this.sparkingGauge),
       combo: this.comboCount,

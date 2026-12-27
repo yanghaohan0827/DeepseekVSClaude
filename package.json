@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "test": "node --test scripts/combat.test.mjs",
     "preview": "vite preview",
     "convert-models": "node scripts/convert-stl.mjs",
     "rig-models": "node scripts/rig-and-animate.mjs"

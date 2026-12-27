@@ -12,6 +12,7 @@ import {
   ACTION_LABELS,
   BINDABLE_ACTIONS,
   DEFAULT_KEY_BINDINGS,
+  MOVEMENT_KEYS,
   formatKeyCode,
   formatSlotKey,
   type BindableAction,
@@ -1219,12 +1220,12 @@ export class HudView {
         contentHtml = `
           ${isGpt ? `<div class="ml-combo-section">
             <div class="ml-sec-title">Luna → Terra → Sol → Astra</div>
-            <p class="ml-passive-desc">每次按 ${kP} 消耗 2 算力升一阶。变身会持续消耗算力，近战命中和聚气能加快积累。</p>
+            <p class="ml-passive-desc">按 ${kP} 逐阶变身。变身后持续消耗算力，近战命中和聚气能加快积累。</p>
             <p class="ml-passive-desc">挑空追击　${kJ} × 2 → ${kI} → ${kJ}（留 100 Token）</p>
             <p class="ml-passive-desc">共振下砸　${kJ} × 3 → ${kI}　｜　绕背击飞　${kJ} × 4 → ${kI}</p>
           </div>` : isGemini ? `<div class="ml-combo-section">
             <div class="ml-sec-title">Hydrogen → Helium → Neon → Carbon</div>
-            <p class="ml-passive-desc">按能力递增逐阶升变（每次按 ${kP} 消耗 2 算力）。Helium 享省气并行折扣；Carbon 需半血或爆气从 Neon 升阶，限时 25 秒、命中续时上限 40 秒。</p>
+            <p class="ml-passive-desc">按 ${kP} 逐阶变身。Helium 享省气并行折扣；Carbon 需半血或爆气从 Neon 升阶，限时 25 秒、命中续时上限 40 秒。</p>
             <p class="ml-passive-desc">挑空追击　${kJ} × 2 → ${kI} → ${kJ}（留 100 Token）</p>
             <p class="ml-passive-desc">星尾下劈　${kJ} × 3 → ${kI}　｜　瞬影背袭　${kJ} × 4 → ${kI}</p>
           </div>` : ''}
@@ -1282,7 +1283,10 @@ export class HudView {
             <span><kbd>${kU}+${kI}</kbd> 识破弹反</span>
             <span><kbd>${kO}</kbd> 充Token(满后进入爆气)</span>
             <span><kbd>${kM}/${kN}</kbd> 升降</span>
-            <span><kbd>${kP}</kbd> 变身升阶</span>
+            <span><kbd>${kP}</kbd> 变身升阶（二、三阶各 1 ${stockUnit}${this.movelistChar === 'deepseek' ? '' : '，四阶 2 算力，需半血或爆气'}）</span>
+            ${this.movelistChar === 'claude' || this.movelistChar === 'deepseek'
+              ? `<span>300 毫秒内双击 <kbd>${kP}</kbd> 跳阶（一阶到三阶 2 ${stockUnit}${this.movelistChar === 'claude' ? '，二阶到四阶 3 算力' : ''}）</span>`
+              : ''}
           </div>
 
           <div class="ml-grid ${this.movelistView === 'combos' ? 'combos-mode' : 'details-mode'}">${contentHtml}</div>
@@ -1460,6 +1464,7 @@ export class HudView {
             <span class="st-label">自定义按键映射（同步 PC 键盘与手机按键标签，冲突自动互换）</span>
             <button class="mini-reset" id="set-kb-reset">恢复默认键位</button>
           </div>
+          <div class="st-desc" id="kb-hint" aria-live="polite">WASD 和方向键固定用于移动，按 Esc 取消改键。</div>
           <div class="kb-grid">${keyRows}</div>
         </div>
       `;
@@ -1602,6 +1607,11 @@ export class HudView {
           if (e.code === 'Escape') {
             this.detachRebindKey();
             if (this.latestSnap) this.renderSettingsPage(this.latestSnap);
+            return;
+          }
+          if (MOVEMENT_KEYS.has(e.code)) {
+            const hint = this.root.querySelector('#kb-hint');
+            if (hint) hint.textContent = `${formatKeyCode(e.code)} 已用于移动，请按其他键或按 Esc 取消。`;
             return;
           }
           const targetAction = this.rebindAction;

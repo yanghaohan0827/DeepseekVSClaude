@@ -185,10 +185,16 @@ export class FighterAI {
     return Math.min(420, Math.max(220, Math.min(...valid)));
   }
 
+  private canAffordTransform(self: Fighter): boolean {
+    if (!self.canTransform('next').ok) return false;
+    // 平时预留少量维持进度，残血时允许用掉最后一点算力。
+    return self.blastStock > self.nextTransformCost || self.blastStockGauge >= 0.1 || self.hp < self.profile.maxHp * 0.45;
+  }
+
   private findSafeBlast1Slot(self: Fighter): SkillSlot | null {
+    // 给下一次升阶留足算力，受压时才提前用掉。
+    const reserve = self.hp > 300 ? self.nextTransformCost : 0;
     if (self.isGpt || self.isGemini) {
-      // 给下一次升阶留足算力，受压时才提前用掉。
-      const reserve = self.getFormTier() < 3 && self.hp > 300 ? 2 : 0;
       if (self.blastStock - reserve >= 2 && self.armorBuffTimer <= 0 && self.ki < 180) return 'blast1_b';
       if (self.blastStock > reserve && self.autoDodgeCharges === 0) return 'blast1_a';
       return null;
@@ -202,8 +208,6 @@ export class FighterAI {
       self.causalCounterTimer > 0 ||
       self.tidalBarrierCharges > 0 ||
       self.autoDodgeCharges > 0;
-    const maxTier = self.isDeepSeek ? 2 : 3;
-    const reserve = self.getFormTier() < maxTier && self.hp > 300 ? 2 : 0;
     for (const slot of ['blast1_a', 'blast1_b'] as SkillSlot[]) {
       const info = this.getSkillInfo(self, slot);
       if (!info.ready) continue;
@@ -472,10 +476,9 @@ export class FighterAI {
     }
 
     // 1) 智能变身（安全间距且算力足以维持时果断升阶；变身后收集算力更快！）
-    if (!easy && self.canTransform('next').ok) {
+    if (!easy && this.canAffordTransform(self)) {
       const safe = dist > 8.5 || target.state === 'knockback' || target.state === 'knockdown';
-      const stockOk = !self.isTransformed() || self.blastStock >= 2 || self.hp < self.profile.maxHp * 0.45;
-      if (safe && stockOk && this.rollFrame(hard ? 0.09 : 0.025, dt)) {
+      if (safe && this.rollFrame(hard ? 0.09 : 0.025, dt)) {
         inp.transformAction = 'next';
         return inp;
       }
@@ -1233,10 +1236,9 @@ export class FighterAI {
     }
 
     // 10) 融合版果断变身（兼顾算力维持风险）& 角色专属反制钓招
-    if (self.canTransform('next').ok) {
+    if (this.canAffordTransform(self)) {
       const safe = dist > 8.5 || target.state === 'knockback' || target.state === 'knockdown';
-      const stockSafe = !self.isTransformed() || self.blastStock >= 2 || self.hp < self.profile.maxHp * 0.45;
-      if (safe && stockSafe) {
+      if (safe) {
         inp.transformAction = 'next';
         return inp;
       }
