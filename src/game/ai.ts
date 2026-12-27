@@ -6,6 +6,10 @@ import type { Projectile } from './effects';
 import type { Fighter, FighterInput } from './fighter';
 import { DISTILL_TOKEN_LIMIT, type AiPersonality, type GameMode, type TrainingAiPreset } from './types';
 
+const TRANSFORM_MIN_TOKEN = 200;
+const TOKEN_RESERVE = DISTILL_TOKEN_LIMIT + 10;
+const UPKEEP_SECONDS = 8;
+
 function emptyInput(): FighterInput {
   return {
     moveForward: 0,
@@ -100,7 +104,7 @@ export class FighterAI {
       const stockCost = sk.cost.blastStock ?? 0;
       const ultOk = !sk.requirement.sparkingOnly || self.sparking;
       const notSpOk = !sk.requirement.notWhileSparking || !self.sparking;
-      const kiOk = sk.requirement.sparkingOnly ? self.sparking : (self.sparking || self.ki >= kiCost);
+      const kiOk = sk.requirement.sparkingOnly ? self.sparking : (self.sparking || self.ki >= this.attackBudget(self, kiCost));
       const stockOk = self.blastStock >= stockCost;
       const ready = ultOk && notSpOk && kiOk && stockOk;
       return {
@@ -120,7 +124,7 @@ export class FighterAI {
       const ultOk = !sk.isUltimate || self.sparking;
       const notSpOk = !sk.instantSparking || !self.sparking;
       const minKiOk = sk.instantSparking ? self.ki >= sk.instantSparking.minKiBeforeCast : true;
-      const kiOk = sk.isUltimate ? self.sparking : (self.sparking || self.ki >= kiCost);
+      const kiOk = sk.isUltimate ? self.sparking : (self.sparking || self.ki >= this.attackBudget(self, kiCost));
       const stockOk = self.blastStock >= stockCost;
       const ready = ultOk && notSpOk && minKiOk && kiOk && stockOk;
       return {
@@ -176,27 +180,66 @@ export class FighterAI {
     return Math.random() < w0 / (w0 + w1) ? candidates[0].slot : candidates[1].slot;
   }
 
-  /** 获取角色常态 Blast 2 所需的最低 Token 目标（避免 300/400 气耗的重型形态在 220 就停蓄，永远放不出大招） */
-  private getMinBlast2KiCost(self: Fighter): number {
+  // 变身后出招尽量留出一次蒸馏加少量防御的 Token，突进技按命中后的全额费用计算。
+  private attackBudget(self: Fighter, cost: number): number {
+    if (!self.isTransformed() || cost <= 0) return cost;
+    return Math.min(self.maxKi, cost + TOKEN_RESERVE);
+  }
+
+  private getBlast2ChargeTarget(self: Fighter): number {
     const a = this.getSkillInfo(self, 'blast2_a').kiCost;
     const b = this.getSkillInfo(self, 'blast2_b').kiCost;
     const valid = [a, b].filter((c) => c > 0 && c < 900);
     if (valid.length === 0) return 220;
-    return Math.min(420, Math.max(220, Math.min(...valid)));
+    return Math.max(220, this.attackBudget(self, Math.min(...valid)));
   }
 
-  private canAffordTransform(self: Fighter): boolean {
-    if (!self.canTransform('next').ok) return false;
-    // 平时预留少量维持进度，残血时允许用掉最后一点算力。
-    return self.blastStock > self.nextTransformCost || self.blastStockGauge >= 0.1 || self.hp < self.profile.maxHp * 0.45;
+  // 读取目标形态的算力变化率。能自行恢复算力的形态无需额外预留。
+  private upkeepReserve(self: Fighter, form = self.formId): number {
+    return Math.max(0, -self.getTokenDrainRate(form)) * UPKEEP_SECONDS;
+  }
+
+  /** 在安全距离准备变身，优先用聚气补足 Token 和维持算力。 */
+  private planFormAction(
+    self: Fighter, target: Fighter, dist: number, inp: FighterInput, chance: number, dt: number
+  ): boolean {
+    if (self.isBusyLocked() || self.activeRush || self.freezeTimer > 0 || !self.lockedOn) return false;
+    if (target.state === 'grab_lunge' || target.activeRush) return false;
+    const down = target.state === 'knockback' || target.state === 'knockdown';
+    if (!down && dist < 12) return false;
+
+    const next = self.canTransform('next');
+    const stock = self.blastStock + self.blastStockGauge;
+    const canUpgrade = next.ok && next.target !== null;
+    if (
+      canUpgrade && self.ki >= TRANSFORM_MIN_TOKEN &&
+      stock - next.cost >= this.upkeepReserve(self, next.target)
+    ) {
+      if (chance < 1 && !this.rollFrame(chance, dt)) return false;
+      inp.transformAction = 'next';
+      return true;
+    }
+
+    // 有机会变身却缺资源时主动聚气。已变身的角色也要在空槽前找机会续航。
+    const low = self.isTransformed() && (self.ki < TOKEN_RESERVE + 40 || stock < this.upkeepReserve(self));
+    if ((canUpgrade || low) && !self.sparking && (dist >= 12 || (down && dist >= 7))) {
+      inp.charge = true;
+      return true;
+    }
+    return false;
+  }
+
+  private availableStock(self: Fighter): number {
+    const upkeep = this.upkeepReserve(self);
+    const reserve = self.hp > 300 ? self.nextTransformCost : 0;
+    return Math.min(self.blastStock - reserve, Math.floor(self.blastStock + self.blastStockGauge - upkeep));
   }
 
   private findSafeBlast1Slot(self: Fighter): SkillSlot | null {
-    // 给下一次升阶留足算力，受压时才提前用掉。
-    const reserve = self.hp > 300 ? self.nextTransformCost : 0;
+    const available = this.availableStock(self);
     if (self.isGpt || self.isGemini) {
-      if (self.blastStock - reserve >= 2 && self.armorBuffTimer <= 0 && self.ki < 180) return 'blast1_b';
-      if (self.blastStock > reserve && self.autoDodgeCharges === 0) return 'blast1_a';
+      if (available >= 2 && self.armorBuffTimer <= 0 && self.ki < 180) return 'blast1_b';
+      if (available >= 1 && self.autoDodgeCharges === 0) return 'blast1_a';
       return null;
     }
     const hasBuff =
@@ -211,7 +254,7 @@ export class FighterAI {
     for (const slot of ['blast1_a', 'blast1_b'] as SkillSlot[]) {
       const info = this.getSkillInfo(self, slot);
       if (!info.ready) continue;
-      if (self.blastStock - reserve < info.stockCost) continue;
+      if (available < info.stockCost) continue;
       if (info.type === 'instant_sparking' && !self.sparking) return slot;
       if (info.type === 'buff' && !hasBuff) return slot;
       if (info.type === 'counter' && !hasCounter) return slot;
@@ -475,15 +518,6 @@ export class FighterAI {
       }
     }
 
-    // 1) 智能变身（安全间距且算力足以维持时果断升阶；变身后收集算力更快！）
-    if (!easy && this.canAffordTransform(self)) {
-      const safe = dist > 8.5 || target.state === 'knockback' || target.state === 'knockdown';
-      if (safe && this.rollFrame(hard ? 0.09 : 0.025, dt)) {
-        inp.transformAction = 'next';
-        return inp;
-      }
-    }
-
     // 1.5) 角色专属博弈：激活因果回响 / 故事改写 / 韵律感知后短暂停步钓对手出手！
     if (!easy && (self.causalCounterTimer > 0 || self.counterTimer > 0) && dist < 12) {
       inp.moveRight = this.strafeDir * 0.25;
@@ -512,7 +546,8 @@ export class FighterAI {
 
     // 3) 击飞对手后的瞬移追击（支持 ↑抽飞砸楼 / ↓下砸造坑 / ←→横绕背踢！）
     if (self.vanishChaseWindow > 0 && self.vanishChaseDelay <= 0 && target.state === 'knockback') {
-      if ((self.sparking || self.ki >= 100) && Math.random() < (hard ? 0.34 : easy ? 0.03 : 0.12)) {
+      const chaseCost = 100 + self.vanishChaseCount * 25;
+      if ((self.sparking || self.ki >= this.attackBudget(self, chaseCost)) && Math.random() < (hard ? 0.34 : easy ? 0.03 : 0.12)) {
         inp.attackPressed = true;
         if (target.pos.y > 12) inp.moveForward = -1;
         else if (Math.random() < 0.45) inp.moveForward = 1;
@@ -636,6 +671,9 @@ export class FighterAI {
       }
     }
 
+    // 先应对来袭光束、冲刺和抓取，再判断是否适合升阶或补充资源。
+    if (!easy && !beamThreat.threat && this.planFormAction(self, target, dist, inp, hard ? 0.09 : 0.025, dt)) return inp;
+
     // 7) 安全状态下主动捡拾废墟掉落物（Token / 算力块 / 大碗米饭）
     if (!easy && (dist > 10 || target.state === 'knockdown' || target.state === 'knockback')) {
       const pk = this.findBestPickup(self, target, pickups, hard ? 22 : 16, hard);
@@ -755,14 +793,14 @@ export class FighterAI {
       dist > 8 &&
       dist < 40 &&
       this.blastTick <= 0 &&
-      (self.ki > 35 || self.sparking) &&
-      !inp.guard &&
+      (self.ki > this.attackBudget(self, 35) || self.sparking) &&
+      !inp.guard && !inp.charge &&
       Math.random() < (hard ? 0.55 : easy ? 0.12 : 0.25)
     ) {
       const wantCharged =
         !easy &&
         dist >= 12 &&
-        (self.ki >= 70 || self.sparking) &&
+        (self.ki >= this.attackBudget(self, 70) || self.sparking) &&
         Math.random() < (hard ? (target.state === 'charge' ? 0.65 : 0.35) : 0.22);
       if (wantCharged) {
         this.blastChargeHold = dt;
@@ -1168,7 +1206,8 @@ export class FighterAI {
     // 8) 击飞对手后的精准方向追击（阶梯气耗 100/125/150 Token，第 4 次触发弹开，留足保命气力！）
     if (self.vanishChaseWindow > 0 && self.vanishChaseDelay <= 0 && target.state === 'knockback' && self.vanishChaseCount < 4) {
       const nextCost = 100 + self.vanishChaseCount * 25;
-      if (self.sparking || self.ki >= nextCost + 90 || (self.ki >= nextCost && self.vanishChaseCount < 2)) {
+      const budget = Math.max(this.attackBudget(self, nextCost), nextCost + (self.vanishChaseCount < 2 ? 0 : 90));
+      if (self.sparking || self.ki >= budget) {
         inp.attackPressed = true;
         if (self.pos.y > 14) {
           inp.moveForward = -1; // 高空砸地制造大弹坑与倒地
@@ -1235,14 +1274,8 @@ export class FighterAI {
       return inp;
     }
 
-    // 10) 融合版果断变身（兼顾算力维持风险）& 角色专属反制钓招
-    if (this.canAffordTransform(self)) {
-      const safe = dist > 8.5 || target.state === 'knockback' || target.state === 'knockdown';
-      if (safe) {
-        inp.transformAction = 'next';
-        return inp;
-      }
-    }
+    // 10) 安全升阶与补给
+    if (this.planFormAction(self, target, dist, inp, 1, dt)) return inp;
     if (self.blastStock >= 1 && dist > 6.5) {
       const b1 = this.findSafeBlast1Slot(self);
       if (b1 && this.rollFrame(0.055, dt)) {
@@ -1269,7 +1302,7 @@ export class FighterAI {
     }
 
     // 12) 空蓝 / 低气保全（修复 ki 120..199 决策死角；进入爆气状态 先校验持有 >=1 颗算力！）
-    const targetKi = this.getMinBlast2KiCost(self);
+    const targetKi = this.getBlast2ChargeTarget(self);
     const lowKi = self.ki < 120 && !self.sparking;
     if (lowKi && dist < 18) {
       const avoid = this.computeObstacleAvoid(self, target.pos, destructibles);
@@ -1279,7 +1312,7 @@ export class FighterAI {
       inp.dash = true;
       return inp;
     }
-    const wantSparkCharge = self.ki >= 480 && !self.sparking && self.blastStock >= 1;
+    const wantSparkCharge = self.ki >= 480 && !self.sparking && this.availableStock(self) >= 1;
     if ((self.ki < targetKi && dist >= 14) || (wantSparkCharge && dist >= 18)) {
       inp.charge = true;
       return inp;

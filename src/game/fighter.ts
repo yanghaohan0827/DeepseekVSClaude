@@ -926,8 +926,8 @@ export class Fighter {
   }
 
   /** 获取当前形态 算力/饭团变化率（正数=恢复/s，负数=变身缓减/s） */
-  public getTokenDrainRate(): number {
-    switch (this.formId) {
+  public getTokenDrainRate(formId: AnyFormId | null = this.formId): number {
+    switch (formId) {
       case 'terra':
       case 'sonnet':
         return -0.015; // ~67s / 1 算力

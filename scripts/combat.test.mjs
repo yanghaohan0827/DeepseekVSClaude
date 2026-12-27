@@ -8,10 +8,11 @@ const vite = await createServer({
   server: { middlewareMode: true, hmr: false, watch: null },
   optimizeDeps: { noDiscovery: true },
 });
-const [fighters, types, bindings] = await Promise.all([
+const [fighters, types, bindings, { FighterAI }] = await Promise.all([
   vite.ssrLoadModule('/src/game/fighter.ts'),
   vite.ssrLoadModule('/src/game/types.ts'),
   vite.ssrLoadModule('/src/game/keyBindings.ts'),
+  vite.ssrLoadModule('/src/game/ai.ts'),
 ]).finally(() => vite.close());
 
 function fighter(id, form) {
@@ -124,4 +125,82 @@ test('移动键不可重绑，战斗按键仍能互换', () => {
   }
   assert.equal(bindings.assignKeyBinding(keys, 'transform', 'KeyJ'), true);
   assert.equal(keys.light, 'KeyL');
+});
+
+test('AI 警戒线同样适用于残血，低 Token 先聚气，资源够时可以升阶', () => {
+  for (const mode of ['pve', 'hard', 'super_ai', 'training']) {
+    for (const id of Object.keys(forms)) {
+      const ai = new FighterAI();
+      ai.rollFrame = () => true;
+      const f = fighter(id);
+      const foe = fighter(id === 'claude' ? 'deepseek' : 'claude');
+      foe.pos.set(0, 0, 20);
+      const decide = () => ai.computeInput(f, foe, 1 / 60, mode, 'aggressive');
+      f.blastStock = 3;
+      f.hp = 100;
+      for (const tokens of [0, 99, 199]) {
+        f.ki = tokens;
+        const input = decide();
+        assert.equal(input.transformAction, null);
+        assert.equal(input.charge, true);
+        assert.equal(input.skillSlotPressed, null);
+        assert.equal(f.canTransform('next').ok, true); // 玩家的变身条件不受影响。
+      }
+      f.ki = 200;
+      assert.equal(decide().transformAction, 'next');
+      foe.pos.z = 4;
+      assert.equal(decide().transformAction, null);
+    }
+  }
+});
+
+test('AI 按目标形态的维持费留足算力，第四阶也不透支', () => {
+  for (const [id, order] of Object.entries(forms)) {
+    const ai = new FighterAI();
+    const foe = fighter(id === 'claude' ? 'deepseek' : 'claude');
+    foe.pos.set(0, 0, 20);
+    for (let i = 0; i < order.length - 1; i++) {
+      const f = fighter(id, order[i]);
+      const decide = () => ai.computeInput(f, foe, 1 / 60, 'super_ai');
+      f.hp = 200;
+      f.ki = 300;
+      f.blastStock = f.nextTransformCost;
+      const needed = Math.max(0, -f.getTokenDrainRate(order[i + 1])) * 8;
+      if (needed > 0) {
+        f.blastStockGauge = needed - 0.01;
+        const input = decide();
+        assert.equal(input.charge, true);
+        assert.equal(input.transformAction, null);
+      }
+      f.blastStockGauge = needed + 0.01;
+      assert.equal(decide().transformAction, 'next');
+    }
+  }
+});
+
+test('变身后的 AI 必杀和追击会预留 Token，爆气不受普通必杀费用限制', () => {
+  for (const [id, order] of Object.entries(forms)) {
+    const ai = new FighterAI();
+    const f = fighter(id, order[1]);
+    for (const slot of ['blast2_a', 'blast2_b']) {
+      const cost = ai.getSkillInfo(f, slot).kiCost;
+      f.ki = cost;
+      assert.equal(ai.getSkillInfo(f, slot).ready, false);
+      f.ki = cost + 110;
+      assert.equal(ai.getSkillInfo(f, slot).ready, true);
+      f.ki = 0;
+      f.sparking = true;
+      assert.equal(ai.getSkillInfo(f, slot).ready, true);
+      f.sparking = false;
+    }
+    const foe = fighter(id === 'claude' ? 'deepseek' : 'claude');
+    foe.pos.set(0, 0, 20);
+    foe.state = 'knockback';
+    f.vanishChaseWindow = 0.5;
+    f.vanishChaseCount = 1;
+    f.ki = 130;
+    assert.equal(ai.computeInput(f, foe, 1 / 60, 'super_ai').attackPressed, false);
+    f.ki = 240;
+    assert.equal(ai.computeInput(f, foe, 1 / 60, 'super_ai').attackPressed, true);
+  }
 });
