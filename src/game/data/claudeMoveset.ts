@@ -744,7 +744,6 @@ export const CLAUDE_MOVESET: CharacterMoveset = {
     input: {
       next: { tokens: ['Down', 'L', 'O'], note: '单按：升一阶（T 单按等价）' },
       skipToMax: { tokens: ['Down', 'L', 'O'], tapCount: 2, note: '300ms 内双击：跳至可负担的最高阶' },
-      revert: { tokens: ['Down', 'L', 'O'], holdMs: 1000, note: '长按 1s：主动降一阶' },
     },
     totalFrames: 54,
     invulnerable: true,
@@ -755,7 +754,6 @@ export const CLAUDE_MOVESET: CharacterMoveset = {
       fable: { radius: 8, damage: 25, knockbackSpeed: 18, destroysProjectiles: true },
     },
     onComplete: { kiGain: 100, keepsSparking: true, resetsSkillCooldowns: false },
-    revert: { frames: 30, kiGain: 50, retransformCooldownMs: 8000 },
     routes: [
       { from: 'haiku', to: 'sonnet', blastStockCost: 2, conditions: [] },
       { from: 'sonnet', to: 'opus', blastStockCost: 2, conditions: [] },

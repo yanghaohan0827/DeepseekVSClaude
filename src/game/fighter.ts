@@ -27,6 +27,8 @@ export type FacialExpression =
   | 'hurt'
   | 'ko';
 
+export type TransformAction = 'next' | 'skip';
+
 export interface FighterInput {
   moveForward: number; // -1..1
   moveRight: number; // -1..1
@@ -52,7 +54,7 @@ export interface FighterInput {
   blastHoldMs: number;
   perceptionPressed: boolean; // U + I
   skillSlotPressed: SkillSlot | null; // O+U, Up+O+U, O+I, Up+O+I, Down+O+I
-  transformAction: 'next' | 'skip' | 'revert' | 'revert_all' | null; // P / ↓+P / 长按P / ↓+O+U
+  transformAction: TransformAction | null;
 }
 
 export interface ActiveRushChase {
@@ -137,7 +139,6 @@ export class Fighter {
   public opusFatigueTimer = 0;
   public transformCooldown = 0;
   public pendingTransformTarget: AnyFormId | null = null;
-  public pendingTransformIsRevert = false;
   public transformShockwaveDone = false;
 
   // DeepSeek 专属状态（潮汐壁垒、思考链超频、因果回响、饭碗演出）
@@ -286,6 +287,7 @@ export class Fighter {
   public grabPhase = 0;
   public grabVictimId: FighterId | null = null;
   public grabDistillAccum = 0;
+  public grabDistillGain = 0;
   public grabDistillFxTimer = 0;
   public grabDistillTickTimer = 0;
   public grabThrowFired = false;
@@ -646,6 +648,7 @@ export class Fighter {
       this.tidalBarrierTimer = 0;
       this.tidalBarrierCharges = 0;
       this.causalCounterTimer = 0;
+      this.cotOverclockTimer = 0;
       this.applyDeepSeekFormVisuals(newForm);
       return;
     }
@@ -715,7 +718,6 @@ export class Fighter {
     this.opusFatigueTimer = 0;
     this.transformCooldown = 0;
     this.pendingTransformTarget = null;
-    this.pendingTransformIsRevert = false;
     this.transformShockwaveDone = false;
 
     this.tidalBarrierTimer = 0;
@@ -777,6 +779,7 @@ export class Fighter {
     this.grabPhase = 0;
     this.grabVictimId = null;
     this.grabDistillAccum = 0;
+    this.grabDistillGain = 0;
     this.grabDistillFxTimer = 0;
     this.grabDistillTickTimer = 0;
     this.grabThrowFired = false;
@@ -822,13 +825,8 @@ export class Fighter {
     this.lastComboStepPlayed = -1;
     this.lastHitFlashTrigger = 0;
 
-    if (this.isClaude) {
-      this.setForm('haiku');
-    } else if (this.isDeepSeek) {
-      this.setForm('flash');
-    } else {
-      this.setForm('luna');
-    }
+    const baseForm = this.getBaseFormId();
+    if (baseForm) this.setForm(baseForm);
 
     if (this.rig.mixer && this.rig.actions.idle) {
       this.rig.mixer.stopAllAction();
@@ -899,24 +897,6 @@ export class Fighter {
     if (this.blastStock >= 5) this.blastStockGauge = 1;
   }
 
-  /** 读取真实连续 Token/饭团总量（0.00 ~ 5.00，避免满 5 颗时进度条满格被误算成 6） */
-  public getEffectiveStockValue(): number {
-    if (this.blastStock >= 5) return 5;
-    return Math.max(0, Math.min(5, this.blastStock + Math.max(0, Math.min(0.999, this.blastStockGauge))));
-  }
-
-  /** 精确写入连续 Token/饭团总量（0.00 ~ 5.00），供蒸馏等量转移使用 */
-  public setEffectiveStockValue(val: number): void {
-    const v = Math.max(0, Math.min(5, val));
-    if (v >= 5 - 1e-4) {
-      this.blastStock = 5;
-      this.blastStockGauge = 1;
-    } else {
-      this.blastStock = Math.floor(v);
-      this.blastStockGauge = v - this.blastStock;
-    }
-  }
-
   /** 获取抓取举起右手掌心世界坐标（供被抓者脖颈精准吸附与蒸馏流光落点使用） */
   public getGrabHandWorldPos(out = new THREE.Vector3()): THREE.Vector3 {
     this.rig.root.updateMatrixWorld(true);
@@ -928,7 +908,7 @@ export class Fighter {
     return out.copy(this.pos).addScaledVector(this.forward, 1.15).add(new THREE.Vector3(0, 2.05, 0));
   }
 
-  /** 主动增加 Token / 饭团进度（命中对手与聚气时调用；变身后收集算力更快！） */
+  /** 主动增加算力或饭团进度（命中对手与聚气时调用；变身后收集算力更快！） */
   public addTokenProgress(delta: number): void {
     if (this.blastStock >= 5) {
       this.blastStockGauge = 1;
@@ -1252,7 +1232,7 @@ export class Fighter {
     }
   }
 
-  public canTransform(mode: 'next' | 'skip' | 'revert' | 'revert_all'): { ok: boolean; target: AnyFormId | null; cost: number; reason?: string } {
+  public canTransform(mode: TransformAction): { ok: boolean; target: AnyFormId | null; cost: number; reason?: string } {
     if (
       this.state === 'hitstun' ||
       this.state === 'knockback' ||
@@ -1270,14 +1250,6 @@ export class Fighter {
     // DeepSeek 三阶变身：Flash -> Pro (2珠) -> R (2珠)；双击 skip 从 Flash 直跃 R (4珠)，与 Claude 同阶成本对称
     if (this.isDeepSeek) {
       const idx = DEEPSEEK_FORM_ORDER.indexOf(this.deepSeekFormId);
-      if (mode === 'revert_all') {
-        if (idx <= 0) return { ok: false, target: null, cost: 0, reason: '已是常态' };
-        return { ok: true, target: DEEPSEEK_FORM_ORDER[0], cost: 0 };
-      }
-      if (mode === 'revert') {
-        if (idx <= 0) return { ok: false, target: null, cost: 0, reason: '已是常态' };
-        return { ok: true, target: DEEPSEEK_FORM_ORDER[idx - 1], cost: 0 };
-      }
       if (this.transformCooldown > 0) {
         return { ok: false, target: null, cost: 0, reason: '变身冷却中' };
       }
@@ -1285,7 +1257,7 @@ export class Fighter {
         return { ok: true, target: 'r', cost: 4 };
       }
       if (idx >= DEEPSEEK_FORM_ORDER.length - 1) {
-        return { ok: false, target: null, cost: 0, reason: '已达终极档位 R（↓+L 降阶 / 长按 L 解除）' };
+        return { ok: false, target: null, cost: 0, reason: '已达终极档位 R' };
       }
       const step = DEEPSEEK_CONFIG.transformation.upgradeSteps[idx];
       const nextForm = step?.to ?? DEEPSEEK_FORM_ORDER[idx + 1];
@@ -1298,9 +1270,6 @@ export class Fighter {
 
     if (this.isGpt && isGptForm(this.formId)) {
       const tier = GPT_ORDER.indexOf(this.formId);
-      if (mode === 'revert' || mode === 'revert_all') {
-        return { ok: tier > 0, target: tier ? GPT_ORDER[mode === 'revert' ? tier - 1 : 0] : null, cost: 0 };
-      }
       // ChatGPT 始终逐阶升格，双击变身也只前进一步。
       const target = GPT_ORDER[tier + 1] ?? null;
       if (!target) return { ok: false, target, cost: 0, reason: '已达 Astra' };
@@ -1314,9 +1283,6 @@ export class Fighter {
     }
     if (this.isGemini && isGeminiForm(this.formId)) {
       const tier = GEMINI_ORDER.indexOf(this.formId);
-      if (mode === 'revert' || mode === 'revert_all') {
-        return { ok: tier > 0, target: tier ? GEMINI_ORDER[mode === 'revert' ? tier - 1 : 0] : null, cost: 0 };
-      }
       const target = GEMINI_ORDER[tier + 1] ?? null;
       if (!target) return { ok: false, target, cost: 0, reason: '已达 Carbon' };
       const cost = 2;
@@ -1329,15 +1295,6 @@ export class Fighter {
     }
     if (!this.isClaude || !this.formId) return { ok: false, target: null, cost: 0, reason: '非变身角色' };
     const idx = FORM_ORDER.indexOf(this.formId as FormId);
-    if (mode === 'revert_all') {
-      if (idx <= 0) return { ok: false, target: null, cost: 0, reason: '已是常态' };
-      return { ok: true, target: FORM_ORDER[0], cost: 0 };
-    }
-    if (mode === 'revert') {
-      if (idx <= 0) return { ok: false, target: null, cost: 0, reason: '已是常态' };
-      return { ok: true, target: FORM_ORDER[idx - 1], cost: 0 };
-    }
-
     if (this.transformCooldown > 0) {
       return { ok: false, target: null, cost: 0, reason: '变身冷却中' };
     }
@@ -1353,7 +1310,7 @@ export class Fighter {
       }
     }
 
-    if (idx >= FORM_ORDER.length - 1) return { ok: false, target: null, cost: 0, reason: '已达终极形态（↓+L 降阶 / 长按 L 解除）' };
+    if (idx >= FORM_ORDER.length - 1) return { ok: false, target: null, cost: 0, reason: '已达终极形态' };
     const nextForm = FORM_ORDER[idx + 1];
     if (nextForm === 'fable' && !fableUnlocked) {
       return { ok: false, target: nextForm, cost: 2, reason: '需 HP≤50% 或处于爆气状态' };
@@ -1495,7 +1452,7 @@ export class Fighter {
       this.hpTrail = this.hp;
     }
 
-    // Token / 饭团生态：常态缓慢恢复；变身档位持续缓减（越高阶烧得越快），归零强制降回最低常态！
+    // 算力（饭团）按形态恢复或消耗，维持资源耗尽时返回基础形态。
     const stats = this.getEffectiveStats();
     const rate = this.getTokenDrainRate();
     if (this.state !== 'ko' && this.state !== 'transform') {
@@ -1513,7 +1470,7 @@ export class Fighter {
           this.blastStockGauge = 1;
         }
       } else {
-        // 变身期间消耗 Token/饭团
+        // 变身期间消耗算力或饭团
         this.blastStockGauge += rate * dt;
         if (this.blastStockGauge < 0) {
           if (this.blastStock > 0) {
@@ -1526,7 +1483,7 @@ export class Fighter {
               this.setForm(baseForm);
               this.transformCooldown = 2.0;
               autoRevertTo = baseForm;
-              reason = `${this.tokenUnit} 枯竭 · 强制退回常态`;
+              reason = `${this.tokenUnit}耗尽`;
             }
           }
         }
@@ -1565,7 +1522,7 @@ export class Fighter {
           this.setForm('sonnet');
           this.opusFatigueTimer = 2.0;
           autoRevertTo = 'sonnet';
-          reason = 'Token 耗尽 · 退回十四行诗';
+          reason = 'Token 已耗尽 2 秒';
         }
       } else {
         this.opusZeroKiTimer = 0;
@@ -1581,11 +1538,7 @@ export class Fighter {
         this.ki = 100;
         this.sparking = false;
         this.sparkingGauge = 0;
-        reason = autoRevertTo === 'sol'
-          ? '星海落幕 · 退回耀日'
-          : autoRevertTo === 'neon'
-            ? '星穹退隐 · 退回霓虹'
-            : '篇章终结 · 退回巨著';
+        reason = '四阶形态持续时间已到';
       }
     }
 
@@ -2199,11 +2152,10 @@ export class Fighter {
       });
 
       const tx = this.canTransform('next');
-      const canRev = this.canTransform('revert').ok;
       chips.push({
         key: 'L / ↓+O+U',
         name: tx.target ? `${(isGptForm(tx.target) ? GPT_FORMS[tx.target] : isGeminiForm(tx.target) ? GEMINI_FORMS[tx.target] : CLAUDE_MOVESET.forms[tx.target as FormId]).nameZh}` : '已达终极',
-        cost: (tx.target === 'astra' || tx.target === 'carbon') && !this.fourthTierUnlocked ? '半血或爆气' : tx.target ? `${tx.cost}${stockUnit}` : canRev ? '↓+L 降阶' : '',
+        cost: (tx.target === 'astra' || tx.target === 'carbon') && !this.fourthTierUnlocked ? '半血或爆气' : tx.target ? `${tx.cost}${stockUnit}` : '',
         ready: tx.ok,
         highlight: tx.ok,
         slot: 'transform',
@@ -2257,11 +2209,10 @@ export class Fighter {
       });
 
       const tx = this.canTransform('next');
-      const canRev = this.canTransform('revert').ok;
       chips.push({
         key: 'L / ↓+O+U',
         name: tx.target ? `升阶·${getDeepSeekForm(tx.target as DeepSeekFormId).nameZh}` : '已达终极 R',
-        cost: tx.target ? `${tx.cost}${stockUnit}` : canRev ? '↓+L 降阶' : '',
+        cost: tx.target ? `${tx.cost}${stockUnit}` : '',
         ready: tx.ok,
         highlight: tx.ok,
         slot: 'transform',

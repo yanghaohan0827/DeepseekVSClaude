@@ -78,15 +78,6 @@
         ],
         "tapCount": 2,
         "note": "300ms 内双击：跳至可负担的最高阶"
-      },
-      "revert": {
-        "tokens": [
-          "Down",
-          "L",
-          "O"
-        ],
-        "holdMs": 1000,
-        "note": "长按 1s：主动降一阶"
       }
     },
     "totalFrames": 54,
@@ -124,11 +115,6 @@
       "kiGain": 100,
       "keepsSparking": true,
       "resetsSkillCooldowns": false
-    },
-    "revert": {
-      "frames": 30,
-      "kiGain": 50,
-      "retransformCooldownMs": 8000
     },
     "routes": [
       {

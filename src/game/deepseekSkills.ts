@@ -8,7 +8,7 @@ import {
   type DeepSeekSkillJson,
 } from './data/deepseekData';
 import type { SkillSlot } from './data/movesetTypes';
-import type { Fighter } from './fighter';
+import type { Fighter, TransformAction } from './fighter';
 import type { SkillRuntimeHost } from './formSkills';
 
 /** 执行 DeepSeek 三阶（Flash / Pro / R）全部 15 个专属技能 */
@@ -474,29 +474,26 @@ function fireDeepSeekRush(
   host.effects.setSpeedLines(isUlt ? 1.0 : 0.78, pal.sonarRingPrimary);
 }
 
-/** DeepSeek 逐级变身 / 降阶 / 一键解除演出：Flash(常态) -> Pro(2珠) -> R(2珠) */
+/** DeepSeek 升阶演出 */
 export function startDeepSeekTransformation(
   self: Fighter,
   foe: Fighter,
-  mode: 'next' | 'skip' | 'revert' | 'revert_all',
+  mode: TransformAction,
   host: SkillRuntimeHost
 ): boolean {
   const check = self.canTransform(mode);
   if (!check.ok || !check.target) {
-    if (host.isPlayer(self) && check.reason && mode !== 'revert' && mode !== 'revert_all') {
+    if (host.isPlayer(self) && check.reason) {
       host.showBanner('无法升阶', check.reason, '#67e7ff', 0.9);
     }
     return false;
   }
 
   const targetForm = check.target as DeepSeekFormId;
-  const isRevert = mode === 'revert' || mode === 'revert_all';
-  if (!isRevert && check.cost > 0) {
-    self.spendBlastStock(check.cost);
-  }
+  self.spendBlastStock(check.cost);
 
   if (host.isPlayer(self)) host.sound.stopCharge();
-  const dur = isRevert ? 0.5 : 0.85;
+  const dur = 0.85;
   self.state = 'transform';
   self.stateTimer = dur;
   self.invulnTimer = dur;
@@ -506,55 +503,48 @@ export function startDeepSeekTransformation(
     foe.freezeTimer = Math.max(foe.freezeTimer, dur);
   }
   self.pendingTransformTarget = targetForm;
-  self.pendingTransformIsRevert = isRevert;
 
   const df = getDeepSeekForm(targetForm);
   const pal = df.visuals.palette;
   host.sound.playSuperCharge();
   host.showBanner(
-    isRevert ? (mode === 'revert_all' ? `解除变身 → ${df.nameZh}` : `降阶 → ${df.nameZh}`) : `TRANSFORM! ${df.nameZh}`,
-    isRevert ? '恢复常态 · 饭团停止消耗' : df.archetypeZh.split('：')[0],
+    `TRANSFORM! ${df.nameZh}`,
+    df.archetypeZh.split('：')[0],
     pal.sonarRingPrimary,
     1.35
   );
 
-  if (!isRevert && self.ricePersonaEnabled && host.showSubtitle) {
+  if (self.ricePersonaEnabled && host.showSubtitle) {
     host.showSubtitle(self.profile.name, targetForm === 'r' ? '深度思考链已闭合——准备迎接深渊。' : '潮汐重构完成，饭量也要升级了。', pal.sonarRingPrimary, 2.0);
   }
 
-  host.schedule(isRevert ? 0.24 : 0.34, self.profile.id, () => {
+  host.schedule(0.34, self.profile.id, () => {
     if (self.state !== 'transform' || !self.pendingTransformTarget) return;
     self.setForm(self.pendingTransformTarget);
-    if (isRevert) {
-      self.transformCooldown = 2.0;
-    } else {
-      self.addKi(40);
-    }
+    self.addKi(40);
     host.flash(pal.auraCore, 0.55);
     host.sound.playSparkingBurst();
   });
 
-  if (!isRevert) {
-    host.schedule(0.62, self.profile.id, () => {
-      if (self.state !== 'transform') return;
-      const radius = targetForm === 'r' ? 8.5 : 6.5;
-      host.effects.spawnDomeBurst(self.chestPos, radius, pal.auraEdge, 0.45);
-      host.effects.spawnShockwaveRing(self.pos, pal.sonarRingPrimary, 0.8, 38, 0.48);
-      host.shake(0.72);
-      for (let i = host.effects.projectiles.length - 1; i >= 0; i--) {
-        const p = host.effects.projectiles[i];
-        if (p.owner !== self.profile.id && p.pos.distanceTo(self.chestPos) <= radius + 2) {
-          host.effects.removeProjectile(i);
-        }
+  host.schedule(0.62, self.profile.id, () => {
+    if (self.state !== 'transform') return;
+    const radius = targetForm === 'r' ? 8.5 : 6.5;
+    host.effects.spawnDomeBurst(self.chestPos, radius, pal.auraEdge, 0.45);
+    host.effects.spawnShockwaveRing(self.pos, pal.sonarRingPrimary, 0.8, 38, 0.48);
+    host.shake(0.72);
+    for (let i = host.effects.projectiles.length - 1; i >= 0; i--) {
+      const p = host.effects.projectiles[i];
+      if (p.owner !== self.profile.id && p.pos.distanceTo(self.chestPos) <= radius + 2) {
+        host.effects.removeProjectile(i);
       }
-      if (self.pos.distanceTo(foe.pos) <= radius && foe.state !== 'ko') {
-        const push = foe.pos.clone().sub(self.pos).setY(0);
-        if (push.lengthSq() < 0.01) push.set(0, 0, 1);
-        push.normalize().multiplyScalar(22).add(new THREE.Vector3(0, 5.5, 0));
-        foe.vel.copy(push);
-      }
-    });
-  }
+    }
+    if (self.pos.distanceTo(foe.pos) <= radius && foe.state !== 'ko') {
+      const push = foe.pos.clone().sub(self.pos).setY(0);
+      if (push.lengthSq() < 0.01) push.set(0, 0, 1);
+      push.normalize().multiplyScalar(22).add(new THREE.Vector3(0, 5.5, 0));
+      foe.vel.copy(push);
+    }
+  });
 
   return true;
 }

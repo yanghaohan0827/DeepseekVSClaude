@@ -226,7 +226,7 @@ const mobile = new MobileControlsView(mobileRoot, {
   onPress: (b) => engine.triggerVirtualPress(b),
   onRelease: (b, ms) => engine.triggerVirtualRelease(b, ms),
   onSkill: (slot) => engine.triggerVirtualSkill(slot),
-  onTransform: (mode) => engine.triggerVirtualTransform(mode),
+  onTransform: () => engine.triggerVirtualTransform(),
 });
 
 let fatalShown = false;

@@ -8,6 +8,8 @@ export type MobileControlsMode = 'auto' | 'on' | 'off';
 
 export type FighterId = 'claude' | 'deepseek' | 'dragon' | 'gemini';
 
+export const DISTILL_TOKEN_LIMIT = 100;
+
 export type MapId = 'wasteland' | 'cybercity' | 'sanctuary';
 
 export interface MapProfile {

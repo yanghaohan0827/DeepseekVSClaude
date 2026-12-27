@@ -341,13 +341,12 @@ export interface TransformRoute {
 }
 
 export interface TransformationSpec {
-  input: { next: InputSpec; skipToMax: InputSpec; revert: InputSpec };
+  input: { next: InputSpec; skipToMax: InputSpec };
   totalFrames: number;
   invulnerable: boolean;
   forbiddenStates: string[];
   shockwave: Record<Exclude<FormId, 'haiku'>, { radius: number; damage: number; knockbackSpeed: number; destroysProjectiles: boolean }>;
   onComplete: { kiGain: number; keepsSparking: boolean; resetsSkillCooldowns: boolean };
-  revert: { frames: number; kiGain: number; retransformCooldownMs: number };
   routes: TransformRoute[];
 }
 

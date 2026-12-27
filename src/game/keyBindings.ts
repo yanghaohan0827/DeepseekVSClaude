@@ -43,7 +43,7 @@ export const ACTION_LABELS: Record<BindableAction, string> = {
   charge: '充 Token / 必杀组合修饰',
   up: '垂直上升',
   down: '垂直下降',
-  transform: '变身（↓+变身 / 长按解除）',
+  transform: '变身升阶',
 };
 
 export const BINDABLE_ACTIONS: BindableAction[] = [
@@ -57,7 +57,7 @@ export const BINDABLE_ACTIONS: BindableAction[] = [
   'transform',
 ];
 
-/** 对齐键盘自然手指排布 3×2：上行 U/I/O，下行 J/K/L（L=变身，↓+L=降阶），升降 M/N */
+/** 对齐键盘自然手指排布 3×2：上行 U/I/O，下行 J/K/L（L=变身升阶），升降 M/N */
 export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   light: 'KeyJ',
   dash: 'KeyK',

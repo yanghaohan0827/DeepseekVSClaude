@@ -15,7 +15,7 @@ export interface MobileControlActions {
   onPress: (btn: 'attack' | 'blast' | 'perception') => void;
   onRelease: (btn: 'attack' | 'blast', holdMs: number) => void;
   onSkill: (slot: SkillSlot) => void;
-  onTransform: (mode: 'next' | 'skip' | 'revert' | 'revert_all') => void;
+  onTransform: () => void;
 }
 
 const DEFAULT_EDITOR_POSITIONS: Record<TouchButtonId, TouchButtonPos> = {
@@ -46,9 +46,6 @@ export class MobileControlsView {
   private stickOrigin = { x: 0, y: 0 };
   private attackDownAt = 0;
   private blastDownAt = 0;
-  private transformDownAt = 0;
-  private transformLongFired = false;
-  private transformTimer: number | undefined;
   private lastSkillSignature = '';
   private currentDeadzone = 0.14;
   private currentScale = 1;
@@ -383,10 +380,6 @@ export class MobileControlsView {
   }
 
   private teardown(): void {
-    if (this.transformTimer) {
-      window.clearTimeout(this.transformTimer);
-      this.transformTimer = undefined;
-    }
     for (const fn of this.cleanupListeners) fn();
     this.cleanupListeners = [];
     this.buttonResetters = [];
@@ -394,8 +387,6 @@ export class MobileControlsView {
     this.stickPointerId = null;
     this.attackDownAt = 0;
     this.blastDownAt = 0;
-    this.transformDownAt = 0;
-    this.transformLongFired = false;
   }
 
   private resetAllControls(): void {
@@ -638,45 +629,8 @@ export class MobileControlsView {
       iBtn.addEventListener('lostpointercapture', iUp);
     }
 
-    const lBtn = this.root.querySelector('#mc-btn-l') as HTMLElement | null;
-    if (lBtn) {
-      let lPtr: number | null = null;
-      const resetL = () => {
-        if (lPtr === null) return;
-        lPtr = null;
-        lBtn.classList.remove('pressed');
-        if (this.transformTimer) window.clearTimeout(this.transformTimer);
-        if (this.transformDownAt && !this.transformLongFired) {
-          this.actions.onTransform('next');
-        }
-        this.transformDownAt = 0;
-      };
-      this.buttonResetters.push(resetL);
-      lBtn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (lPtr !== null) return;
-        lPtr = e.pointerId;
-        lBtn.classList.add('pressed');
-        try {
-          lBtn.setPointerCapture(e.pointerId);
-        } catch {
-          // ignore
-        }
-        this.transformDownAt = performance.now();
-        this.transformLongFired = false;
-        this.transformTimer = window.setTimeout(() => {
-          this.transformLongFired = true;
-          this.actions.onTransform('revert_all');
-        }, 550);
-      });
-      const lUp = (e: PointerEvent) => {
-        if (lPtr !== null && e.pointerId !== lPtr) return;
-        resetL();
-      };
-      lBtn.addEventListener('pointerup', lUp);
-      lBtn.addEventListener('pointercancel', lUp);
-      lBtn.addEventListener('lostpointercapture', lUp);
-    }
+    this.bindHold('#mc-btn-l', (held) => {
+      if (held) this.actions.onTransform();
+    });
   }
 }

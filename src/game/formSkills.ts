@@ -6,7 +6,7 @@ import * as THREE from 'three';
 import CLAUDE_MOVESET from './data/claudeMoveset';
 import type { FormId, SkillDef, SkillSlot } from './data/movesetTypes';
 import type { ActiveBeam, EffectsManager } from './effects';
-import type { Fighter } from './fighter';
+import type { Fighter, TransformAction } from './fighter';
 import type { SoundEngine } from './audio';
 
 export interface SkillRuntimeHost {
@@ -589,29 +589,26 @@ function fireRushSkill(
   host.effects.setSpeedLines(0.95, colors.core);
 }
 
-/** 触发变身演出（54f 无敌 + 第 40f 冲击波 + 支持逐阶降阶或一键解除变身！） */
+/** 升阶演出（54f 无敌，第 40f 释放冲击波） */
 export function startTransformation(
   self: Fighter,
   foe: Fighter,
-  mode: 'next' | 'skip' | 'revert' | 'revert_all',
+  mode: TransformAction,
   host: SkillRuntimeHost
 ): boolean {
   const check = self.canTransform(mode);
   if (!check.ok || !check.target) {
-    if (host.isPlayer(self) && check.reason && mode !== 'revert' && mode !== 'revert_all') {
+    if (host.isPlayer(self) && check.reason) {
       host.showBanner('无法变身', check.reason, '#ffd466', 0.9);
     }
     return false;
   }
 
   const targetForm = check.target;
-  const isRevert = mode === 'revert' || mode === 'revert_all';
-  if (!isRevert && check.cost > 0) {
-    self.spendBlastStock(check.cost);
-  }
+  self.spendBlastStock(check.cost);
 
   if (host.isPlayer(self)) host.sound.stopCharge();
-  const dur = isRevert ? 0.5 : 0.9; // 30f 降阶 / 54f 升阶
+  const dur = 0.9;
   self.state = 'transform';
   self.stateTimer = dur;
   self.invulnTimer = dur;
@@ -621,7 +618,6 @@ export function startTransformation(
     foe.freezeTimer = Math.max(foe.freezeTimer, dur);
   }
   self.pendingTransformTarget = targetForm;
-  self.pendingTransformIsRevert = isRevert;
   self.transformShockwaveDone = false;
 
   const formDef = isGptForm(targetForm)
@@ -631,50 +627,44 @@ export function startTransformation(
       : CLAUDE_MOVESET.forms[targetForm as FormId];
   host.sound.playSuperCharge();
   host.showBanner(
-    isRevert ? (mode === 'revert_all' ? `解除变身 → ${formDef.nameZh}` : `降阶 → ${formDef.nameZh}`) : `TRANSFORM! ${formDef.id.toUpperCase()}`,
-    isRevert ? (formDef.tier ? '降阶 · 降低算力消耗' : '恢复常态 · 算力停止消耗') : `${formDef.nameZh} · ${formDef.archetype}`,
+    `TRANSFORM! ${formDef.id.toUpperCase()}`,
+    `${formDef.nameZh} · ${formDef.archetype}`,
     formDef.visual.aura.outer,
     1.4
   );
 
-  // 第 22f 切换外观（取消主动退变白嫖大量 Token）
-  host.schedule(isRevert ? 0.25 : 0.36, self.profile.id, () => {
+  // 第 22f 切换外观
+  host.schedule(0.36, self.profile.id, () => {
     if (self.state !== 'transform' || !self.pendingTransformTarget) return;
     self.setForm(self.pendingTransformTarget);
-    if (isRevert) {
-      self.transformCooldown = 2.0;
-    } else {
-      self.addKi(40);
-    }
+    self.addKi(40);
     host.flash(formDef.visual.aura.core, 0.55);
     host.sound.playSparkingBurst();
   });
 
   // 第 40f 震飞冲击波（纯推开 + 清弹，无不可防伤害！）
-  if (!isRevert) {
-    host.schedule(0.66, self.profile.id, () => {
-      if (self.state !== 'transform') return;
-      const radius = formDef.tier === 3 ? 8 : formDef.tier === 2 ? 7 : 6;
-      host.effects.spawnDomeBurst(self.chestPos, radius, formDef.visual.aura.outer, 0.45);
-      host.effects.spawnShockwaveRing(self.pos, formDef.visual.aura.core, 0.8, 38, 0.48);
-      host.shake(0.75);
+  host.schedule(0.66, self.profile.id, () => {
+    if (self.state !== 'transform') return;
+    const radius = formDef.tier === 3 ? 8 : formDef.tier === 2 ? 7 : 6;
+    host.effects.spawnDomeBurst(self.chestPos, radius, formDef.visual.aura.outer, 0.45);
+    host.effects.spawnShockwaveRing(self.pos, formDef.visual.aura.core, 0.8, 38, 0.48);
+    host.shake(0.75);
 
-      // 清除范围内对手飞行物
-      for (let i = host.effects.projectiles.length - 1; i >= 0; i--) {
-        const p = host.effects.projectiles[i];
-        if (p.owner !== self.profile.id && p.pos.distanceTo(self.chestPos) <= radius + 2) {
-          host.effects.removeProjectile(i);
-        }
+    // 清除范围内对手飞行物
+    for (let i = host.effects.projectiles.length - 1; i >= 0; i--) {
+      const p = host.effects.projectiles[i];
+      if (p.owner !== self.profile.id && p.pos.distanceTo(self.chestPos) <= radius + 2) {
+        host.effects.removeProjectile(i);
       }
+    }
 
-      if (self.pos.distanceTo(foe.pos) <= radius && foe.state !== 'ko') {
-        const push = foe.pos.clone().sub(self.pos).setY(0);
-        if (push.lengthSq() < 0.01) push.set(0, 0, 1);
-        push.normalize().multiplyScalar(22).add(new THREE.Vector3(0, 5.5, 0));
-        foe.vel.copy(push);
-      }
-    });
-  }
+    if (self.pos.distanceTo(foe.pos) <= radius && foe.state !== 'ko') {
+      const push = foe.pos.clone().sub(self.pos).setY(0);
+      if (push.lengthSq() < 0.01) push.set(0, 0, 1);
+      push.normalize().multiplyScalar(22).add(new THREE.Vector3(0, 5.5, 0));
+      foe.vel.copy(push);
+    }
+  });
 
   return true;
 }

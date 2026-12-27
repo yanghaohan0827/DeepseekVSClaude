@@ -8,7 +8,7 @@ import CLAUDE_MOVESET from './data/claudeMoveset';
 import { DEEPSEEK_CONFIG, pickRiceLine } from './data/deepseekData';
 import type { DerivationTrigger, SkillSlot } from './data/movesetTypes';
 import { EffectsManager, type ActiveBeam } from './effects';
-import { Fighter, type FighterInput } from './fighter';
+import { Fighter, type FighterInput, type TransformAction } from './fighter';
 import { loadFighterRig } from './modelLoader';
 import {
   DEFAULT_KEY_BINDINGS,
@@ -24,6 +24,7 @@ import {
 } from './keyBindings';
 import { loadAiPersonality, recordBattleResult, saveAiPersonality } from './records';
 import {
+  DISTILL_TOKEN_LIMIT,
   FIGHTER_PROFILES,
   MAP_PROFILES,
   type AiPersonality,
@@ -260,7 +261,7 @@ export class SparkingEngine {
     {
       expiresAt: number;
       skillSlot?: SkillSlot;
-      transformAction?: 'next' | 'skip' | 'revert' | 'revert_all';
+      transformAction?: TransformAction;
     } | null
   > = {
     attack: null,
@@ -301,11 +302,9 @@ export class SparkingEngine {
   private blastDownAt = 0;
   private blastChargeFired = false;
   private blastChargeRingTimer = 0;
-  private transformDownAt = 0;
   private lastTransformTapAt = 0;
   private lastDashTapAt = 0;
   private dashLatch = false;
-  private transformRevertFired = false;
   private queued: {
     attack: boolean;
     attackReleased: boolean;
@@ -321,7 +320,7 @@ export class SparkingEngine {
     grabPressed: boolean;
     perception: boolean;
     skillSlot: SkillSlot | null;
-    transformAction: 'next' | 'skip' | 'revert' | 'revert_all' | null;
+    transformAction: TransformAction | null;
   } = {
     attack: false,
     attackReleased: false,
@@ -1015,7 +1014,7 @@ export class SparkingEngine {
   private fireGuardCombo(now: number): void {
     const { upHeld, downHeld } = this.getComboDirection();
     if (downHeld) {
-      this.triggerTransformDown(now, false);
+      this.queueTransform(now);
     } else {
       this.queued.skillSlot = upHeld ? 'blast1_b' : 'blast1_a';
     }
@@ -1061,9 +1060,6 @@ export class SparkingEngine {
       }
     } else if (btn === 'attack' && this.lightDownAt > 0) {
       this.onLightUp(now - this.lightDownAt);
-    } else if (btn === 'guard') {
-      this.transformDownAt = 0;
-      this.transformRevertFired = false;
     }
   }
 
@@ -1184,14 +1180,9 @@ export class SparkingEngine {
     this.queued.skillSlot = slot;
   }
 
-  public triggerVirtualTransform(mode: 'next' | 'skip' | 'revert' | 'revert_all'): void {
+  public triggerVirtualTransform(): void {
     this.sound.unlock();
-    // 摇杆朝下点 L（变身键）直接触发向下变身/降阶！
-    if (mode === 'next' && this.getComboDirection().downHeld) {
-      this.queued.transformAction = 'revert';
-      return;
-    }
-    this.queued.transformAction = mode;
+    this.queued.transformAction = 'next';
   }
 
   public returnToMenu(): void {
@@ -1394,7 +1385,6 @@ export class SparkingEngine {
 
     const chargeHeld = this.isChargeHeldNow();
     const guardHeld = this.isGuardHeldNow();
-    const { downHeld } = this.getComboDirection();
 
     if (e.code === kb.ki) {
       this.lastBlastDownAt = now;
@@ -1454,7 +1444,7 @@ export class SparkingEngine {
     }
 
     if (e.code === kb.transform) {
-      this.triggerTransformDown(now, downHeld);
+      this.queueTransform(now);
       return;
     }
 
@@ -1497,17 +1487,8 @@ export class SparkingEngine {
     }
   }
 
-  private triggerTransformDown(now: number, downHeld: boolean): void {
-    // ↓ + P（或下方向+变身）：立刻降一阶！
-    if (downHeld) {
-      this.transformDownAt = now;
-      this.transformRevertFired = false;
-      this.queued.transformAction = 'revert';
-      return;
-    }
-    this.transformDownAt = now;
-    this.transformRevertFired = false;
-    if (now - this.lastTransformTapAt <= 300) {
+  private queueTransform(now: number): void {
+    if (this.lastTransformTapAt > 0 && now - this.lastTransformTapAt <= 300) {
       this.queued.transformAction = 'skip';
       this.lastTransformTapAt = 0;
     } else {
@@ -1533,10 +1514,6 @@ export class SparkingEngine {
         this.queued.blastReleased = true;
         this.queued.blastHoldMs = holdMs;
       }
-    }
-    if (e.code === kb.transform || e.code === kb.guard) {
-      this.transformDownAt = 0;
-      this.transformRevertFired = false;
     }
   };
 
@@ -1575,18 +1552,6 @@ export class SparkingEngine {
     if (Math.abs(this.virtualMove.forward) > 0.05) mf = this.virtualMove.forward;
     if (Math.abs(this.virtualMove.right) > 0.05) mr = this.virtualMove.right;
     if (Math.abs(this.virtualMove.up) > 0.05) mu = this.virtualMove.up;
-
-    const now = performance.now();
-    // 长按 P（或 ↓+O+U）达到 550ms 一键解除变身回到常态！
-    if (
-      this.transformDownAt > 0 &&
-      !this.transformRevertFired &&
-      now - this.transformDownAt >= 550 &&
-      (this.keys.has(kb.transform) || (this.keys.has(kb.charge) && this.keys.has(kb.guard) && mf < 0))
-    ) {
-      this.transformRevertFired = true;
-      this.queued.transformAction = 'revert_all';
-    }
 
     const rawDashHeld = this.keys.has(kb.dash) || this.virtualHolds.dash;
     const rawChargeHeld = this.keys.has(kb.charge) || this.virtualHolds.charge;
@@ -2329,7 +2294,7 @@ export class SparkingEngine {
       const targetName = self.isClaude
         ? CLAUDE_MOVESET.forms[timerRes.autoRevertTo as 'haiku' | 'sonnet' | 'opus' | 'fable']?.nameZh ?? timerRes.autoRevertTo
         : timerRes.autoRevertTo.toUpperCase();
-      this.showBanner(`强制退阶 → ${targetName}`, timerRes.reason, '#ffd466', 1.35);
+      this.showBanner(`${self.profile.name} 退回 ${targetName}`, timerRes.reason, '#ffd466', 1.35);
       this.sound.playUI();
     }
 
@@ -2889,16 +2854,16 @@ export class SparkingEngine {
       return;
     }
 
-    // 1) 变身指令（P / ↓+P / 长按 P / ↓+O+U）
+    // 变身键和 ↓+聚气+防御均只触发升阶。
     if (inp.transformAction) {
-      if (!self.isDeepSeek && startTransformation(self, foe, inp.transformAction, this.createSkillHost())) {
+      const transform = self.isDeepSeek ? startDeepSeekTransformation : startTransformation;
+      if (transform(self, foe, inp.transformAction, this.createSkillHost())) {
         if (isPlayer) this.inputBuffers.transform = null;
         return;
       }
-      if (self.isDeepSeek && startDeepSeekTransformation(self, foe, inp.transformAction, this.createSkillHost())) return;
     }
 
-    // 1.5) 双击冲刺扑抓蒸馏（无视普通防御直接掐脖举起吸取 Token/饭团并狠狠摔下！）
+    // 1.5) 双击冲刺扑抓蒸馏，穿过普通防御，吸取 Token 后摔投。
     if (inp.grabPressed && self.grabCooldown <= 0) {
       this.startGrabLunge(self, foe);
       return;
@@ -4325,6 +4290,7 @@ export class SparkingEngine {
     self.grabPhase = 0;
     self.grabVictimId = null;
     self.grabDistillAccum = 0;
+    self.grabDistillGain = 0;
     self.grabThrowFired = false;
     self.grabRevertedVictim = false;
     self.grabCooldown = 0.9;
@@ -4411,6 +4377,7 @@ export class SparkingEngine {
       self.grabPhase = 0;
       self.grabVictimId = foe.profile.id;
       self.grabDistillAccum = 0;
+      self.grabDistillGain = 0;
       self.grabDistillFxTimer = 0;
       self.grabDistillTickTimer = 0;
       self.grabRevertedVictim = false;
@@ -4447,9 +4414,10 @@ export class SparkingEngine {
     }
   }
 
-  /** 掐脖举起并蒸馏对手 Token/饭团（绝不增加 Ki 气条，双方等量转移；吸空且变身中则强制退回常态！） */
+  /** 蒸馏只吸取 Token 气条。对手被吸空时退回初始形态。 */
   private stepGrabDistill(self: Fighter, foe: Fighter, dt: number, isPlayer: boolean): void {
     const dur = 0.95;
+    const previousPhase = self.grabPhase;
     self.stateTimer -= dt;
     self.grabPhase = Math.max(0, Math.min(1, 1 - self.stateTimer / dur));
     self.vel.set(0, 0, 0);
@@ -4472,32 +4440,29 @@ export class SparkingEngine {
     foe.pos.set(victimX, Math.max(victimGround + 0.12, victimY), victimZ);
     const palmTarget = self.chestPos.clone().addScaledVector(self.forward, 0.68).add(new THREE.Vector3(0, 0.28, 0));
 
-    // 中间 0.70s 持续蒸馏等量 Token/白米饭团（0.14 -> 0.84），上限 1.00 颗
-    if (self.grabPhase >= 0.14 && self.grabPhase <= 0.84 && self.grabDistillAccum < 1.0) {
-      const wantDrain = Math.min((1.0 / 0.7) * dt, 1.0 - self.grabDistillAccum);
-      const foeTotal = foe.getEffectiveStockValue();
-      const actualDrain = Math.min(wantDrain, foeTotal);
-      if (actualDrain > 0.0001) {
-        foe.setEffectiveStockValue(foeTotal - actualDrain);
-        // 严格只加 Token / 白米饭团，绝不加气条（Ki）！上限 5
-        self.setEffectiveStockValue(self.getEffectiveStockValue() + actualDrain);
-        self.grabDistillAccum += actualDrain;
+    // 按动作进度结算，在跨过吸取窗口的最后一帧补足一格，避免帧率影响总量。
+    const drainProgress = THREE.MathUtils.clamp((self.grabPhase - 0.14) / 0.7, 0, 1);
+    if (previousPhase < 0.84 && drainProgress > 0 && foe.ki > 0) {
+      const wantDrain = Math.floor(DISTILL_TOKEN_LIMIT * drainProgress) - self.grabDistillAccum;
+      const actualDrain = Math.min(wantDrain, foe.ki);
+      const previousKi = self.ki;
+      foe.addKi(-actualDrain);
+      self.addKi(actualDrain);
+      self.grabDistillGain += self.ki - previousKi;
+      self.grabDistillAccum += actualDrain;
 
-        // 吸光并且对方正处于变身状态 => 强制退出变身！
-        if (foe.getEffectiveStockValue() <= 0.001 && foe.isTransformed() && !self.grabRevertedVictim) {
+      if (foe.ki === 0 && foe.isTransformed() && !self.grabRevertedVictim) {
+        const baseForm = foe.getBaseFormId();
+        if (baseForm) {
           self.grabRevertedVictim = true;
-          foe.setEffectiveStockValue(0);
-          const baseForm = foe.getBaseFormId();
-          if (baseForm) {
-            foe.setForm(baseForm);
-            foe.transformCooldown = 2.5;
-            this.sound.playGlassShatter();
-            this.effects.spawnShockwaveRing(foe.chestPos, '#ff9d5c', 0.65, 36, 0.5, true);
-            this.callbacks.onFlash('#fff0d8', 0.38);
-            this.shakeIntensity = Math.max(this.shakeIntensity, 0.65);
-            if (self === this.player) this.statDistillReverts += 1;
-            this.showBanner('DISTILL BREAK', `${foe.profile.name} ${foe.tokenUnit} 枯竭 · 强制退回常态`, '#ffd072', 1.25);
-          }
+          foe.setForm(baseForm);
+          foe.transformCooldown = 2.5;
+          this.sound.playGlassShatter();
+          this.effects.spawnShockwaveRing(foe.chestPos, '#ff9d5c', 0.65, 36, 0.5, true);
+          this.callbacks.onFlash('#fff0d8', 0.38);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.65);
+          if (self === this.player) this.statDistillReverts += 1;
+          this.showBanner('蒸馏退变', `${foe.profile.name} Token 耗尽 · 退回常态`, '#ffd072', 1.25);
         }
       }
 
@@ -4511,7 +4476,7 @@ export class SparkingEngine {
       self.grabDistillTickTimer -= dt;
       if (self.grabDistillTickTimer <= 0) {
         self.grabDistillTickTimer = 0.14;
-        this.sound.playDistillTick((self.grabPhase - 0.14) / 0.7);
+        this.sound.playDistillTick(drainProgress);
         this.effects.spawnShockwaveRing(palmTarget, self.getThemeColors().core, 0.25, 10, 0.18, true);
       }
     }
@@ -4521,10 +4486,10 @@ export class SparkingEngine {
       self.stateTimer = 0.36;
       self.grabPhase = 0;
       self.grabThrowFired = false;
-      if (self.grabDistillAccum >= 0.05 && isPlayer) {
+      if (self.grabDistillAccum > 0 && isPlayer && !self.grabRevertedVictim) {
         this.showBanner(
           '蒸馏完成',
-          `+${self.grabDistillAccum.toFixed(2)} ${self.tokenUnit}`,
+          `对手 −${Math.round(self.grabDistillAccum)} Token · 自身 +${Math.round(self.grabDistillGain)} Token`,
           self.getThemeColors().core,
           0.75
         );
@@ -4562,7 +4527,7 @@ export class SparkingEngine {
         const res = foe.takeDamage(dmg, 0.9, slamVel, {
           guardable: false,
           isHeavyOrSkill: true,
-          noStockGain: true, // 不给刚被吸空的对手反弹 Token 进度！
+          noStockGain: true, // 摔投伤害不额外增加对方的算力或饭团。
         });
         self.registerHitDealt(res.dealt, 'melee');
         self.grabCooldown = 1.6;

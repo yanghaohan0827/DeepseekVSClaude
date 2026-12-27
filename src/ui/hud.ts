@@ -20,6 +20,7 @@ import {
 import { loadCareerRecords, resetCareerRecords } from '../game/records';
 import {
   AI_PERSONALITIES,
+  DISTILL_TOKEN_LIMIT,
   FIGHTER_PROFILES,
   MAP_PROFILES,
   type AiPersonality,
@@ -1275,13 +1276,13 @@ export class HudView {
 
           <div class="ml-basics">
             <span><kbd>${kJ}</kbd> 普攻5段 / 长按<kbd>${kJ}</kbd> 重击(可接任意段)</span>
-            <span><kbd>${kK}</kbd> 冲刺 / 双击<kbd>${kK}</kbd> 扑抓蒸馏 / 连段中<kbd>${kK}</kbd> 耗半格Token取消</span>
+            <span><kbd>${kK}</kbd> 冲刺 / 双击<kbd>${kK}</kbd> 扑抓蒸馏（最多吸取 ${DISTILL_TOKEN_LIMIT} Token） / 连段中<kbd>${kK}</kbd> 耗半格Token取消</span>
             <span><kbd>${kO}+${kK}</kbd> 高速3D移动</span>
             <span><kbd>${kU}</kbd> 防御(拍飞/极限反弹/被抓瞬甩)</span>
             <span><kbd>${kU}+${kI}</kbd> 识破弹反</span>
             <span><kbd>${kO}</kbd> 充Token(满后进入爆气)</span>
             <span><kbd>${kM}/${kN}</kbd> 升降</span>
-            <span><kbd>${kP}</kbd> 变身(<kbd>↓+${kP}</kbd>降阶/长按解除)</span>
+            <span><kbd>${kP}</kbd> 变身升阶</span>
           </div>
 
           <div class="ml-grid ${this.movelistView === 'combos' ? 'combos-mode' : 'details-mode'}">${contentHtml}</div>

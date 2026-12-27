@@ -4,7 +4,7 @@ import { getDeepSeekSkill } from './data/deepseekData';
 import type { SkillSlot } from './data/movesetTypes';
 import type { Projectile } from './effects';
 import type { Fighter, FighterInput } from './fighter';
-import type { AiPersonality, GameMode, TrainingAiPreset } from './types';
+import { DISTILL_TOKEN_LIMIT, type AiPersonality, type GameMode, type TrainingAiPreset } from './types';
 
 function emptyInput(): FighterInput {
   return {
@@ -591,14 +591,15 @@ export class FighterAI {
     }
 
     // 5.6) 主动双击冲刺扑抓蒸馏（受 AI 性格加成：蒸馏猎手大幅提高频率！）
+    const canRevertSnipe = target.isTransformed() && target.ki > 0 && target.ki <= DISTILL_TOKEN_LIMIT;
     if (!easy && self.grabCooldown <= 0 && dist >= 3.5 && dist <= (isDistiller ? 13.5 : 12) && !target.isBusyLocked()) {
       const targetGuarding = target.state === 'guard';
-      const canRevertSnipe = target.isTransformed() && target.getEffectiveStockValue() <= 1.1;
+      const needTokens = self.ki < (isDistiller ? 400 : 200) && target.ki > 0;
       const distMul = isDistiller ? 2.8 : isRushdown ? 1.15 : isSteady ? 0.55 : 1.0;
       const wantGrab =
         (targetGuarding && (hard ? 0.045 : 0.015) * distMul) ||
         (canRevertSnipe && (hard ? 0.055 : 0.012) * distMul) ||
-        (self.blastStock < (isDistiller ? 4 : 2) && (hard ? 0.02 : 0.006) * distMul);
+        (needTokens && (hard ? 0.02 : 0.006) * distMul);
       if (wantGrab && Math.random() < Math.min(0.45, wantGrab)) {
         inp.grabPressed = true;
         return inp;
@@ -727,8 +728,8 @@ export class FighterAI {
         break;
     }
 
-    // 近战连击（立回混招猜拳：停手陷阱 / 猎杀残算力蒸馏 / 破龟防重击！）
-    if (!easy && self.grabCooldown <= 0 && dist <= 11.5 && dist > 4.2 && target.isTransformed() && target.getEffectiveStockValue() <= 1.15 && Math.random() < (hard ? 0.14 : 0.05)) {
+    // 近战连击（停手陷阱 / 蒸馏吸空 Token / 破防重击）
+    if (!easy && self.grabCooldown <= 0 && dist <= 11.5 && dist > 4.2 && canRevertSnipe && Math.random() < (hard ? 0.14 : 0.05)) {
       inp.grabPressed = true;
       return inp;
     }
@@ -846,7 +847,7 @@ export class FighterAI {
       this.beliefGrab = this.superGrabBias;
     }
     this.superBeatTimer -= dt;
-    const foeKillableTrans = target.isTransformed() && target.getEffectiveStockValue() <= 1.25;
+    const foeKillableTrans = target.isTransformed() && target.ki > 0 && target.ki <= DISTILL_TOKEN_LIMIT;
     if (this.superBeatTimer <= 0) {
       if (self.isTransformed() && self.ki < 115 && !self.sparking) {
         this.superBeat = 'preserve';
@@ -1111,14 +1112,13 @@ export class FighterAI {
 
     // 5.6) 主动扑抓蒸馏：狙击快枯竭的变身对手 / 撕开龟防 / 补充自身 Token！
     if (self.grabCooldown <= 0 && dist >= 3.2 && dist <= (isDistiller ? 15 : 13.5) && !target.isBusyLocked()) {
-      const canRevertSnipe = target.isTransformed() && target.getEffectiveStockValue() <= 1.25;
       const punishGuard = target.state === 'guard' || this.superGuardBias > 0.42;
-      const needStock = self.blastStock < (isDistiller ? 4 : 2);
+      const needTokens = self.ki < (isDistiller ? 400 : 200);
       const distMul = isDistiller ? 2.4 : isSteady ? 0.65 : 1.0;
       if (
-        (canRevertSnipe && Math.random() < Math.min(0.45, 0.16 * distMul)) ||
+        (foeKillableTrans && Math.random() < Math.min(0.45, 0.16 * distMul)) ||
         (punishGuard && dist <= 11.5 && Math.random() < Math.min(0.4, 0.12 * distMul)) ||
-        (needStock && target.getEffectiveStockValue() >= 0.8 && dist <= 11 && Math.random() < Math.min(0.25, 0.04 * distMul))
+        (needTokens && target.ki >= 80 && dist <= 11 && Math.random() < Math.min(0.25, 0.04 * distMul))
       ) {
         this.resetBlastCharge();
         this.superChargeHold = 0;
@@ -1408,7 +1408,7 @@ export class FighterAI {
           return inp;
         }
       }
-      // 猎杀变身残算力对手 / 破解龟防 => 积极扑抓蒸馏！
+      // 用蒸馏吸空已变身对手的 Token，或抓取防守中的对手。
       if (self.grabCooldown <= 0 && dist <= 11.5 && (foeKillableTrans || this.beliefGuard > 0.36) && Math.random() < (isDistiller ? 0.3 : 0.18)) {
         inp.grabPressed = true;
         return inp;
@@ -1429,7 +1429,7 @@ export class FighterAI {
         this.blastTick = 0.52;
       }
     } else {
-      // 近战黄金距离：融合混招猜拳（残算力蒸馏 / J2 停手陷阱 / 任意段位接重击追击！）
+      // 近战混招（蒸馏吸空 Token / J2 停手陷阱 / 任意段位接重击追击）
       if (this.attackTick <= 0) {
         if (self.grabCooldown <= 0 && (foeKillableTrans || this.beliefGuard > 0.38) && Math.random() < (isDistiller ? 0.3 : 0.18)) {
           inp.grabPressed = true;
