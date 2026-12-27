@@ -427,6 +427,11 @@ export class SoundEngine {
       osc.frequency.setValueAtTime(640, now);
       osc.frequency.exponentialRampToValueAtTime(140, now + 0.14);
       g.gain.setValueAtTime(0.14, now);
+    } else if (fighterId === 'gemini') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1320, now);
+      osc.frequency.exponentialRampToValueAtTime(520, now + 0.1);
+      g.gain.setValueAtTime(0.11, now);
     } else {
       osc.type = 'sawtooth';
       osc.frequency.setValueAtTime(1020, now);

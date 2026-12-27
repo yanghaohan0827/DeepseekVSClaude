@@ -1,4 +1,5 @@
 import { GPT_FORMS, GPT_ORDER } from '../game/data/gptMoveset';
+import { GEMINI_FORMS, GEMINI_ORDER } from '../game/data/geminiMoveset';
 import CLAUDE_MOVESET from '../game/data/claudeMoveset';
 import {
   DEEPSEEK_FORM_ORDER,
@@ -68,6 +69,8 @@ export interface HudActions {
   onSetAudioSettings: (patch: Partial<AudioSettings>) => void;
   onReplayKo: () => void;
   onMenuPageChange?: (page: MenuPage) => void;
+  onToggleRoomWeather?: () => void;
+  onEnterRoomShowcase?: () => void;
   onOpenTouchEditor: () => void;
 }
 
@@ -77,7 +80,7 @@ export class HudView {
   private root: HTMLElement;
   private actions: HudActions;
   private lastPhase = '';
-  private menuPage: MenuPage = 'title';
+  private menuPage: MenuPage = typeof location !== 'undefined' && location.hash === '#home' ? 'home' : 'title';
   private lastRenderedPage = '';
   private lastBannerKey = -1;
   private lastSubtitleKey = -1;
@@ -90,6 +93,7 @@ export class HudView {
   private selectReturnPage: 'home' | 'mode' = 'mode';
   private returnToPause = false;
   private pausedOverlayOpen = false;
+  private roomDay = false;
   private comboAnimState: Record<string, { lastCombo: number; dispDmg: number; targetDmg: number }> = {
     'p-combo': { lastCombo: 0, dispDmg: 0, targetDmg: 0 },
     'e-combo': { lastCombo: 0, dispDmg: 0, targetDmg: 0 },
@@ -108,6 +112,20 @@ export class HudView {
     this.menuBubbleLayer = document.createElement('div');
     this.menuBubbleLayer.className = 'ba-bubble-layer';
     document.body.appendChild(this.menuBubbleLayer);
+    window.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.code !== 'Escape' || e.repeat) return;
+      if (this.rebindAction !== null) return;
+      const ph = this.latestSnap?.phase;
+      if (ph === 'fight' || ph === 'intro' || ph === 'clash') {
+        e.preventDefault();
+        if (this.pausedOverlayOpen) {
+          this.closePauseOverlay();
+        } else {
+          this.actions.onSetPaused(true);
+          this.renderPauseOverlay();
+        }
+      }
+    });
   }
 
   public updateMenuBubbles(
@@ -138,6 +156,19 @@ export class HudView {
         node.el.remove();
         this.menuBubbleNodes.delete(id);
       }
+    }
+  }
+
+  /** 同步 302 室当前晴雨状态到大厅顶栏快捷按钮 */
+  public setRoomDay(day: boolean): void {
+    this.roomDay = day;
+    const btn = this.root.querySelector('#nav-room-weather') as HTMLButtonElement | null;
+    if (btn) {
+      const ic = btn.querySelector('.bi-ic');
+      const lb = btn.querySelector('.bi-lb');
+      if (ic) ic.textContent = day ? '☀️' : '🌧';
+      if (lb) lb.textContent = day ? '晴天' : '雨夜';
+      btn.title = day ? '切换 302 室为雨夜' : '切换 302 室为晴天';
     }
   }
 
@@ -355,6 +386,20 @@ export class HudView {
       });
     }
 
+    // 脱锁气息搜索雷达指示（极简脉冲环，仅在玩家脱锁时显示，重锁立刻隐藏）
+    const lockHud = this.root.querySelector('#lock-search-hud') as HTMLElement | null;
+    if (lockHud) {
+      const show = !snap.playerLockedOn && snap.mode !== 'ai_vs_ai' && snap.phase === 'fight';
+      lockHud.style.display = show ? 'flex' : 'none';
+      if (show) {
+        const ring = lockHud.querySelector('.ls-fill') as HTMLElement | null;
+        if (ring) {
+          ring.style.width = `${Math.round(snap.playerSearchProgress * 100)}%`;
+        }
+        lockHud.classList.toggle('blocked', snap.playerSightBlocked);
+      }
+    }
+
     // 同步观战模式视角与倍速按钮高亮
     const specBar = this.root.querySelector('#spectator-bar');
     if (specBar && snap.mode === 'ai_vs_ai') {
@@ -484,7 +529,7 @@ export class HudView {
             <span class="ba-brand-dot"></span>
             <div class="ba-brand-txt">
               <strong>AI 大乱斗</strong>
-              <small>BLUE SKY STAGE</small>
+              <small>302 ROOM · ARENA</small>
             </div>
           </div>
 
@@ -503,6 +548,12 @@ export class HudView {
             </button>
             <button class="ba-icon-btn" id="nav-settings">
               <span class="bi-ic">⚙️</span><span class="bi-lb">设置</span>
+            </button>
+            <button class="ba-icon-btn room-accent" id="nav-room-weather" title="${this.roomDay ? '切换 302 室为雨夜' : '切换 302 室为晴天'}">
+              <span class="bi-ic">${this.roomDay ? '☀️' : '🌧'}</span><span class="bi-lb">${this.roomDay ? '晴天' : '雨夜'}</span>
+            </button>
+            <button class="ba-icon-btn room-accent" id="nav-room-showcase" title="进入完整 302 室观赏与拍照模式">
+              <span class="bi-ic">📷</span><span class="bi-lb">观赏</span>
             </button>
             <button class="ba-icon-btn mini" id="nav-mute" title="开关声音">
               <span class="bi-ic">${snap.muted ? '🔇' : '🔊'}</span>
@@ -545,6 +596,8 @@ export class HudView {
       this.selectReturnPage = 'home';
       this.goPage('select');
     });
+    this.root.querySelector('#nav-room-weather')?.addEventListener('click', () => this.actions.onToggleRoomWeather?.());
+    this.root.querySelector('#nav-room-showcase')?.addEventListener('click', () => this.actions.onEnterRoomShowcase?.());
     this.root.querySelector('#nav-more-modes')?.addEventListener('click', () => this.goPage('mode'));
     this.root.querySelector('#nav-training')?.addEventListener('click', () => {
       this.selectReturnPage = 'home';
@@ -559,7 +612,7 @@ export class HudView {
     });
     this.root.querySelector('#nav-movelist')?.addEventListener('click', () => {
       this.movelistChar = snap.playerId;
-      this.movelistForm = snap.playerId === 'dragon' ? 'luna' : snap.playerId === 'deepseek' ? 'flash' : 'haiku';
+      this.movelistForm = snap.playerId === 'dragon' ? 'luna' : snap.playerId === 'gemini' ? 'hydrogen' : snap.playerId === 'deepseek' ? 'flash' : 'haiku';
       this.goPage('movelist');
     });
     this.root.querySelector('#nav-records')?.addEventListener('click', () => this.goPage('records'));
@@ -631,7 +684,7 @@ export class HudView {
 
   /** 4) 角色选择页（左右分屏 VS 大卡构图 + 中央完整露出 3D 云端双人合照 + 底部精简开战条！） */
   private renderSelectPage(snap: HudSnapshot): void {
-    const ids: FighterId[] = ['claude', 'deepseek', 'dragon'];
+    const ids: FighterId[] = ['claude', 'deepseek', 'dragon', 'gemini'];
     const pProf = FIGHTER_PROFILES[snap.playerId];
     const eProf = FIGHTER_PROFILES[snap.enemyId];
     const isSpec = snap.mode === 'ai_vs_ai';
@@ -662,6 +715,12 @@ export class HudView {
           `<button class="vs-form-pill ${cur === f ? 'active' : ''}" data-char="dragon" data-form="${f}" title="仅预览，开战从 Luna 起步">${f.toUpperCase()}</button>`
         ).join('');
       }
+      if (id === 'gemini') {
+        const cur = snap.previewForms.gemini ?? 'hydrogen';
+        return GEMINI_ORDER.map(f =>
+          `<button class="vs-form-pill ${cur === f ? 'active' : ''}" data-char="gemini" data-form="${f}" title="仅预览，开战从 Hydrogen 起步">${f.toUpperCase()}</button>`
+        ).join('');
+      }
       if (id === 'claude') {
         const cur = snap.previewForms.claude ?? 'haiku';
         return CLAUDE_FORM_ORDER.map(
@@ -675,14 +734,13 @@ export class HudView {
       ids
         .map((id) => {
           const p = FIGHTER_PROFILES[id];
-          const emoji = id === 'dragon' ? '✨' : id === 'claude' ? '🌼' : '🐳';
+          const emoji = id === 'gemini' ? '🌟' : id === 'dragon' ? '✨' : id === 'claude' ? '🌼' : '🐳';
           return `<button class="vs-char-btn ${id} ${selectedId === id ? 'selected' : ''}" data-slot="${slot}" data-pick="${id}">
             <span class="vc-emoji">${emoji}</span>
             <span class="vc-name">${p.name}</span>
           </button>`;
         })
-        .join('') +
-      `<button class="vs-char-btn locked" disabled title="Gemini 敬请期待"><span>💎</span><span class="vc-name">GMN</span></button>`;
+        .join('');
 
     const tierLabel = (t: AiTier): string =>
       t === 'easy' ? '新兵' : t === 'pve' ? '标准' : t === 'hard' ? '宗师' : '🔥超级';
@@ -791,7 +849,7 @@ export class HudView {
     this.root.querySelector('#sel-movelist')?.addEventListener('click', () => {
       const cur = this.latestSnap ?? snap;
       this.movelistChar = cur.playerId;
-      this.movelistForm = cur.previewForms[cur.playerId] ?? (cur.playerId === 'dragon' ? 'luna' : cur.playerId === 'deepseek' ? 'flash' : 'haiku');
+      this.movelistForm = cur.previewForms[cur.playerId] ?? (cur.playerId === 'dragon' ? 'luna' : cur.playerId === 'gemini' ? 'hydrogen' : cur.playerId === 'deepseek' ? 'flash' : 'haiku');
       this.goPage('movelist');
     });
     this.root.querySelectorAll('.vs-char-btn[data-pick]').forEach((btn) => {
@@ -864,6 +922,7 @@ export class HudView {
       { id: 'deepseek', label: 'DEEPSEEK（三阶）' },
       { id: 'claude', label: 'CLAUDE（四阶）' },
       { id: 'dragon', label: 'GPT（四阶）' },
+      { id: 'gemini', label: 'GEMINI（四阶）' },
     ];
     const kb = this.latestSnap?.keyBindings ?? DEFAULT_KEY_BINDINGS;
     const stockUnit = this.movelistChar === 'deepseek' && this.latestSnap?.ricePersonaEnabled ? '饭团' : '算力';
@@ -906,7 +965,7 @@ export class HudView {
     const kP = formatKeyCode(kb.transform);
 
     const triggerLabel = (t: string): string => {
-      if (this.movelistChar === 'dragon' && /^J[1-5]_K$/.test(t)) return kJ + ' × ' + t[1] + ' → ' + kI;
+      if ((this.movelistChar === 'dragon' || this.movelistChar === 'gemini') && /^J[1-5]_K$/.test(t)) return kJ + ' × ' + t[1] + ' → ' + kI;
       const m: Record<string, string> = {
         K_tap: `长按${kJ}`,
         K_hold: `蓄力长按${kJ}`,
@@ -1056,7 +1115,12 @@ export class HudView {
       }
     } else {
       const isGpt = this.movelistChar === 'dragon';
-      const forms = isGpt ? GPT_ORDER.map(id => GPT_FORMS[id]) : CLAUDE_FORM_ORDER.map(id => CLAUDE_MOVESET.forms[id]);
+      const isGemini = this.movelistChar === 'gemini';
+      const forms = isGpt
+        ? GPT_ORDER.map(id => GPT_FORMS[id])
+        : isGemini
+          ? GEMINI_ORDER.map(id => GEMINI_FORMS[id])
+          : CLAUDE_FORM_ORDER.map(id => CLAUDE_MOVESET.forms[id]);
       const cf = forms.find(form => form.id === this.movelistForm) ?? forms[0];
       formHtml = forms.map(form =>
         `<button class="ml-form-btn ${cf === form ? 'active' : ''}" data-form="${form.id}">${form.id.toUpperCase()} · ${form.nameZh}</button>`
@@ -1159,6 +1223,11 @@ export class HudView {
             <p class="ml-passive-desc">每次按 ${kP} 消耗 2 算力升一阶。变身会持续消耗算力，近战命中和聚气能加快积累。</p>
             <p class="ml-passive-desc">挑空追击　${kJ} × 2 → ${kI} → ${kJ}（留 100 Token）</p>
             <p class="ml-passive-desc">共振下砸　${kJ} × 3 → ${kI}　｜　绕背击飞　${kJ} × 4 → ${kI}</p>
+          </div>` : isGemini ? `<div class="ml-combo-section">
+            <div class="ml-sec-title">Hydrogen → Helium → Neon → Carbon</div>
+            <p class="ml-passive-desc">按能力递增逐阶升变（每次按 ${kP} 消耗 2 算力）。Helium 享省气并行折扣；Carbon 需半血或爆气从 Neon 升阶，限时 25 秒、命中续时上限 40 秒。</p>
+            <p class="ml-passive-desc">挑空追击　${kJ} × 2 → ${kI} → ${kJ}（留 100 Token）</p>
+            <p class="ml-passive-desc">星尾下劈　${kJ} × 3 → ${kI}　｜　瞬影背袭　${kJ} × 4 → ${kI}</p>
           </div>` : ''}
           <div class="ml-combo-section">
             <div class="ml-sec-title">${cf.nameZh} · 被动特性：${cf.passive.nameZh}</div>
@@ -1246,7 +1315,7 @@ export class HudView {
     scope.querySelectorAll('.ml-tab').forEach((btn) => {
       btn.addEventListener('click', () => {
         this.movelistChar = (btn as HTMLElement).dataset.char as FighterId;
-        this.movelistForm = this.movelistChar === 'dragon' ? 'luna' : this.movelistChar === 'deepseek' ? 'flash' : 'haiku';
+        this.movelistForm = this.movelistChar === 'dragon' ? 'luna' : this.movelistChar === 'gemini' ? 'hydrogen' : this.movelistChar === 'deepseek' ? 'flash' : 'haiku';
         this.renderMovelistPage(inBattle);
       });
     });
@@ -1745,6 +1814,11 @@ export class HudView {
         <div class="combo-sub">HITS</div>
       </div>
 
+      <div id="lock-search-hud" class="lock-search-hud" style="display:none;">
+        <div class="ls-radar"></div>
+        <div class="ls-bar"><div class="ls-fill"></div></div>
+      </div>
+
       <div id="ki-popup-wrap"></div>
       <div id="subtitle-wrap"></div>
       <div id="banner-wrap"></div>
@@ -1822,7 +1896,7 @@ export class HudView {
     wrap.querySelector('#pz-movelist')?.addEventListener('click', () => {
       const cur = this.latestSnap ?? snap;
       this.movelistChar = cur.playerId;
-      this.movelistForm = cur.player.formId ?? (cur.playerId === 'dragon' ? 'luna' : cur.playerId === 'deepseek' ? 'flash' : 'haiku');
+      this.movelistForm = cur.player.formId ?? (cur.playerId === 'dragon' ? 'luna' : cur.playerId === 'gemini' ? 'hydrogen' : cur.playerId === 'deepseek' ? 'flash' : 'haiku');
       this.renderMovelistPage(true);
     });
     wrap.querySelector('#pz-touch')?.addEventListener('click', () => {

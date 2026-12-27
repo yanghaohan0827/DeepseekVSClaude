@@ -7,6 +7,6 @@ Thumbs.db
 
 # 原始未减面高精源文件（体积极大，不上传至 GitHub）
 /*.stl
-/20261224*.glb
+/*.glb
 public/models/.static/
 public/models/.hd/

@@ -87,6 +87,7 @@ export class SparkingEngine {
   private menuStageDecor: THREE.Object3D[] = [];
   private menuStageRings: THREE.Object3D[] = [];
   private menuView: string = 'title';
+  private menuRenderSuspended = false;
   private menuFocusId: FighterId | null = null;
   private menuFocusTimer = 0;
   private menuCamPos = new THREE.Vector3(0, 1.9, 5.8);
@@ -112,6 +113,8 @@ export class SparkingEngine {
   private frameParity = 0;
   private spectatorCamMode: SpectatorCamMode = 'broadcast';
   private spectatorSpeed = 1.0;
+  private broadcastShot: 'wide' | 'over_p1' | 'over_p2' | 'low_hero' | 'high_angle' = 'wide';
+  private broadcastShotTimer = 3.8;
 
   private fighters: Record<FighterId, Fighter> | null = null;
   private playerId: FighterId = 'claude';
@@ -153,8 +156,14 @@ export class SparkingEngine {
   private roundTimer = 180;
   private winner: FighterId | null = null;
 
-  // 打击感系统（4 槽并发 dt 驱动震屏队列，对齐 BT3 btl_cam.c CamShake_Add/Tick/Calc）
+  // 打击感系统（4 槽并发 dt 驱动震屏队列 + BT3 分层停帧/受击微震/FOV Punch）
   private hitstop = 0;
+  private hitstopVictim: Fighter | null = null;
+  private hitstopVibrateAmp = 0;
+  private hitstopVibrateElapsed = 0;
+  private hitstopVictimBaseX = 0;
+  private readonly baseFov = 56;
+  private fovPunch = 0;
   private shakeSlots: Array<{ strength: number; remaining: number; total: number }> = [];
   private get shakeIntensity(): number {
     let best = 0;
@@ -217,6 +226,7 @@ export class SparkingEngine {
     claude: 'haiku',
     deepseek: 'flash',
     dragon: 'luna',
+    gemini: 'hydrogen',
   };
   private paused = false;
 
@@ -381,6 +391,8 @@ export class SparkingEngine {
 
   private dragonLoadPromise: Promise<void> | null = null;
   private dragonReady = false;
+  private geminiLoadPromise: Promise<void> | null = null;
+  private geminiReady = false;
 
   public async init(): Promise<void> {
     this.callbacks.onLoadProgress(5, '正在连接角色模型...');
@@ -414,8 +426,8 @@ export class SparkingEngine {
     const deepseek = new Fighter(FIGHTER_PROFILES.deepseek, deepseekRig);
 
     this.scene.add(claude.rig.root, deepseek.rig.root);
-    // 先用 claude/deepseek 占位，Silveria 在进入首页后后台静默懒加载！
-    this.fighters = { claude, deepseek, dragon: claude };
+    // 先用 claude/deepseek 占位，Silveria 与 Gemini 在进入首页后后台静默懒加载！
+    this.fighters = { claude, deepseek, dragon: claude, gemini: claude };
 
     this.positionForMenu();
     this.callbacks.onLoadProgress(100, '准备就绪！');
@@ -424,8 +436,9 @@ export class SparkingEngine {
     this.emitHud();
     this.loop(this.lastTime);
 
-    // 后台懒加载第三角色 Silveria，不阻塞首屏进入
+    // 后台懒加载第三/第四角色，不阻塞首屏进入
     this.ensureDragonLoaded();
+    this.ensureGeminiLoaded();
   }
 
   private ensureDragonLoaded(): Promise<void> {
@@ -447,6 +460,27 @@ export class SparkingEngine {
         });
     }
     return this.dragonLoadPromise;
+  }
+
+  private ensureGeminiLoaded(): Promise<void> {
+    if (this.geminiReady) return Promise.resolve();
+    if (!this.geminiLoadPromise) {
+      this.geminiLoadPromise = loadFighterRig(FIGHTER_PROFILES.gemini)
+        .then((geminiRig) => {
+          if (!this.fighters) return;
+          const gemini = new Fighter(FIGHTER_PROFILES.gemini, geminiRig);
+          gemini.rig.root.visible = false;
+          this.scene.add(gemini.rig.root);
+          this.fighters.gemini = gemini;
+          this.geminiReady = true;
+          this.syncFighterVisibility();
+        })
+        .catch((err) => {
+          console.warn('Background gemini model load failed:', err);
+          this.geminiLoadPromise = null;
+        });
+    }
+    return this.geminiLoadPromise;
   }
 
   public dispose(): void {
@@ -478,6 +512,21 @@ export class SparkingEngine {
     else this.selectEnemy('dragon');
   }
 
+  private pendingGeminiPick: 'p1' | 'p2' | null = null;
+
+  private async pickGeminiWhenReady(slot: 'p1' | 'p2'): Promise<void> {
+    this.pendingGeminiPick = slot;
+    await this.ensureGeminiLoaded();
+    if (this.pendingGeminiPick !== slot) return;
+    this.pendingGeminiPick = null;
+    if (!this.geminiReady) {
+      this.showBanner('GEMINI 加载失败', '请重新选择角色', '#7b6dff', 2);
+      return;
+    }
+    if (slot === 'p1') this.selectPlayer('gemini');
+    else this.selectEnemy('gemini');
+  }
+
   public selectPlayer(id: FighterId): void {
     this.sound.unlock();
     this.sound.playUI();
@@ -485,7 +534,12 @@ export class SparkingEngine {
       void this.pickDragonWhenReady('p1');
       return;
     }
+    if (id === 'gemini' && !this.geminiReady) {
+      void this.pickGeminiWhenReady('p1');
+      return;
+    }
     this.pendingDragonPick = null;
+    this.pendingGeminiPick = null;
     if (this.enemyId === id) this.enemyId = this.playerId;
     this.playerId = id;
     this.positionForMenu();
@@ -499,7 +553,12 @@ export class SparkingEngine {
       void this.pickDragonWhenReady('p2');
       return;
     }
+    if (id === 'gemini' && !this.geminiReady) {
+      void this.pickGeminiWhenReady('p2');
+      return;
+    }
     this.pendingDragonPick = null;
+    this.pendingGeminiPick = null;
     if (this.playerId === id) this.playerId = this.enemyId;
     this.enemyId = id;
     this.menuFocusId = id;
@@ -709,7 +768,10 @@ export class SparkingEngine {
   }
 
   public setMenuView(page: string): void {
-    if (page !== 'select') this.pendingDragonPick = null;
+    if (page !== 'select') {
+      this.pendingDragonPick = null;
+      this.pendingGeminiPick = null;
+    }
     this.menuView = page;
     if (page !== 'select') {
       this.menuFocusId = null;
@@ -717,6 +779,16 @@ export class SparkingEngine {
     }
     if (page !== 'title' && page !== 'home' && page !== 'select') {
       this.clearMenuBubbles();
+    }
+  }
+
+  /** 当 302 室背景覆盖主大厅时挂起主画布菜单渲染，避免双 WebGL 空转耗电 */
+  public setMenuRenderSuspended(suspended: boolean): void {
+    if (this.menuRenderSuspended === suspended) return;
+    this.menuRenderSuspended = suspended;
+    if (suspended && this.phase === 'menu') {
+      this.clearMenuBubbles();
+      this.canvas.style.cursor = '';
     }
   }
 
@@ -801,6 +873,7 @@ export class SparkingEngine {
   }
 
   private handleMenuPointerMove = (e: PointerEvent): void => {
+    if (this.menuRenderSuspended) return;
     if (this.phase !== 'menu') {
       this.menuPointerActive = false;
       this.canvas.style.cursor = '';
@@ -815,6 +888,7 @@ export class SparkingEngine {
   };
 
   private handleMenuPointerDown = (e: PointerEvent): void => {
+    if (this.menuRenderSuspended) return;
     if (this.phase !== 'menu' || !this.fighters) return;
     if (this.menuView !== 'title' && this.menuView !== 'home' && this.menuView !== 'select') return;
     if (this.menuInteractCooldown > 0) return;
@@ -846,7 +920,9 @@ export class SparkingEngine {
         0.28,
         true
       );
-      const headLines = target.isGpt ? ['月亮也在看你呢。', '小心龙角，别扎到手。'] : target.isClaude
+      const headLines = target.isGemini
+        ? ['喵呜～猫耳很敏感的啦！', '再揉的话，星星就要发光咯！', '哼哼，双色瞳好看吗？']
+        : target.isGpt ? ['月亮也在看你呢。', '小心龙角，别扎到手。'] : target.isClaude
         ? ['欸、摸头的话推理速度会变慢的…！', '哼嗯…暖洋洋的，不算讨厌。', '头发会被弄乱啦！再、再摸一下也可以。']
         : ['唔哇！鲸鱼耳鳍不能乱揉啦～', '嘿嘿，再摸下去就要交饭团税咯！', '好舒服…今天算力满满！'];
       const text = headLines[Math.floor(Math.random() * headLines.length)];
@@ -868,7 +944,9 @@ export class SparkingEngine {
         const eatLines = ['啊呜啊呜…热腾腾的白米饭最棒了！', '干饭补充 Token，随时能开战！', '嗯嗯，一口饭团满血复活！'];
         this.setMenuBubble(target.profile.id, eatLines[Math.floor(Math.random() * eatLines.length)], 'eat', 2.6);
       } else {
-        const bodyLines = target.isGpt ? ['翅膀已经热好身了！', '再打三拳，就能听见星星的回声。'] : target.isClaude
+        const bodyLines = target.isGemini
+          ? ['喵～尾巴可不能乱拽哦！', '氢氦氖碳四阶共振，随时开战！', '星芒折射已校准完毕♪']
+          : target.isGpt ? ['翅膀已经热好身了！', '再打三拳，就能听见星星的回声。'] : target.isClaude
           ? ['呜哇！别突然戳我呀～', '准备好了！随时可以开始推演对决！', '要来一局还是看看招式图鉴？']
           : ['呀！痒痒的啦！', '要开打了嘛？鲸影冲刺已就绪！', '别戳裙摆上的小鲸鱼徽章啦～'];
         this.setMenuBubble(
@@ -1123,6 +1201,9 @@ export class SparkingEngine {
     this.sound.stopBeam();
     this.sound.stopAmbient();
     this.paused = false;
+    this.clearHitstopState();
+    this.camera.fov = this.baseFov;
+    this.camera.updateProjectionMatrix();
     this.effects.clearAll();
     this.scheduledEvents = [];
     this.clashActive = false;
@@ -1142,10 +1223,12 @@ export class SparkingEngine {
 
   public startBattle(): void {
     this.pendingDragonPick = null;
+    this.pendingGeminiPick = null;
     if (!this.fighters) return;
     this.sound.unlock();
     this.sound.playSparkingBurst();
     this.paused = false;
+    this.clearHitstopState();
     this.effects.clearAll();
     this.scheduledEvents = [];
     this.clashActive = false;
@@ -1176,6 +1259,8 @@ export class SparkingEngine {
     this.finalBattleStats = null;
     this.chaseCamTimer = 0;
     this.frameParity = 0;
+    this.broadcastShot = 'wide';
+    this.broadcastShotTimer = 3.8;
 
     const p = this.player;
     const e = this.enemy;
@@ -1215,6 +1300,7 @@ export class SparkingEngine {
     if (!this.fighters) return;
     for (const [id, fighter] of Object.entries(this.fighters)) {
       if (id === 'dragon' && !this.dragonReady) continue;
+      if (id === 'gemini' && !this.geminiReady) continue;
       fighter.rig.root.visible = id === this.playerId || id === this.enemyId;
     }
   }
@@ -1632,7 +1718,19 @@ export class SparkingEngine {
     for (let i = this.scheduledEvents.length - 1; i >= 0; i--) {
       const ev = this.scheduledEvents[i];
       const owner = this.fighters?.[ev.ownerId];
-      if (owner && (owner.state === 'time_stopped' || (owner.freezeTimer > 0 && owner.freezeDelay <= 0))) continue;
+      if (owner?.state === 'ko') {
+        this.scheduledEvents.splice(i, 1);
+        continue;
+      }
+      if (
+        owner &&
+        (owner.state === 'time_stopped' ||
+          owner.state === 'clash' ||
+          owner.state === 'grabbed' ||
+          (owner.freezeTimer > 0 && owner.freezeDelay <= 0))
+      ) {
+        continue;
+      }
       ev.delay -= dt;
       if (ev.delay <= 0) {
         this.scheduledEvents.splice(i, 1);
@@ -1674,6 +1772,10 @@ export class SparkingEngine {
     const dt = Math.min(0.06, baseDt * spdMul);
     this.elapsed += dt;
 
+    if (this.phase === 'menu' && this.menuRenderSuspended) {
+      return;
+    }
+
     if (this.fighters) {
       this.step(dt, baseDt);
     }
@@ -1687,11 +1789,25 @@ export class SparkingEngine {
       return;
     }
 
-    // 顿帧 Hitstop：仅短停逻辑，粒子特效以 0.65x 继续流动避免发卡（对齐 BT3 表现）
+    // 顿帧 Hitstop：按真实帧时间结算（不受全局 0.8× 或观战慢放拉长），叠加受击方高频微震
     if (this.hitstop > 0) {
-      this.hitstop -= dt;
+      const realDt = Math.min(0.05, Math.max(0.001, bgmDt));
+      this.hitstop -= realDt;
+      if (this.hitstopVictim && this.hitstopVibrateAmp > 0) {
+        this.hitstopVibrateElapsed += realDt;
+        const bodyPos = this.hitstopVictim.rig.body?.position;
+        if (this.hitstop <= 0) {
+          if (bodyPos) bodyPos.x = this.hitstopVictimBaseX;
+          this.hitstopVictim = null;
+          this.hitstopVibrateAmp = 0;
+        } else if (bodyPos) {
+          const sign = Math.floor(this.hitstopVibrateElapsed * 56) & 1 ? 1 : -1;
+          const decay = THREE.MathUtils.clamp(this.hitstop / 0.055, 0.35, 1.0);
+          bodyPos.x = this.hitstopVictimBaseX + sign * this.hitstopVibrateAmp * decay;
+        }
+      }
       this.updateCamera(dt);
-      this.effects.update(dt * 0.65, this.elapsed);
+      this.effects.update(realDt * 0.55, this.elapsed);
       return;
     }
 
@@ -1802,6 +1918,7 @@ export class SparkingEngine {
       );
 
       this.stepScheduledEvents(dt);
+      this.updateLockOnSystem(p, e, dt);
       p.tradePending = null;
       e.tradePending = null;
       this.frameParity = (this.frameParity + 1) & 1;
@@ -1836,10 +1953,11 @@ export class SparkingEngine {
       }
       // 捡取废墟掉落的黄金 Token / 气力 / 大碗米饭
       this.updatePickups(p, e);
-      // 射弹碰撞（含建筑拆迁 & 爆气自动弹飞小气弹）
-      this.updateProjectilesCollision(dt);
-      // 必杀光束 & 对波触发检测 & 光束拆楼
+      // 先结算必杀光束吞噬敌方气弹与对波判定，再结算剩余气弹（绝不让迎面小气弹抢先打碎光线！）
       this.updateBeams(dt);
+      if (!this.clashActive && this.phase === 'fight') {
+        this.updateProjectilesCollision(dt);
+      }
 
       if (p.comboCount > this.statMaxCombo) this.statMaxCombo = p.comboCount;
       this.statBuildingsDestroyed = this.arena.destroyedCount;
@@ -1941,6 +2059,23 @@ export class SparkingEngine {
         const simDt = dt * scale;
         p.updateTimers(simDt);
         e.updateTimers(simDt);
+        // 获胜方立即高阻尼刹停并在低空平稳落地，彻底杜绝胜利后惯性漂移！
+        for (const f of [p, e]) {
+          if (f.state === 'win') {
+            const brake = Math.max(0, 1 - simDt * 18);
+            f.vel.x *= brake;
+            f.vel.z *= brake;
+            if (Math.abs(f.vel.x) < 0.08) f.vel.x = 0;
+            if (Math.abs(f.vel.z) < 0.08) f.vel.z = 0;
+            const gY = this.arena.getGroundHeight(f.pos.x, f.pos.z);
+            if (f.pos.y - gY < 1.2) {
+              f.pos.y = THREE.MathUtils.lerp(f.pos.y, gY, Math.min(1, simDt * 10));
+              f.vel.y = 0;
+            } else {
+              f.vel.y *= brake;
+            }
+          }
+        }
         this.applyPhysics(p, simDt);
         this.applyPhysics(e, simDt);
         p.syncVisuals(simDt, this.elapsed, new THREE.Vector3());
@@ -1981,7 +2116,7 @@ export class SparkingEngine {
         this.shakeIntensity = Math.max(this.shakeIntensity, a);
       },
       setHitstop: (s) => {
-        this.hitstop = Math.max(this.hitstop, s);
+        this.triggerHitstop(s, { fovPunchDeg: s >= 0.08 ? 2.2 : 0 });
       },
       schedule: (d, ownerId, fn) => this.schedule(d, ownerId, fn),
       tryDodgeOrCounter: (att, def, cat, isUlt) => this.tryDodgeOrCounter(att, def, cat, isUlt),
@@ -2074,7 +2209,7 @@ export class SparkingEngine {
       defender.registerHitDealt(res.dealt, 'skill');
       defender.vanishChaseWindow = 0.5;
       defender.vanishChaseCount = 0;
-      this.hitstop = 0.08;
+      this.triggerHitstop(0.09, { victim: attacker, vibrateAmp: 0.12, fovPunchDeg: 2.2 });
       this.sound.playHit(true);
       this.effects.spawnShockwaveRing(attacker.chestPos, '#ffc93c', 0.6, 26, 0.32, true);
       this.showBanner('韵律感知!', '瞬移反击！', '#ffc93c', 1.0);
@@ -2219,11 +2354,25 @@ export class SparkingEngine {
       }
     }
 
-    // 持续 3D 跨高度肉体突进追击（解决"突进技能只能突进很短一段时间"）
+    // 持续 3D 跨高度肉体突进追击（一旦被打断/被抓/入硬直立刻清空，防止拖着硬直往前冲！）
     if (self.activeRush) {
-      this.stepActiveRush(self, foe, dt);
-      this.applyPhysics(self, dt);
-      return;
+      if (
+        self.state === 'ko' ||
+        self.state === 'hitstun' ||
+        self.state === 'gut_stun' ||
+        self.state === 'knockback' ||
+        self.state === 'knockdown' ||
+        self.state === 'guard_broken' ||
+        self.state === 'ki_exhausted' ||
+        self.state === 'grabbed' ||
+        self.state === 'clash'
+      ) {
+        self.activeRush = null;
+      } else {
+        this.stepActiveRush(self, foe, dt);
+        this.applyPhysics(self, dt);
+        return;
+      }
     }
 
     // 空中受身（Recovery）：被击飞后半段点按 K 或 U 翻滚稳姿（不弹提示词，纯净动作+音效！）
@@ -2311,7 +2460,7 @@ export class SparkingEngine {
       self.stateTimer -= dt;
       if (self.state === 'super_charge' || self.state === 'ult_charge' || self.state === 'transform') {
         if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 16);
-        self.vel.multiplyScalar(0.84);
+        self.vel.multiplyScalar(Math.exp(-dt * 12));
         if (self.rockTimer <= 0) {
           this.effects.spawnChargeRock(self.pos);
           self.rockTimer = 0.09;
@@ -2322,7 +2471,7 @@ export class SparkingEngine {
           if (self.pendingTransformTarget) self.pendingTransformTarget = null;
         }
       } else if (self.state === 'super_fire' || self.state === 'ult_fire') {
-        self.vel.multiplyScalar(0.86);
+        self.vel.multiplyScalar(Math.exp(-dt * 12));
         // sonnet 十四行光矛：发射期间可用左右方向键微调偏转！
         const activeBeam = self.activeBeamRef as ActiveBeam | null;
         if (activeBeam && self.formId === 'sonnet' && Math.abs(inp.moveRight) > 0.1) {
@@ -2545,9 +2694,9 @@ export class SparkingEngine {
       // 每一段普通攻击（J1~J5）均可衔接重击：
       // - AI/派生通道：inp.heavyPressed 随时触发 J1~5_K
       // - 玩家通道（PC/手机）：在任意段普通攻击中按住 J ≥185ms 直接取消进对应段位重击！
-      if ((inp.heavyPressed && (self.attackHasHit || self.stateTimer < 0.22)) || (self.isGpt && inp.blastPressed && !inp.skillSlotPressed)) {
+      if ((inp.heavyPressed && (self.attackHasHit || self.stateTimer < 0.22)) || ((self.isGpt || self.isGemini) && inp.blastPressed && !inp.skillSlotPressed)) {
         const trig = `J${Math.min(5, Math.max(1, ((self.comboStep - 1) % 5) + 1))}_K` as DerivationTrigger;
-        if (self.isGpt && isHuman && inp.blastPressed) {
+        if ((self.isGpt || self.isGemini) && isHuman && inp.blastPressed) {
           this.inputBuffers.blast = null;
           this.suppressBlastRelease = !inp.blastReleased;
         }
@@ -2956,7 +3105,16 @@ export class SparkingEngine {
     }
 
     // 10) 自由 3D 飞翔移动 & K 小冲刺 & O+K 超高速 3D 跨高度追踪移动！
-    if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 12);
+    const hasLock = self.lockedOn && self.blindTimer <= 0;
+    if (hasLock) {
+      self.faceTowards(foe.pos, dt * 12);
+    } else if (!isHuman && Math.abs(inp.moveRight) > 0.2) {
+      // 未锁定时 AI 可用左右输入自然转身搜敌
+      self.yaw -= inp.moveRight * dt * 2.4;
+    } else if (isHuman && Math.abs(inp.moveRight) > 0.2) {
+      // 未锁定时玩家按左右方向键自由转向搜敌（对齐 BT3 ChrCam_UpdateFreeYaw）
+      self.yaw -= inp.moveRight * dt * 2.6;
+    }
     const toEnemy3D = foe.chestPos.clone().sub(self.chestPos);
     const dist3D = Math.max(0.01, toEnemy3D.length());
     const toEnemyFlat = toEnemy3D.clone().setY(0);
@@ -3146,7 +3304,7 @@ export class SparkingEngine {
             foe.kiRecoverGoal = 110;
             foe.state = 'ki_exhausted';
             foe.stateTimer = 2.4;
-            this.triggerGuardBreakFx(foe.chestPos, '#9beaff');
+            this.triggerGuardBreakFx(foe.chestPos, '#9beaff', foe);
             this.showBanner('EXHAUSTED!', `${foe.profile.name} Token 耗尽气竭`, '#ff8855', 1.0);
           }
         }
@@ -3160,7 +3318,7 @@ export class SparkingEngine {
       if (foe.state === 'guard' && rush.guardCrush) {
         const res = foe.takeDamage(45, 1.15, null, { guardCrush: true, isHeavyOrSkill: true, isSkill: true, attackerYaw: self.yaw });
         self.registerHitDealt(res.dealt, 'skill');
-        this.triggerGuardBreakFx(foe.chestPos, rush.colorOuter);
+        this.triggerGuardBreakFx(foe.chestPos, rush.colorOuter, foe);
         self.state = 'skill_cast';
         self.stateTimer = 0.35;
         return;
@@ -3218,7 +3376,7 @@ export class SparkingEngine {
         }
         this.callbacks.onFlash('#ffffff', 0.48);
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.9);
-        this.hitstop = Math.max(this.hitstop, 0.085);
+        this.triggerHitstop(0.105, { victim: foe, vibrateAmp: 0.13, fovPunchDeg: 2.8 });
 
         if (rush.vanishChaseAfter) {
           self.vanishChaseDelay = 0.08;
@@ -3239,12 +3397,49 @@ export class SparkingEngine {
     }
   }
 
-  /** 统一的破防玻璃破碎特效 + 音效 + 顿帧 */
-  private triggerGuardBreakFx(pos: THREE.Vector3, colorHex = '#9beaff'): void {
+  /** 触发 BT3 分层顿帧（真实帧时间）+ 受击方高频微震 + FOV 瞬间推进 */
+  private triggerHitstop(
+    durationSec: number,
+    opts?: { victim?: Fighter | null; vibrateAmp?: number; fovPunchDeg?: number }
+  ): void {
+    if (durationSec > 0 && durationSec >= this.hitstop) {
+      if (this.hitstopVictim?.rig.body?.position) {
+        this.hitstopVictim.rig.body.position.x = this.hitstopVictimBaseX;
+      }
+      this.hitstop = durationSec;
+      if (opts?.victim?.rig.body?.position && (opts.vibrateAmp ?? 0) > 0) {
+        this.hitstopVictim = opts.victim;
+        this.hitstopVictimBaseX = opts.victim.rig.body.position.x;
+        this.hitstopVibrateAmp = opts.vibrateAmp!;
+        this.hitstopVibrateElapsed = 0;
+      } else {
+        this.hitstopVictim = null;
+        this.hitstopVibrateAmp = 0;
+      }
+    }
+    if ((opts?.fovPunchDeg ?? 0) > 0) {
+      this.fovPunch = Math.max(-6.5, Math.min(this.fovPunch, -opts!.fovPunchDeg!));
+    }
+  }
+
+  /** 清理顿帧与受击微震残留状态（开战/回大厅时调用） */
+  private clearHitstopState(): void {
+    if (this.hitstopVictim?.rig.body?.position) {
+      this.hitstopVictim.rig.body.position.x = this.hitstopVictimBaseX;
+    }
+    this.hitstop = 0;
+    this.hitstopVictim = null;
+    this.hitstopVibrateAmp = 0;
+    this.hitstopVibrateElapsed = 0;
+    this.fovPunch = 0;
+  }
+
+  /** 统一的破防玻璃破碎特效 + 音效 + 重顿帧 */
+  private triggerGuardBreakFx(pos: THREE.Vector3, colorHex = '#9beaff', victim: Fighter | null = null): void {
     this.sound.playGlassShatter();
     this.effects.spawnGlassShatter(pos, colorHex);
     this.callbacks.onFlash('#e6faff', 0.55);
-    this.hitstop = Math.max(this.hitstop, 0.11);
+    this.triggerHitstop(0.155, { victim, vibrateAmp: 0.175, fovPunchDeg: 4.8 });
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.88);
     this.statGuardBreaks += 1;
   }
@@ -3269,7 +3464,11 @@ export class SparkingEngine {
         this.effects.spawnHitSpark(closest, '#ffffff', true);
         this.sound.playExplosion();
         this.shakeIntensity = Math.max(this.shakeIntensity, beam.isUlt ? 0.88 : 0.58);
-        this.hitstop = Math.max(this.hitstop, 0.065);
+        this.triggerHitstop(beam.isUlt ? 0.11 : 0.075, {
+          victim: target,
+          vibrateAmp: 0.12,
+          fovPunchDeg: beam.isUlt ? 3.2 : 1.8,
+        });
       }
     }
   }
@@ -3468,7 +3667,7 @@ export class SparkingEngine {
         this.sound.playDeflect(true);
         this.effects.spawnHitSpark(mid, '#fff6cc', true);
         this.effects.spawnShockwaveRing(mid, '#ffdf6b', 0.65, 32, 0.3, true);
-        this.hitstop = Math.max(this.hitstop, 0.09);
+        this.triggerHitstop(0.105, { fovPunchDeg: 2.8 });
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.56);
         this.callbacks.onFlash('#fff8dc', 0.28);
         this.showBanner('CLASH!', '对招拼拳弹开', '#ffdf6b', 0.68);
@@ -3508,7 +3707,7 @@ export class SparkingEngine {
       self.freezeTimer = Math.max(self.freezeTimer, 0.04);
       foe.freezeTimer = Math.max(foe.freezeTimer, 0.06);
       if (res.kiExhaustedTriggered) {
-        this.triggerGuardBreakFx(foe.chestPos, '#9beaff');
+        this.triggerGuardBreakFx(foe.chestPos, '#9beaff', foe);
         this.showBanner('EXHAUSTED!', `${foe.profile.name} Token 耗尽气竭`, '#ff8855', 1.0);
       }
     }
@@ -3551,11 +3750,17 @@ export class SparkingEngine {
       if (res.guarded) {
         this.sound.playGuard();
         this.effects.spawnShockwaveRing(hit.hitPos, '#fff5cc', 0.4, 14, 0.2, true);
+        this.triggerHitstop(0.030, { victim: foe, vibrateAmp: 0.045 });
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.14);
       } else {
         this.sound.playHit(hit.isFinisher);
         this.effects.spawnHitSpark(hit.hitPos, colors.outer, hit.isFinisher);
         this.effects.spawnShockwaveRing(hit.hitPos, colors.core, 0.4, hit.isFinisher ? 24 : 13, 0.24, true);
-        this.hitstop = Math.max(this.hitstop, hit.isFinisher ? 0.08 : 0.032);
+        if (hit.isFinisher) {
+          this.triggerHitstop(0.095, { victim: foe, vibrateAmp: 0.125, fovPunchDeg: 2.6 });
+        } else {
+          this.triggerHitstop(0.045, { victim: foe, vibrateAmp: 0.075, fovPunchDeg: 0.7 });
+        }
         this.shakeIntensity = Math.max(this.shakeIntensity, hit.isFinisher ? 0.58 : 0.22);
       }
       return;
@@ -3566,7 +3771,7 @@ export class SparkingEngine {
     const deriv = self.getFormDef()?.basics.derivations.find((d) => d.trigger === trigger);
     if (hit.isBurst && !res.guarded) {
       this.showBanner('BURST SMASH!', '爆发冲刺绕背重击', '#ffdf6b', 0.72);
-      this.hitstop = Math.max(this.hitstop, 0.095);
+      this.triggerHitstop(0.145, { victim: foe, vibrateAmp: 0.16, fovPunchDeg: 4.2 });
     }
     if (!res.guarded) {
       if (deriv?.tags.includes('mark')) foe.markedTimer = 10.0;
@@ -3581,7 +3786,7 @@ export class SparkingEngine {
       }
     }
     if (res.guardBroken) {
-      this.triggerGuardBreakFx(foe.chestPos, '#ffbe55');
+      this.triggerGuardBreakFx(foe.chestPos, '#ffbe55', foe);
       this.showBanner('MAX SMASH!', '满蓄破防 · 护盾击碎', '#ffdf6b', 0.85);
       return;
     }
@@ -3590,7 +3795,7 @@ export class SparkingEngine {
       foe.vel.addScaledVector(dir, 14);
       this.sound.playGuard();
       this.effects.spawnShockwaveRing(hit.hitPos, '#fff5cc', 0.55, 22, 0.28, true);
-      this.hitstop = Math.max(this.hitstop, 0.045);
+      this.triggerHitstop(0.055, { victim: foe, vibrateAmp: 0.07, fovPunchDeg: 1.0 });
       this.shakeIntensity = Math.max(this.shakeIntensity, 0.3);
       return;
     }
@@ -3602,7 +3807,7 @@ export class SparkingEngine {
     this.sound.playHit(true);
     this.effects.spawnHitSpark(hit.hitPos, colors.outer, true);
     this.effects.spawnShockwaveRing(hit.hitPos, colors.core, 0.62, 30, 0.32, true);
-    this.hitstop = Math.max(this.hitstop, 0.075);
+    this.triggerHitstop(0.095, { victim: foe, vibrateAmp: 0.13, fovPunchDeg: 2.8 });
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.62);
   }
 
@@ -3755,7 +3960,8 @@ export class SparkingEngine {
     this.chaseCamTimer = 0.24; // 瞬移追击微拉镜特写！
 
     // 连续互踢达到第 4 次：触发「冲击弹开」结束追击循环回中距，避免无限拉锯耗空蓝条！
-    if (self.vanishChaseCount >= 4) {
+    const isImpactBreak = self.vanishChaseCount >= 4;
+    if (isImpactBreak) {
       const sep = foe.pos.clone().sub(self.pos).setY(0);
       if (sep.lengthSq() < 0.01) sep.copy(flatFly);
       else sep.normalize();
@@ -3782,7 +3988,12 @@ export class SparkingEngine {
     this.sound.playHit(true);
     this.effects.spawnHitSpark(foe.chestPos, colors.core, true);
     this.effects.spawnShockwaveRing(foe.chestPos, colors.outer, 0.6, 30, 0.32, true);
-    this.hitstop = 0.1; // 追击微慢动作顿帧增强打击感！
+    const isChaseFinisher = isImpactBreak || dirInput < -0.35;
+    if (isChaseFinisher) {
+      this.triggerHitstop(0.15, { victim: foe, vibrateAmp: 0.17, fovPunchDeg: 4.6 });
+    } else {
+      this.triggerHitstop(0.115, { victim: foe, vibrateAmp: 0.14, fovPunchDeg: 3.2 });
+    }
     this.shakeIntensity = Math.max(this.shakeIntensity, dirInput < -0.35 ? 0.78 : 0.62);
   }
 
@@ -3816,7 +4027,7 @@ export class SparkingEngine {
 
     // 统一所有角色点按/移动/蓄力气弹均为单发（1 个）
     const count = 1;
-    const baseDir = self.blindTimer > 0
+    const baseDir = (!self.lockedOn || self.blindTimer > 0)
       ? self.forward.clone()
       : foe.chestPos.clone().sub(self.chestPos).normalize();
     const right = new THREE.Vector3(-baseDir.z, 0, baseDir.x).normalize();
@@ -3825,7 +4036,7 @@ export class SparkingEngine {
       const dir = baseDir.clone().normalize();
       void right;
       const origin = self.chestPos.clone().addScaledVector(dir, 1.2);
-      const dmg = isCharged ? 34 + chargeRatio * 34 + (self.isGpt ? self.getFormTier() * 5 : 0) : Math.max(12, spec?.damagePerShot ?? 14);
+      const dmg = isCharged ? 34 + chargeRatio * 34 + ((self.isGpt || self.isGemini) ? self.getFormTier() * 5 : 0) : Math.max(12, spec?.damagePerShot ?? 14);
       const rad = isCharged ? 0.95 + chargeRatio * 0.55 : 0.62;
       const spd = isCharged ? 52 + chargeRatio * 10 : (spec?.speed ?? 48);
       this.effects.spawnKiBlast(
@@ -3871,7 +4082,7 @@ export class SparkingEngine {
 
   private performVanish(self: Fighter, foe: Fighter): void {
     const colors = self.getThemeColors();
-    self.vanishCooldown = 0.45;
+    self.vanishCooldown = 0.78;
     const fromPos = self.pos.clone();
 
     const behind = foe.forward.clone().multiplyScalar(-3.0);
@@ -3904,13 +4115,38 @@ export class SparkingEngine {
       f.vel.y -= 34 * dt;
     }
 
-    // 水平空气阻力（独立保留垂直重力抛物线加速度）
+    // 水平空气阻力与帧率无关指数高阻尼（彻底消除施法/硬直/起身滑冰漂移！）
     if (f.state === 'knockback') {
       const drag = Math.max(0, 1 - dt * 1.35);
       f.vel.x *= drag;
       f.vel.z *= drag;
     } else if (f.state === 'hitstun') {
-      f.vel.multiplyScalar(Math.max(0, 1 - dt * 3.0));
+      f.vel.multiplyScalar(Math.exp(-dt * 4.5));
+    } else if (
+      f.state === 'super_charge' ||
+      f.state === 'ult_charge' ||
+      f.state === 'super_fire' ||
+      f.state === 'ult_fire' ||
+      f.state === 'transform' ||
+      f.state === 'skill_cast' ||
+      f.state === 'perception'
+    ) {
+      f.vel.multiplyScalar(Math.exp(-dt * 12));
+      if (f.vel.lengthSq() < 0.04) f.vel.set(0, 0, 0);
+    } else if (
+      f.state === 'guard_broken' ||
+      f.state === 'gut_stun' ||
+      f.state === 'ki_exhausted' ||
+      f.state === 'getup' ||
+      f.state === 'blind'
+    ) {
+      const damp = Math.exp(-dt * 9);
+      f.vel.x *= damp;
+      f.vel.z *= damp;
+      if (f.state !== 'getup' || f.pos.y <= groundY + 0.05) {
+        f.vel.y *= damp;
+      }
+      if (f.vel.lengthSq() < 0.04) f.vel.set(0, 0, 0);
     }
 
     const prevVy = f.vel.y;
@@ -3982,7 +4218,7 @@ export class SparkingEngine {
     // 3D 可破坏建筑物理碰撞 + Wall Bounce + 爆气冲刺撞穿！
     for (const b of this.arena.destructibles) {
       if (b.state === 'falling' || b.state === 'destroyed') continue;
-      if (f.pos.y > b.height + 0.5) continue;
+      if (f.pos.y > b.pos.y + b.height + 0.5) continue;
       const dx = f.pos.x - b.pos.x;
       const dz = f.pos.z - b.pos.z;
       const dist = Math.hypot(dx, dz);
@@ -3994,13 +4230,17 @@ export class SparkingEngine {
         const nz = dz / dist;
         const hitDir = new THREE.Vector3(-nx, 0, -nz);
 
-        // 1) 爆气冲刺直接撞穿高楼/山石！
-        if (f.sparking && f.state === 'dash' && f.vel.length() > 36) {
-          const res = this.arena.damageDestructible(b, 140, hitDir, true);
+        // 1) Token 爆冲 / 爆气冲刺 / 突进必杀 / 蓄冲重拳：直接一撞即碎穿楼而过！
+        const canBreakDash =
+          (f.sparking || f.isHyperDashing || Boolean(f.activeRush) || f.dashSmashCharging) &&
+          f.vel.length() > 22;
+        if (canBreakDash) {
+          const res = this.arena.damageDestructible(b, b.maxHp + 50, hitDir, true);
           if (res.broken) this.sound.playCollapse();
           else this.sound.playExplosion();
           this.effects.spawnHitSpark(f.chestPos, f.getThemeColors().core, true);
-          this.shakeIntensity = Math.max(this.shakeIntensity, res.broken ? 0.9 : 0.45);
+          this.effects.spawnShockwaveRing(f.chestPos, f.getThemeColors().outer, 0.7, 28, 0.35, true);
+          this.shakeIntensity = Math.max(this.shakeIntensity, res.broken ? 0.95 : 0.45);
           if (res.broken) continue;
         }
 
@@ -4115,6 +4355,12 @@ export class SparkingEngine {
       foe.state === 'ko' ||
       foe.state === 'clash' ||
       foe.state === 'transform' ||
+      foe.state === 'ult_charge' ||
+      foe.state === 'ult_fire' ||
+      foe.state === 'super_fire' ||
+      foe.state === 'rush_cinematic' ||
+      foe.state === 'getup' ||
+      foe.state === 'roll_recovery' ||
       foe.state === 'grabbed' ||
       foe.state === 'grab_distill' ||
       foe.state === 'grab_throw' ||
@@ -4415,8 +4661,8 @@ export class SparkingEngine {
         proj.mesh.rotation.x += dt * 1.4;
       }
 
-      // 气弹追踪分流（BT3 收紧追踪锥角与过头脱锁阈值）
-      if (proj.homingDegPerSec > 0 && attacker.blindTimer <= 0) {
+      // 气弹追踪分流（BT3 收紧追踪锥角，且未锁定时不自动拐弯锁敌！）
+      if (proj.homingDegPerSec > 0 && attacker.lockedOn && attacker.blindTimer <= 0) {
         const toTarget = target.chestPos.clone().sub(proj.pos);
         const dist = toTarget.length();
         if (dist > 0.5 && proj.vel.lengthSq() > 0.1) {
@@ -4503,12 +4749,12 @@ export class SparkingEngine {
       let hitBuilding = false;
       for (const b of this.arena.destructibles) {
         if (b.state === 'falling' || b.state === 'destroyed') continue;
-        if (proj.pos.y <= b.height + proj.radius && Math.hypot(proj.pos.x - b.pos.x, proj.pos.z - b.pos.z) <= b.radius + proj.radius) {
+        if (proj.pos.y <= b.pos.y + b.height + proj.radius && Math.hypot(proj.pos.x - b.pos.x, proj.pos.z - b.pos.z) <= b.radius + proj.radius) {
           const isHeavy = proj.isEnergyBall || proj.causesHitstun || proj.isSkill;
-          const bDmg = proj.isEnergyBall ? 280 : proj.causesHitstun ? 95 : proj.isSkill ? 42 : 16;
+          const bDmg = proj.isEnergyBall ? b.maxHp + 50 : proj.causesHitstun ? 110 : proj.isSkill ? 48 : 16;
           const resB = this.arena.damageDestructible(b, bDmg, proj.vel, isHeavy);
           if (proj.isEnergyBall) {
-            this.arena.damageInRadius(proj.pos, 14, 240, true);
+            this.arena.damageInRadius(proj.pos, 14, 420, true);
             this.effects.spawnDomeBurst(proj.pos, 10.5, proj.color, 0.65);
             this.sound.playExplosion();
             this.shakeIntensity = Math.max(this.shakeIntensity, 0.95);
@@ -4609,19 +4855,39 @@ export class SparkingEngine {
           chipRatio: proj.chipRatio,
           isHeavyOrSkill: proj.isEnergyBall || proj.causesHitstun || proj.isSkill,
           isSkill: proj.isSkill,
+          isKiBlast: !proj.isEnergyBall,
           attackerYaw: projYaw,
         });
 
-        if (!proj.isEnergyBall && target.state !== 'ko' && target.state !== 'super_fire' && target.state !== 'ult_fire') {
+        const pushBlocked =
+          target.state === 'ko' ||
+          target.state === 'knockback' ||
+          target.state === 'knockdown' ||
+          target.state === 'super_charge' ||
+          target.state === 'ult_charge' ||
+          target.state === 'super_fire' ||
+          target.state === 'ult_fire' ||
+          target.state === 'transform' ||
+          target.state === 'rush_cinematic' ||
+          target.state === 'grab_distill' ||
+          target.state === 'grab_throw' ||
+          target.state === 'grabbed' ||
+          target.state === 'clash' ||
+          target.state === 'getup';
+        if (!proj.isEnergyBall && !pushBlocked) {
           const pushDir = dir.clone();
           pushDir.y *= 0.25;
-          const pushSpeed = res.guarded ? 1.6 : proj.causesHitstun ? 8.0 : 3.8;
-          target.vel.copy(pushDir.multiplyScalar(pushSpeed));
+          if (res.guarded) {
+            target.vel.addScaledVector(pushDir, 1.4);
+          } else {
+            const pushSpeed = proj.causesHitstun ? 8.0 : 3.8;
+            target.vel.copy(pushDir.multiplyScalar(pushSpeed));
+          }
         }
         if (!res.guarded) {
           attacker.registerHitDealt(res.dealt, proj.isSkill ? 'skill' : 'blast');
         } else if (res.kiExhaustedTriggered) {
-          this.triggerGuardBreakFx(target.chestPos, '#9beaff');
+          this.triggerGuardBreakFx(target.chestPos, '#9beaff', target);
           this.showBanner('EXHAUSTED!', `${target.profile.name} Token 耗尽气竭`, '#ff8855', 1.0);
         }
 
@@ -4710,37 +4976,52 @@ export class SparkingEngine {
         continue;
       }
 
+      // 锁定状态下允许光线微幅偏转追踪慢移目标（每秒最多 3.2°）
+      if (caster.lockedOn && caster.blindTimer <= 0 && beam.life > 0.35) {
+        const aimDir = target.chestPos.clone().sub(beam.origin);
+        if (aimDir.lengthSq() > 1.0) {
+          aimDir.normalize();
+          const ang = Math.acos(Math.min(1, Math.max(-1, beam.dir.dot(aimDir))));
+          const maxStep = THREE.MathUtils.degToRad(3.2) * dt;
+          if (ang > 0.001 && ang < THREE.MathUtils.degToRad(42)) {
+            beam.dir.lerp(aimDir, Math.min(1, maxStep / ang)).normalize();
+          }
+        }
+      }
       beam.origin.copy(caster.chestPos).addScaledVector(beam.dir, 1.3);
-      beam.length = Math.min(beam.maxLength, beam.length + dt * 115);
+      beam.length = Math.min(beam.maxLength, beam.length + dt * 145);
       this.effects.updateBeamTransform(beam);
 
-      // BT3 EftHit_Clash：必杀光束直接吞噬湮灭路径上的敌方普通气弹（不再被小气弹穿透打断！）
+      // BT3 EftHit_Clash：必杀光束直接吞噬湮灭路径上及施法者身前保护区内的全部敌方非巨球气弹！
       for (let pi = this.effects.projectiles.length - 1; pi >= 0; pi--) {
         const pr = this.effects.projectiles[pi];
         if (pr.owner === beam.owner || pr.isEnergyBall) continue;
         const tp = pr.pos.clone().sub(beam.origin);
         const pl = tp.dot(beam.dir);
-        if (pl > 0 && pl <= beam.length + 1.0) {
-          const clp = beam.origin.clone().addScaledVector(beam.dir, pl);
-          if (clp.distanceTo(pr.pos) <= beam.width + pr.radius + 0.8) {
+        if (pl >= -1.5 && pl <= beam.length + 1.2) {
+          const clp = beam.origin.clone().addScaledVector(beam.dir, Math.max(0, pl));
+          if (clp.distanceTo(pr.pos) <= beam.width + pr.radius + 1.35) {
             this.effects.spawnHitSpark(pr.pos, beam.color, false);
             this.effects.removeProjectile(pi);
           }
         }
       }
 
-      // 光束持续轰击可破坏建筑/山体（大招轰穿更猛！）
+      // 光线扫到建筑/山体直接瞬间破坏，终极光线顺带震毁周围临近建筑！
       for (const b of this.arena.destructibles) {
         if (b.state === 'falling' || b.state === 'destroyed') continue;
-        const tb = new THREE.Vector3(b.pos.x, Math.min(b.height * 0.5, beam.origin.y), b.pos.z).sub(beam.origin);
+        const tb = new THREE.Vector3(b.pos.x, Math.min(b.pos.y + b.height * 0.5, beam.origin.y), b.pos.z).sub(beam.origin);
         const pLen = tb.dot(beam.dir);
         if (pLen > 0 && pLen <= beam.length) {
           const cl = beam.origin.clone().addScaledVector(beam.dir, pLen);
-          if (cl.y <= b.height + beam.width && Math.hypot(cl.x - b.pos.x, cl.z - b.pos.z) <= b.radius + beam.width) {
-            const br = this.arena.damageDestructible(b, (beam.isUlt ? 340 : 195) * dt, beam.dir, true);
+          if (cl.y <= b.pos.y + b.height + beam.width && Math.hypot(cl.x - b.pos.x, cl.z - b.pos.z) <= b.radius + beam.width + 0.9) {
+            const br = this.arena.damageDestructible(b, b.maxHp + 50, beam.dir, true);
+            if (beam.isUlt) {
+              this.arena.damageInRadius(b.pos, b.radius + 4.5, 420, true);
+            }
             if (br.broken) {
               this.sound.playCollapse();
-              this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
+              this.shakeIntensity = Math.max(this.shakeIntensity, 0.78);
             }
           }
         }
@@ -4751,7 +5032,8 @@ export class SparkingEngine {
       if (projLen > 0 && projLen <= beam.length + 1.5) {
         const closest = beam.origin.clone().addScaledVector(beam.dir, projLen);
         const perpDist = closest.distanceTo(target.chestPos);
-        if (perpDist < beam.width + 1.55) {
+        const hitRadius = beam.width * 1.12 + 1.95 + (beam.isUlt ? 0.35 : 0);
+        if (perpDist < hitRadius) {
           if (this.tryDodgeOrCounter(caster, target, 'beam', beam.isUlt)) {
             beam.hitCooldown = 0.5;
             continue;
@@ -4777,7 +5059,7 @@ export class SparkingEngine {
             if (!res.guarded) {
               caster.registerHitDealt(res.dealt, 'skill');
             } else if (res.kiExhaustedTriggered) {
-              this.triggerGuardBreakFx(target.chestPos, '#9beaff');
+              this.triggerGuardBreakFx(target.chestPos, '#9beaff', target);
               this.showBanner('EXHAUSTED!', `${target.profile.name} Token 耗尽气竭`, '#ff8855', 1.0);
             }
 
@@ -5038,6 +5320,10 @@ export class SparkingEngine {
       });
       winF.registerHitDealt(clashRes.dealt, 'skill');
       winF.state = 'idle';
+      winF.vel.set(0, 0, 0);
+      winF.isHyperDashing = false;
+      winF.dashLungeTimer = 0;
+      winF.dashSmashCharging = false;
       this.effects.spawnShockwaveRing(loseF.chestPos, winCol.outer, 1.2, 42, 0.65, true);
       this.effects.spawnHitSpark(loseF.chestPos, winCol.core, true);
       this.callbacks.onFlash('#ffffff', 0.82);
@@ -5056,7 +5342,8 @@ export class SparkingEngine {
     this.sound.stopBeam();
     this.sound.stopAmbient();
     this.sound.playExplosion();
-    // 清理残余光束/射弹，保留爆发冲击环在慢放里炫酷散开
+    // 清理残余延迟技能回调、光束与射弹，防止 KO 慢放中幽灵爆炸或篡改状态
+    this.scheduledEvents = [];
     for (const b of [...this.effects.beams]) this.effects.removeBeam(b);
     for (let i = this.effects.projectiles.length - 1; i >= 0; i--) this.effects.removeProjectile(i);
     this.playerBeam = null;
@@ -5069,10 +5356,24 @@ export class SparkingEngine {
       this.winner = p.profile.id;
       p.state = 'win';
       e.state = 'ko';
+      p.vel.set(0, 0, 0);
+      p.activeRush = null;
+      p.dashSmashCharging = false;
+      p.isHyperDashing = false;
+      p.dashLungeTimer = 0;
+      p.lightCharging = false;
+      p.faceTowards(e.pos, 1);
     } else {
       this.winner = e.profile.id;
       e.state = 'win';
       p.state = 'ko';
+      e.vel.set(0, 0, 0);
+      e.activeRush = null;
+      e.dashSmashCharging = false;
+      e.isHyperDashing = false;
+      e.dashLungeTimer = 0;
+      e.lightCharging = false;
+      e.faceTowards(p.pos, 1);
     }
     this.koEndPosSnap = {
       pPos: p.pos.clone(),
@@ -5364,7 +5665,7 @@ export class SparkingEngine {
       return;
     }
     const out: MenuBubbleState[] = [];
-    for (const id of ['claude', 'deepseek', 'dragon'] as FighterId[]) {
+    for (const id of ['claude', 'deepseek', 'dragon', 'gemini'] as FighterId[]) {
       const b = this.menuBubbles[id];
       if (!b) continue;
       b.timer -= dt;
@@ -5484,8 +5785,9 @@ export class SparkingEngine {
       return;
     }
 
-    // AI vs AI 观战模式：四视角自由切换（导播自动广角 / 锁定 1P / 锁定 2P / 高空上帝俯瞰！）
-    if (this.mode === 'ai_vs_ai') {
+    // AI vs AI 观战模式：非导播机位（锁定 1P / 锁定 2P / 上帝俯瞰）直接响应；
+    // broadcast 导播模式则延后到大招/必杀/变身分镜系统之后，完整呈现变身特写、能量球追踪与光波广角轰击！
+    if (this.mode === 'ai_vs_ai' && this.spectatorCamMode !== 'broadcast') {
       const camMode = this.spectatorCamMode;
       if (camMode === 'overhead') {
         const mid = p.chestPos.clone().lerp(e.chestPos, 0.5);
@@ -5520,25 +5822,6 @@ export class SparkingEngine {
         this.applyCameraShake();
         return;
       }
-      // broadcast：电影感导播自动双人构图（随距离自动缩放，微慢环绕漂移）
-      const mid = p.chestPos.clone().lerp(e.chestPos, 0.5);
-      const axis = e.pos.clone().sub(p.pos).setY(0);
-      const d = Math.max(2.5, axis.length());
-      if (axis.lengthSq() < 0.01) axis.set(1, 0, 0);
-      else axis.normalize();
-      const side = new THREE.Vector3(-axis.z, 0, axis.x);
-      const drift = Math.sin(this.elapsed * 0.28) * 0.35;
-      const sideDist = THREE.MathUtils.clamp(7.5 + d * 0.52, 8.2, 22.0);
-      const desiredCam = mid
-        .clone()
-        .addScaledVector(side, sideDist * Math.cos(drift))
-        .addScaledVector(axis, sideDist * Math.sin(drift) * 0.5)
-        .add(new THREE.Vector3(0, 2.8 + Math.min(4.5, d * 0.12), 0));
-      const safe = this.arena.clampCameraFromObstacles(mid, desiredCam);
-      this.camPos.lerp(safe, Math.min(1, dt * 5.5));
-      this.camLook.lerp(mid, Math.min(1, dt * 7.5));
-      this.applyCameraShake();
-      return;
     }
 
     // 大招/必杀/变身分镜导演系统：
@@ -5650,6 +5933,67 @@ export class SparkingEngine {
       this.superCamElapsed = 0;
     }
 
+    // 电影感多机位自动导播（观战 broadcast 模式，位于大招/变身分镜之后，平稳切换不抽搐！）
+    if (this.mode === 'ai_vs_ai' && this.spectatorCamMode === 'broadcast') {
+      this.broadcastShotTimer -= dt;
+      if (this.broadcastShotTimer <= 0) {
+        const shots: Array<typeof this.broadcastShot> = ['wide', 'over_p1', 'over_p2', 'low_hero', 'high_angle'];
+        const pool = shots.filter((s) => s !== this.broadcastShot);
+        this.broadcastShot = pool[Math.floor(Math.random() * pool.length)];
+        this.broadcastShotTimer = 3.5 + Math.random() * 1.7;
+      }
+      const mid = p.chestPos.clone().lerp(e.chestPos, 0.5);
+      const axis = e.pos.clone().sub(p.pos).setY(0);
+      const d = Math.max(3.0, axis.length());
+      if (axis.lengthSq() < 0.01) axis.set(1, 0, 0);
+      else axis.normalize();
+      const side = new THREE.Vector3(-axis.z, 0, axis.x);
+      let desiredCam: THREE.Vector3;
+      let desiredLook = mid;
+
+      if (this.broadcastShot === 'over_p1') {
+        desiredCam = p.pos.clone().addScaledVector(axis, -THREE.MathUtils.clamp(6.8 + d * 0.14, 6.8, 12.5)).addScaledVector(side, 2.2).add(new THREE.Vector3(0, 3.0, 0));
+        desiredLook = p.chestPos.clone().lerp(e.chestPos, 0.62);
+      } else if (this.broadcastShot === 'over_p2') {
+        desiredCam = e.pos.clone().addScaledVector(axis, THREE.MathUtils.clamp(6.8 + d * 0.14, 6.8, 12.5)).addScaledVector(side, -2.2).add(new THREE.Vector3(0, 3.0, 0));
+        desiredLook = e.chestPos.clone().lerp(p.chestPos, 0.62);
+      } else if (this.broadcastShot === 'low_hero') {
+        const sideDist = THREE.MathUtils.clamp(6.6 + d * 0.44, 7.6, 18.0);
+        desiredCam = mid.clone().addScaledVector(side, sideDist).add(new THREE.Vector3(0, 1.35, 0));
+        desiredLook = mid.clone().add(new THREE.Vector3(0, 0.85, 0));
+      } else if (this.broadcastShot === 'high_angle') {
+        const ang = this.elapsed * 0.18;
+        desiredCam = mid.clone().add(new THREE.Vector3(Math.sin(ang) * (13 + d * 0.45), 14 + d * 0.25, Math.cos(ang) * (13 + d * 0.45)));
+      } else {
+        const drift = Math.sin(this.elapsed * 0.24) * 0.35;
+        const sideDist = THREE.MathUtils.clamp(8.5 + d * 0.56, 9.4, 24.0);
+        desiredCam = mid
+          .clone()
+          .addScaledVector(side, sideDist * Math.cos(drift))
+          .addScaledVector(axis, sideDist * Math.sin(drift) * 0.45)
+          .add(new THREE.Vector3(0, 3.2 + Math.min(4.8, d * 0.12), 0));
+      }
+      const safe = this.arena.clampCameraFromObstacles(desiredLook, desiredCam);
+      this.camPos.lerp(safe, Math.min(1, dt * 4.2));
+      this.camLook.lerp(desiredLook, Math.min(1, dt * 5.8));
+      this.applyCameraShake();
+      return;
+    }
+
+    // 丢失锁定 / 致盲时切换 BT3 ChrCam_CalcFree 自由随身朝向视角！
+    if (!p.lockedOn || p.blindTimer > 0) {
+      const fwd = p.forward.clone().setY(0);
+      if (fwd.lengthSq() < 0.01) fwd.set(0, 0, 1);
+      else fwd.normalize();
+      const freeCam = p.pos.clone().addScaledVector(fwd, -7.8).add(new THREE.Vector3(0, 3.1, 0));
+      const freeLook = p.chestPos.clone().addScaledVector(fwd, 9.0);
+      const safeFree = this.arena.clampCameraFromObstacles(freeLook, freeCam);
+      this.camPos.lerp(safeFree, Math.min(1, dt * 6.5));
+      this.camLook.lerp(freeLook, Math.min(1, dt * 8.0));
+      this.applyCameraShake();
+      return;
+    }
+
     // 经典 3D 过肩追尾锁定镜头（动态切肩 + 挡墙自动转正 + 致盲脱锁 + 后脑防穿模平面！）
     const toEnemy = e.pos.clone().sub(p.pos).setY(0);
     const dist = Math.max(2, toEnemy.length());
@@ -5697,6 +6041,89 @@ export class SparkingEngine {
     this.applyCameraShake();
   }
 
+  /** 对齐 BT3 BtlChars_UpdateSightFlag + BtlChar_UpdateLockOn + BtlAct_SearchHandler 的丢失锁定与气息搜敌系统 */
+  private updateLockOnSystem(p: Fighter, e: Fighter, dt: number): void {
+    const blocked = this.arena.isLineOfSightBlocked(p.chestPos, e.chestPos);
+    p.sightBlocked = blocked;
+    e.sightBlocked = blocked;
+    const dist = p.pos.distanceTo(e.pos);
+
+    const pairs: Array<[Fighter, Fighter, boolean]> = [
+      [p, e, true],
+      [e, p, false],
+    ];
+    for (const [self, foe, isP] of pairs) {
+      if (self.relockCooldown > 0) self.relockCooldown = Math.max(0, self.relockCooldown - dt);
+
+      if (self.lockedOn) {
+        if (self.blindTimer > 0) {
+          self.lockedOn = false;
+          self.sightBlockedTimer = 0;
+          self.searchAngle = 0.5;
+          self.searchRange = 18;
+          self.searchElapsed = 0;
+          self.relockCooldown = 0.45;
+          if (isP && this.mode !== 'ai_vs_ai') this.sound.playUI();
+          continue;
+        }
+        if (blocked && dist > 11.0 && !self.isBusyLocked()) {
+          self.sightBlockedTimer += dt;
+          const threshold = foe.vanishBlinkTimer > 0 || foe.isHyperDashing ? 0.25 : 0.72;
+          if (self.sightBlockedTimer >= threshold) {
+            self.lockedOn = false;
+            self.sightBlockedTimer = 0;
+            self.searchAngle = 0.5;
+            self.searchRange = 18;
+            self.searchElapsed = 0;
+            self.relockCooldown = 0.45;
+            if (isP && this.mode !== 'ai_vs_ai') this.sound.playUI();
+          }
+        } else {
+          self.sightBlockedTimer = Math.max(0, self.sightBlockedTimer - dt * 2.0);
+        }
+      } else if (self.relockCooldown <= 0 && self.blindTimer <= 0) {
+        let relocked = false;
+        // 1) 近距自动重锁
+        if ((dist < 10.5 && !blocked) || dist < 5.5) {
+          relocked = true;
+        }
+        // 2) 正面视野无遮挡重锁（±52°）
+        const toFoe = foe.pos.clone().sub(self.pos).setY(0);
+        const fwd = self.forward.clone().setY(0);
+        let relAngle = Math.PI;
+        if (toFoe.lengthSq() > 0.01 && fwd.lengthSq() > 0.01) {
+          relAngle = Math.acos(Math.min(1, Math.max(-1, fwd.normalize().dot(toFoe.normalize()))));
+        }
+        if (!relocked && !blocked && dist < 42 && relAngle <= THREE.MathUtils.degToRad(52)) {
+          relocked = true;
+        }
+        // 3) 气息搜索窗口扩展（聚气时 2x 加速！对齐 BT3 BtlAct_GrowSearchWindow）
+        if (!relocked && (self.state === 'idle' || self.state === 'move' || self.state === 'charge')) {
+          const boost = self.state === 'charge' ? 2.0 : 1.0;
+          self.searchAngle = Math.min(Math.PI, self.searchAngle + 1.45 * boost * dt);
+          self.searchRange = Math.min(95, self.searchRange + 48 * boost * dt);
+          self.searchElapsed += boost * dt;
+          const effRange = self.searchRange * (0.15 + 0.85 * (1 - relAngle / Math.PI));
+          if (relAngle <= self.searchAngle && dist < effRange && (!blocked || self.searchElapsed >= 1.15)) {
+            relocked = true;
+          }
+        }
+        if (relocked) {
+          self.lockedOn = true;
+          self.sightBlockedTimer = 0;
+          self.searchAngle = 0.5;
+          self.searchRange = 18;
+          self.searchElapsed = 0;
+          self.faceTowards(foe.pos, 1);
+          if (isP && this.mode !== 'ai_vs_ai') {
+            this.sound.playUI();
+            this.effects.spawnShockwaveRing(self.chestPos, '#7fe7ff', 0.28, 12, 0.2, true);
+          }
+        }
+      }
+    }
+  }
+
   private applyCameraShake(): void {
     const dt = Math.max(0.001, Math.min(0.05, this.lastFrameDt));
     let amp = 0;
@@ -5712,10 +6139,29 @@ export class SparkingEngine {
     const sz = (Math.random() - 0.5) * amp * 0.5;
     this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z + sz);
     this.camera.lookAt(this.camLook);
+    // 全机位统一防遮挡：无论战斗/观战/特写/对波/抓取/KO，只要建筑或山体挡在镜头与角色之间就平滑淡出
+    if (this.phase !== 'menu' && this.fighters) {
+      const targets =
+        this.mode !== 'ai_vs_ai' && !this.player.lockedOn
+          ? [this.player.chestPos]
+          : [this.player.chestPos, this.enemy.chestPos];
+      this.arena.updateCameraOcclusion(this.camera.position, targets, dt);
+    }
     // BT3 CamShake_Calc：同时叠加微小俯仰/偏航旋转抖动，远距大招震感依然扎实！
     if (amp > 0.005) {
       this.camera.rotation.x += (Math.random() - 0.5) * amp * 0.028;
       this.camera.rotation.y += (Math.random() - 0.5) * amp * 0.028;
+    }
+    // BT3 FOV Punch：命中顿帧期间锁定镜头推进定格，顿帧结束后弹性回弹至基础视野
+    const targetFov = this.phase === 'menu' ? this.baseFov : this.baseFov + this.fovPunch;
+    if (Math.abs(this.camera.fov - targetFov) > 0.02) {
+      const lerpRate = targetFov < this.camera.fov ? 28 : 11;
+      this.camera.fov = THREE.MathUtils.lerp(this.camera.fov, targetFov, Math.min(1, dt * lerpRate));
+      this.camera.updateProjectionMatrix();
+    }
+    if (this.hitstop <= 0 && this.fovPunch < -0.01) {
+      this.fovPunch = THREE.MathUtils.lerp(this.fovPunch, 0, Math.min(1, dt * 10));
+      if (Math.abs(this.fovPunch) < 0.03) this.fovPunch = 0;
     }
   }
 
@@ -5787,8 +6233,12 @@ export class SparkingEngine {
       clashPlayerMul: Number((1 + p.getFormTier() * 0.22).toFixed(2)),
       clashEnemyMul: Number((1 + e.getFormTier() * 0.22).toFixed(2)),
       unlimitedTime: this.unlimitedTime,
+      paused: this.paused,
       muted: this.sound.muted,
       playerBlindAlpha: p.blindTimer > 0 ? Math.min(0.92, p.blindTimer * 0.75) : 0,
+      playerLockedOn: p.lockedOn,
+      playerSightBlocked: p.sightBlocked,
+      playerSearchProgress: p.lockedOn ? 1 : Math.min(1, Math.max(0, p.searchElapsed / 1.15)),
       timeStopActive: p.timeStopTimer > 0 || e.timeStopTimer > 0,
       ricePersonaEnabled: this.ricePersonaEnabled,
       mobileControlsMode: this.mobileControlsMode,

@@ -1,5 +1,7 @@
 import { GPT_FORMS, GPT_ORDER, isGptForm } from './data/gptMoveset';
 import { poseGpt } from './gptPose';
+import { GEMINI_FORMS, GEMINI_ORDER, isGeminiForm } from './data/geminiMoveset';
+import { poseGemini } from './geminiPose';
 import * as THREE from 'three';
 import CLAUDE_MOVESET from './data/claudeMoveset';
 import {
@@ -81,6 +83,10 @@ const FORM_PRIMARY_HEX: Record<AnyFormId, string> = {
   terra: GPT_FORMS.terra.visual.aura.outer,
   sol: GPT_FORMS.sol.visual.aura.outer,
   astra: GPT_FORMS.astra.visual.aura.outer,
+  hydrogen: GEMINI_FORMS.hydrogen.visual.aura.outer,
+  helium: GEMINI_FORMS.helium.visual.aura.outer,
+  neon: GEMINI_FORMS.neon.visual.aura.outer,
+  carbon: GEMINI_FORMS.carbon.visual.aura.outer,
   haiku: '#ff6f24',
   sonnet: '#ffc93c',
   opus: '#d8361f',
@@ -248,6 +254,14 @@ export class Fighter {
   public isHyperDashing = false; // 当前是否处于 O+K 超高速爆冲状态（供爆发冲刺重击判定）
   public isBurstSmash = false; // 当前重击是否为爆发冲刺绕背重击
   public sparkChargeRingTimer = 0;
+  // BT3 锁定与脱锁搜索状态（flag 5 / flag 0xBA / searchAngle / searchRange）
+  public lockedOn = true;
+  public sightBlocked = false;
+  public sightBlockedTimer = 0;
+  public searchAngle = 0.5;
+  public searchRange = 18;
+  public searchElapsed = 0;
+  public relockCooldown = 0;
   public activeRush: ActiveRushChase | null = null;
   public tradePending: {
     damage: number;
@@ -308,6 +322,8 @@ export class Fighter {
       this.formId = 'haiku';
     } else if (profile.id === 'deepseek') {
       this.formId = 'flash';
+    } else if (profile.id === 'gemini') {
+      this.formId = 'hydrogen';
     } else {
       this.formId = 'luna';
     }
@@ -318,6 +334,10 @@ export class Fighter {
 
   public get isGpt(): boolean {
     return this.profile.id === 'dragon';
+  }
+
+  public get isGemini(): boolean {
+    return this.profile.id === 'gemini';
   }
 
   public get isClaude(): boolean {
@@ -335,6 +355,7 @@ export class Fighter {
 
   public getFormDef(): FormDef | null {
     if (this.isGpt && isGptForm(this.formId)) return GPT_FORMS[this.formId];
+    if (this.isGemini && isGeminiForm(this.formId)) return GEMINI_FORMS[this.formId];
     if (!this.isClaude || !this.formId) return null;
     if (this.formId === 'haiku' || this.formId === 'sonnet' || this.formId === 'opus' || this.formId === 'fable') {
       return CLAUDE_MOVESET.forms[this.formId];
@@ -352,14 +373,17 @@ export class Fighter {
   public getFormTier(): number {
     switch (this.formId) {
       case 'terra':
+      case 'helium':
       case 'sonnet':
       case 'pro':
         return 1;
       case 'sol':
+      case 'neon':
       case 'opus':
       case 'r':
         return 2;
       case 'astra':
+      case 'carbon':
       case 'fable':
         return 3;
       default:
@@ -473,7 +497,11 @@ export class Fighter {
   }
 
   public applyFormVisuals(formId: FormDef['id']): void {
-    const form = isGptForm(formId) ? GPT_FORMS[formId] : CLAUDE_MOVESET.forms[formId];
+    const form = isGptForm(formId)
+      ? GPT_FORMS[formId]
+      : isGeminiForm(formId)
+        ? GEMINI_FORMS[formId]
+        : CLAUDE_MOVESET.forms[formId];
     const v = form.visual;
     const { celMat, outlineMat, auraMat, groundRing, formEmblems, baseOutlineThickness } = this.rig;
 
@@ -491,7 +519,7 @@ export class Fighter {
       uAuraColor: '#ff6f24',
       uOutlineColor: '#4a2e24',
     };
-    for (const [k, hex] of Object.entries(this.isGpt ? {} : baseDefaults)) {
+    for (const [k, hex] of Object.entries(this.isGpt || this.isGemini ? {} : baseDefaults)) {
       if (celMat.uniforms[k]?.value?.set) {
         celMat.uniforms[k].value.set(hex);
       }
@@ -631,6 +659,16 @@ export class Fighter {
       this.applyFormVisuals(newForm);
       return;
     }
+    if (this.isGemini && isGeminiForm(newForm)) {
+      this.formId = newForm;
+      const limit = GEMINI_FORMS[newForm].maintenance;
+      this.fableTimer = (limit.timeLimitMs ?? 0) / 1000;
+      this.astraExtensionLeft = (limit.timeLimitMaxMs ?? 0) / 1000 - this.fableTimer;
+      this.resonanceHits = 0;
+      this.gptCastSlot = null;
+      this.applyFormVisuals(newForm);
+      return;
+    }
     if (!this.isClaude) return;
     if (newForm !== 'haiku' && newForm !== 'sonnet' && newForm !== 'opus' && newForm !== 'fable') return;
     this.formId = newForm;
@@ -727,6 +765,13 @@ export class Fighter {
     this.activeDerivation = null;
     this.lightCharging = false;
     this.lightChargeTime = 0;
+    this.lockedOn = true;
+    this.sightBlocked = false;
+    this.sightBlockedTimer = 0;
+    this.searchAngle = 0.5;
+    this.searchRange = 18;
+    this.searchElapsed = 0;
+    this.relockCooldown = 0;
     this.activeRush = null;
     this.grabCooldown = 0;
     this.grabPhase = 0;
@@ -764,6 +809,13 @@ export class Fighter {
     this.kiRecoverGoal = 110;
     this.lightCharging = false;
     this.lightChargeTime = 0;
+    this.lockedOn = true;
+    this.sightBlocked = false;
+    this.sightBlockedTimer = 0;
+    this.searchAngle = 0.5;
+    this.searchRange = 18;
+    this.searchElapsed = 0;
+    this.relockCooldown = 0;
     this.activeRush = null;
     this.auraIntensity = 0;
     this.activeClipName = '';
@@ -901,12 +953,13 @@ export class Fighter {
       case 'opus':
         return -0.035; // ~28s / 1 算力
       case 'astra':
+      case 'carbon':
       case 'fable':
         return -0.055; // ~18s / 1 算力
       case 'pro':
-        return -0.018; // ~55s / 1 饭团
+        return -0.015; // ~67s / 1 饭团
       case 'r':
-        return -0.04; // ~25s / 1 饭团
+        return -0.035; // ~28s / 1 饭团
       default:
         return 1 / 7.0; // 常态每 7s 自动恢复 1 颗算力/饭团
     }
@@ -928,7 +981,7 @@ export class Fighter {
   }
 
   public isTransformed(): boolean {
-    if (this.isGpt) return this.getFormTier() > 0;
+    if (this.isGpt || this.isGemini) return this.getFormTier() > 0;
     if (this.isClaude) return this.formId !== null && this.formId !== 'haiku';
     if (this.isDeepSeek) return this.formId !== null && this.formId !== 'flash';
     return false;
@@ -936,6 +989,7 @@ export class Fighter {
 
   public getBaseFormId(): AnyFormId | null {
     if (this.isGpt) return 'luna';
+    if (this.isGemini) return 'hydrogen';
     if (this.isClaude) return 'haiku';
     if (this.isDeepSeek) return 'flash';
     return null;
@@ -960,10 +1014,11 @@ export class Fighter {
     // BT3 动态连击保持计时器：1.2s ~ 3.0s
     this.comboDisplayTimer = Math.min(3.0, Math.max(1.2, 1.0 + this.comboDamage * 0.0025));
 
-    if (this.isGpt && source === 'melee' && dmg > 0 && ++this.resonanceHits === 3) {
+    if ((this.isGpt || this.isGemini) && source === 'melee' && dmg > 0 && ++this.resonanceHits === 3) {
       this.resonanceHits = 0;
       this.addKi(Number(this.getFormDef()!.passive.params.refund));
       if (this.formId === 'astra') this.addTokenProgress(0.12);
+      if (this.formId === 'carbon') this.addTokenProgress(0.1);
     }
 
     // sonnet 押韵被动：近战与气弹交替命中，每次 +4%（最高 5 层）
@@ -973,8 +1028,11 @@ export class Fighter {
       }
       this.lastRhymeType = source;
     }
-    if (this.formId === 'astra' && this.fableTimer > 0 && dmg > 0 && this.astraExtensionLeft > 0) {
-      const extra = Math.min(this.astraExtensionLeft, GPT_FORMS.astra.maintenance.timeExtendPerHitMs! / 1000);
+    if ((this.formId === 'astra' || this.formId === 'carbon') && this.fableTimer > 0 && dmg > 0 && this.astraExtensionLeft > 0) {
+      const extMs = this.formId === 'carbon'
+        ? GEMINI_FORMS.carbon.maintenance.timeExtendPerHitMs!
+        : GPT_FORMS.astra.maintenance.timeExtendPerHitMs!;
+      const extra = Math.min(this.astraExtensionLeft, extMs / 1000);
       this.astraExtensionLeft -= extra;
       this.fableTimer += extra;
     }
@@ -984,8 +1042,20 @@ export class Fighter {
     }
   }
 
-  public hasSuperArmor(isHeavyOrSkill = false): boolean {
+  public hasSuperArmor(isHeavyOrSkill = false, isKiBlast = false): boolean {
     if (this.armorBuffTimer > 0 || this.superArmorTimer > 0 || this.dashLungeTimer > 0) return true;
+    // 发射中的光线与不可打断演出：绝不被小气弹、蓄力气弹或普通攻击打碎/打断！
+    if (
+      this.state === 'super_fire' ||
+      this.state === 'ult_fire' ||
+      this.state === 'ult_charge' ||
+      this.state === 'transform' ||
+      this.state === 'rush_cinematic'
+    ) {
+      if (isKiBlast || !isHeavyOrSkill) return true;
+    }
+    // 普通必杀蓄力抬手：免疫气弹与普通攻击打断，仍允许近战重击/破防/必杀抓破绽打断
+    if (this.state === 'super_charge' && (isKiBlast || !isHeavyOrSkill)) return true;
     // 长按 J 蓄力重击 / 边冲边蓄重拳期间：普通攻击不能轻易打断（霸体）！
     if ((this.lightCharging || this.dashSmashCharging) && !isHeavyOrSkill) return true;
     // 满 Token 继续按住聚气冲入 Sparking! 期间自带霸体（重击/必杀/扑抓仍可打断！）
@@ -1004,6 +1074,7 @@ export class Fighter {
       guardCrush?: boolean;
       isHeavyOrSkill?: boolean;
       isSkill?: boolean;
+      isKiBlast?: boolean;
       noStockGain?: boolean;
       attackerYaw?: number;
       reactKey?: string;
@@ -1105,7 +1176,13 @@ export class Fighter {
     }
 
     if (!guarded) {
-      const armored = this.hasSuperArmor(opts?.isHeavyOrSkill);
+      const armored = this.hasSuperArmor(opts?.isHeavyOrSkill, opts?.isKiBlast);
+      const beamOrUltProtected =
+        this.state === 'super_fire' ||
+        this.state === 'ult_fire' ||
+        this.state === 'ult_charge' ||
+        this.state === 'transform' ||
+        this.state === 'rush_cinematic';
       if (!armored) {
         // BT3 同反应连吃保护 & 不可覆盖吹飞/眩晕保护
         const isLockedReact = this.state === 'knockback' || this.state === 'gut_stun';
@@ -1123,7 +1200,7 @@ export class Fighter {
             ? new THREE.Vector3(-Math.sin(this.yaw) * 20, 6, -Math.cos(this.yaw) * 20)
             : null);
 
-        if (effKnock) {
+        if (effKnock && !(beamOrUltProtected && (opts?.isKiBlast || !opts?.isSkill))) {
           this.lastReactCount = 0;
           this.vel.copy(effKnock).multiplyScalar(stats.knockbackTakenMul);
           this.state = 'knockback';
@@ -1134,7 +1211,10 @@ export class Fighter {
           }
           this.stateTimer = Math.max(0.55, stunSec);
         } else if (
+          !effKnock &&
           !isLockedReact &&
+          this.state !== 'super_charge' &&
+          this.state !== 'ult_charge' &&
           this.state !== 'super_fire' &&
           this.state !== 'ult_fire' &&
           this.state !== 'transform' &&
@@ -1227,6 +1307,21 @@ export class Fighter {
       const cost = 2;
       if (this.transformCooldown > 0) return { ok: false, target, cost, reason: '变身冷却中' };
       if (target === 'astra' && !this.fourthTierUnlocked) {
+        return { ok: false, target, cost, reason: '需 HP≤50% 或 Sparking' };
+      }
+      if (this.blastStock < cost) return { ok: false, target, cost, reason: '需要 2 算力' };
+      return { ok: true, target, cost };
+    }
+    if (this.isGemini && isGeminiForm(this.formId)) {
+      const tier = GEMINI_ORDER.indexOf(this.formId);
+      if (mode === 'revert' || mode === 'revert_all') {
+        return { ok: tier > 0, target: tier ? GEMINI_ORDER[mode === 'revert' ? tier - 1 : 0] : null, cost: 0 };
+      }
+      const target = GEMINI_ORDER[tier + 1] ?? null;
+      if (!target) return { ok: false, target, cost: 0, reason: '已达 Carbon' };
+      const cost = 2;
+      if (this.transformCooldown > 0) return { ok: false, target, cost, reason: '变身冷却中' };
+      if (target === 'carbon' && !this.fourthTierUnlocked) {
         return { ok: false, target, cost, reason: '需 HP≤50% 或 Sparking' };
       }
       if (this.blastStock < cost) return { ok: false, target, cost, reason: '需要 2 算力' };
@@ -1477,16 +1572,20 @@ export class Fighter {
       }
     }
     // 四阶到期后退回本角色的三阶，结束爆气，保留一格 Token。
-    if ((this.formId === 'fable' || this.formId === 'astra') && this.state !== 'ko' && this.state !== 'transform') {
+    if ((this.formId === 'fable' || this.formId === 'astra' || this.formId === 'carbon') && this.state !== 'ko' && this.state !== 'transform') {
       this.fableTimer -= dt;
-      // 减去固定时间步后可能残留极小正数，避免 Astra 多维持一帧。
-      if (this.fableTimer <= (this.formId === 'astra' ? 1e-9 : 0)) {
-        autoRevertTo = this.formId === 'astra' ? 'sol' : 'opus';
+      // 减去固定时间步后可能残留极小正数，避免 Astra/Carbon 多维持一帧。
+      if (this.fableTimer <= (this.formId === 'astra' || this.formId === 'carbon' ? 1e-9 : 0)) {
+        autoRevertTo = this.formId === 'astra' ? 'sol' : this.formId === 'carbon' ? 'neon' : 'opus';
         this.setForm(autoRevertTo);
         this.ki = 100;
         this.sparking = false;
         this.sparkingGauge = 0;
-        reason = autoRevertTo === 'sol' ? '星海落幕 · 退回耀日' : '篇章终结 · 退回巨著';
+        reason = autoRevertTo === 'sol'
+          ? '星海落幕 · 退回耀日'
+          : autoRevertTo === 'neon'
+            ? '星穹退隐 · 退回霓虹'
+            : '篇章终结 · 退回巨著';
       }
     }
 
@@ -1622,6 +1721,7 @@ export class Fighter {
     this.applyGrabBonePose(elapsed);
     this.applyCombatBonePose();
     if (this.isGpt) poseGpt(this, elapsed);
+    if (this.isGemini) poseGemini(this, elapsed);
     this.applyRagdollFallPose(elapsed);
     this.applyMenuShowcasePose(elapsed, dt);
 
@@ -1929,6 +2029,7 @@ export class Fighter {
 
     // 背后专属能量光环（变身形态常驻可见！）
     const alwaysEmblem = this.isGpt ||
+      this.isGemini ||
       this.formId === 'sonnet' ||
       this.formId === 'opus' ||
       this.formId === 'fable' ||
@@ -2017,11 +2118,24 @@ export class Fighter {
         if (this.state === 'win') {
           bowlRig.group.position.set(0.28, 0.98 + bobB, 0.36);
         } else if (this.isMenuShowcase && this.state === 'idle') {
-          bowlRig.group.position.set(
-            0.28,
-            0.86 + bobB + this.menuBowlLift * 0.16,
-            0.34 + this.menuBowlLift * 0.08
-          );
+          const handL = this.rig.bones.HandL;
+          if (handL) {
+            body.updateMatrixWorld(true);
+            const handLocal = new THREE.Vector3();
+            handL.getWorldPosition(handLocal);
+            body.worldToLocal(handLocal);
+            bowlRig.group.position.set(
+              handLocal.x + 0.04,
+              handLocal.y + 0.04 + bobB * 0.4 + this.menuBowlLift * 0.12,
+              handLocal.z + 0.03 + this.menuBowlLift * 0.05
+            );
+          } else {
+            bowlRig.group.position.set(
+              0.28,
+              0.86 + bobB + this.menuBowlLift * 0.16,
+              0.34 + this.menuBowlLift * 0.08
+            );
+          }
         } else {
           bowlRig.group.position.set(0.36, 0.94 + bobB, 0.34);
         }
@@ -2088,8 +2202,8 @@ export class Fighter {
       const canRev = this.canTransform('revert').ok;
       chips.push({
         key: 'L / ↓+O+U',
-        name: tx.target ? `变身·${(isGptForm(tx.target) ? GPT_FORMS[tx.target] : CLAUDE_MOVESET.forms[tx.target as FormId]).nameZh}` : '已达终极',
-        cost: tx.target === 'astra' && !this.fourthTierUnlocked ? '半血或爆气' : tx.target ? `${tx.cost}${stockUnit}` : canRev ? '↓+L 降阶' : '',
+        name: tx.target ? `${(isGptForm(tx.target) ? GPT_FORMS[tx.target] : isGeminiForm(tx.target) ? GEMINI_FORMS[tx.target] : CLAUDE_MOVESET.forms[tx.target as FormId]).nameZh}` : '已达终极',
+        cost: (tx.target === 'astra' || tx.target === 'carbon') && !this.fourthTierUnlocked ? '半血或爆气' : tx.target ? `${tx.cost}${stockUnit}` : canRev ? '↓+L 降阶' : '',
         ready: tx.ok,
         highlight: tx.ok,
         slot: 'transform',
@@ -2389,13 +2503,14 @@ export class Fighter {
     const df = this.isDeepSeek ? getDeepSeekForm(this.deepSeekFormId) : null;
     const badges: string[] = [];
     if (this.isGpt && this.resonanceHits) badges.push('共振 ' + this.resonanceHits + '/3');
+    if (this.isGemini && this.resonanceHits) badges.push('共鸣 ' + this.resonanceHits + '/3');
     if (this.autoDodgeCharges > 0 && this.autoDodgeTimer > 0) badges.push(`残影×${this.autoDodgeCharges}`);
     if (this.counterType === 'sonnet_sense') badges.push('韵律感知');
     if (this.counterType === 'fable_retcon') badges.push('故事改写');
     if (this.tidalBarrierCharges > 0 && this.tidalBarrierTimer > 0) badges.push(`潮汐壁垒×${this.tidalBarrierCharges}`);
     if (this.cotOverclockTimer > 0) badges.push(`思考链超频 ${this.cotOverclockTimer.toFixed(0)}s`);
     if (this.causalCounterTimer > 0) badges.push('因果回响');
-    if (this.armorBuffTimer > 0) badges.push(`${this.isGpt ? '星铠' : '巨著霸体'} ${this.armorBuffTimer.toFixed(0)}s`);
+    if (this.armorBuffTimer > 0) badges.push(`${this.isGpt || this.isGemini ? '星铠' : '巨著霸体'} ${this.armorBuffTimer.toFixed(0)}s`);
     if (this.formId === 'sonnet' && this.rhymeStacks > 0) badges.push(`韵×${this.rhymeStacks}`);
     // 精简纯净状态徽标：去掉所有教学/时机提示词（如完美追击、反弹窗、偏转、蓄力百分比等）
     if (this.markedTimer > 0) badges.push('标记');
@@ -2466,7 +2581,7 @@ export class Fighter {
    */
   /** 大厅展示页自然可爱站姿 + 大幅灵动全身骨骼互动动作（左臂 +Z / 右臂 -Z 外展彻底脱离裙摆不黏连） */
   private applyMenuShowcasePose(elapsed: number, dt: number): void {
-    if (!this.isMenuShowcase || this.state !== 'idle' || this.isGpt) {
+    if (!this.isMenuShowcase || this.state !== 'idle' || this.isGpt || this.isGemini) {
       this.menuBowlLift = 0;
       return;
     }
@@ -2591,8 +2706,9 @@ export class Fighter {
       if (b.UpperArmR) b.UpperArmR.rotation.set(-0.14 + breathe * 0.02 + reactArmRX, -0.06 + reactArmRY, -0.04 + reactArmRZ);
       if (b.ForeArmR) b.ForeArmR.rotation.set(-0.18 + reactForeArmRX, -0.08, 0 + reactForeArmRZ);
       if (this.ricePersonaEnabled) {
-        if (b.UpperArmL) b.UpperArmL.rotation.set(-0.36 + breathe * 0.02 + reactArmLX, 0.12 + reactArmLY, 0.06 + reactArmLZ);
-        if (b.ForeArmL) b.ForeArmL.rotation.set(-0.34 + reactForeArmLX, 0.22, 0.04);
+        if (b.UpperArmL) b.UpperArmL.rotation.set(-0.34 + breathe * 0.02 + reactArmLX, 0.14 + reactArmLY, 0.08 + reactArmLZ);
+        if (b.ForeArmL) b.ForeArmL.rotation.set(-0.38 + reactForeArmLX, 0.24, 0.06);
+        if (b.HandL) b.HandL.rotation.set(-0.10, 0.08, 0.30);
       } else {
         if (b.UpperArmL) b.UpperArmL.rotation.set(-0.14 - breathe * 0.02 + reactArmLX, 0.06 + reactArmLY, 0.04 + reactArmLZ);
         if (b.ForeArmL) b.ForeArmL.rotation.set(-0.18 + reactForeArmLX, 0.08, 0);
@@ -2731,6 +2847,7 @@ export class Fighter {
    * 普攻 5 段与重击的无扭曲清晰骨骼挥击覆盖（使用 XYZ 内旋欧拉角：先 Rz 落肩再 Rx 前后摆臂，杜绝袖口压扁扭曲！）
    */
   private applyCombatBonePose(): void {
+    if (this.isGemini) return;
     const s = this.state;
     if (s !== 'attack' && s !== 'heavy_attack') return;
     const b = this.rig.bones;

@@ -11,6 +11,7 @@ export default defineConfig({
   build: {
     target: 'es2022',
     rollupOptions: {
+      input: ['index.html', 'room.html'],
       output: {
         manualChunks: {
           three: ['three'],

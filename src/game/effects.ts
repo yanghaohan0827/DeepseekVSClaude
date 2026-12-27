@@ -571,7 +571,7 @@ export class EffectsManager {
     }
   ): ActiveBeam {
     const g = new THREE.Group();
-    const width = opts?.width ?? (isUlt ? 1.95 : 1.15);
+    const width = (opts?.width ?? (isUlt ? 1.95 : 1.15)) * 1.22;
     // 三层扎实柱体：不透明炽白内芯 + 沸腾等离子中层 + 奔涌宽厚外焰
     const coreMat = createBeamMaterial('#ffffff', coreHex, true);
     const midMat = createBeamMaterial('#ffffff', outerHex, false);
@@ -701,7 +701,7 @@ export class EffectsManager {
       origin: origin.clone(),
       dir: dir.clone().normalize(),
       length: 2.0,
-      maxLength: 56,
+      maxLength: 82,
       width,
       life: opts?.life ?? (isUlt ? 2.15 : 1.45),
       damagePerSec: opts?.damagePerSec ?? (isUlt ? 185 : 135),

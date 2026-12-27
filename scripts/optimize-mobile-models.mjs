@@ -148,7 +148,7 @@ function optimizeGLB(filename) {
   );
 }
 
-for (const f of ['claude.glb', 'deepseek.glb', 'dragon.glb']) {
+for (const f of ['claude.glb', 'deepseek.glb', 'dragon.glb', 'gemini.glb']) {
   optimizeGLB(f);
 }
 fs.rmSync(tmpDir, { recursive: true, force: true });

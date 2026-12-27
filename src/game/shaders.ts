@@ -541,6 +541,7 @@ export function createTexturedCelMaterial(
       uOutlineColor: { value: new THREE.Color(isClaude ? '#3a1d14' : '#1a203b') },
       uIsClaude: { value: isClaude ? 1.0 : 0.0 },
       uIsGpt: { value: profile.id === 'dragon' ? 1.0 : 0.0 },
+      uIsGemini: { value: profile.id === 'gemini' ? 1.0 : 0.0 },
       uHasFaceExpr: { value: hasFaceExpr ? 1.0 : 0.0 },
       uAuraIntensity: { value: 0.0 },
       uHitFlash: { value: 0.0 },
@@ -594,6 +595,7 @@ export function createTexturedCelMaterial(
       uniform float uIsClaude;
       uniform float uHasFaceExpr;
       uniform float uIsGpt;
+      uniform float uIsGemini;
       uniform float uAuraIntensity;
       uniform float uHitFlash;
       uniform float uHueCycle;
@@ -776,6 +778,15 @@ export function createTexturedCelMaterial(
           float wings = smoothstep(0.38, 0.74, abs(vLocalPos.x)) * (1.0 - smoothstep(1.25, 1.67, vLocalPos.y));
           float trim = max(skirt * 0.64, wings * 0.84);
           baseCol *= mix(vec3(1.0), uAccentColor * 0.9 + vec3(0.08), trim);
+        }
+
+        // 星穹猫娘的裙摆、袖口、猫尾与后发随四素形态微染色，严格保护面部异色瞳与肤色。
+        if (uIsGemini > 0.5) {
+          float skirt = 1.0 - smoothstep(0.45, 1.18, vLocalPos.y);
+          float tailOrBackHair = smoothstep(-0.14, -0.34, vLocalPos.z);
+          float isFace = step(1.24, vLocalPos.y) * smoothstep(-0.02, 0.08, vLocalPos.z);
+          float trim = max(skirt * 0.56, tailOrBackHair * 0.52) * (1.0 - isFace);
+          baseCol = mix(baseCol, baseCol * (uAccentColor * 0.82 + vec3(0.28)), trim * 0.65);
         }
 
         // 实时程序化表情覆盖层（精准绑定 Claude / DeepSeek 原贴图实测五官坐标！）

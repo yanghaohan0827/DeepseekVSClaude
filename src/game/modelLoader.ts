@@ -1,4 +1,5 @@
 import { GPT_FORMS, GPT_ORDER } from './data/gptMoveset';
+import { GEMINI_FORMS, GEMINI_ORDER } from './data/geminiMoveset';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DeepSeekFormId } from './data/deepseekData';
@@ -36,7 +37,7 @@ export interface StatusVfxRig {
 }
 
 export type RigBoneName =
-  | 'WingL' | 'WingR' | 'TailBase' | 'TailMid' | 'TailTip'
+  | 'WingL' | 'WingR' | 'TailBase' | 'TailMid' | 'TailTip' | 'HairBack'
   | 'Hips'
   | 'Spine'
   | 'Chest'
@@ -44,6 +45,7 @@ export type RigBoneName =
   | 'Head'
   | 'UpperArmL'
   | 'ForeArmL'
+  | 'HandL'
   | 'UpperArmR'
   | 'ForeArmR'
   | 'HandR'
@@ -126,6 +128,88 @@ function createGptEmblem(tier: number): THREE.Group {
       crown.scale.y = 0.68;
       crown.rotation.z = angle;
       group.add(crown);
+    }
+  }
+  return group;
+}
+
+/** 程序化构建 GEMINI 四阶四角星芒星轨背环（氢单星 → 氦双环蜂群 → 氖粉金霓虹 → 碳晶钻石双冠） */
+function createGeminiEmblem(tier: number): THREE.Group {
+  const group = new THREE.Group();
+  group.position.set(0, 1.32, -0.82);
+  const { core, outer } = GEMINI_FORMS[GEMINI_ORDER[tier]].visual.aura;
+  const mainMat = new THREE.MeshBasicMaterial({
+    color: outer,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+  });
+  const coreMat = new THREE.MeshBasicMaterial({ color: core, side: THREE.DoubleSide });
+  const pinkMat = new THREE.MeshBasicMaterial({
+    color: tier >= 2 ? '#ff74c6' : outer,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+  });
+
+  // 中心四角星（呼应 Gemini 标志）
+  const starShape = new THREE.Shape();
+  const sOut = 0.34 + tier * 0.06;
+  const sIn = sOut * 0.28;
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const r = i % 2 === 0 ? sOut : sIn;
+    if (i === 0) starShape.moveTo(Math.cos(a) * r, Math.sin(a) * r);
+    else starShape.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+  }
+  starShape.closePath();
+  const centerStar = new THREE.Mesh(new THREE.ShapeGeometry(starShape), coreMat);
+  group.add(centerStar);
+
+  // 基础外环
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.92 + tier * 0.08, 0.022, 6, 64), mainMat);
+  group.add(ring);
+
+  if (tier >= 1) {
+    // 氦：交叉双环 + 4 颗蜂群卫星星点
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.16, 0.018, 6, 64), pinkMat);
+    ring2.rotation.set(0.55, 0.35, 0);
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      const sat = new THREE.Mesh(new THREE.OctahedronGeometry(0.08), coreMat);
+      sat.position.set(Math.cos(a) * 1.16, Math.sin(a) * 1.16, 0);
+      ring2.add(sat);
+    }
+    group.add(ring2);
+  }
+
+  if (tier >= 2) {
+    // 氖：粉金双色四角芒刺外圈
+    const rayGeo = new THREE.OctahedronGeometry(1);
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const pt = new THREE.Mesh(rayGeo, i % 2 === 0 ? pinkMat : coreMat);
+      pt.scale.set(0.055, i % 2 === 0 ? 0.22 : 0.12, 0.03);
+      pt.position.set(-Math.sin(a) * 1.24, Math.cos(a) * 1.24, 0);
+      pt.rotation.z = a;
+      group.add(pt);
+    }
+  }
+
+  if (tier === 3) {
+    // 碳：钻石星穹交错双冠
+    for (const ang of [-0.62, 0.62]) {
+      const crown = new THREE.Mesh(new THREE.TorusGeometry(1.48, 0.02, 6, 72), coreMat);
+      crown.scale.y = 0.7;
+      crown.rotation.z = ang;
+      group.add(crown);
+    }
+    for (const sx of [-1, 1]) {
+      const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.14), pinkMat);
+      gem.position.set(sx * 1.38, 0.28, 0);
+      group.add(gem);
     }
   }
   return group;
@@ -672,9 +756,9 @@ function createRiceBowlRig(): RiceBowlRig {
 
 /**
  * 运行时轻量蒙皮权重去黏连：
- * 1) 按腰线高度与躯干/腰侧斜线包络（实测手掌 100% 位于外侧），将误绑给手臂骨骼（UpperArm/ForeArm/Hand）
- *    的 3,721(Claude)/2,502(DeepSeek) 个胸腰/裙侧衣服顶点平滑归还给 Skirt/Spine/Chest；
- * 2) 在包络外侧分离同时含手臂与 Skirt 的交叉权重。
+ * 1) 仅在严格低于真实手掌最低点的腰线下方（Claude: 0.76~0.79；DeepSeek: 0.68~0.71）
+ *    将裙摆误绑的手臂权重归还给 Skirt，确保手臂/手腕/五指 0 误切、圆润完整；
+ * 2) 在腰线以上分离同时含手臂与 Skirt 的交叉权重。
  */
 function detachArmSkirtSkinOverlap(skinnedMesh: THREE.SkinnedMesh, fighterId: 'claude' | 'deepseek'): void {
   const geom = skinnedMesh.geometry;
@@ -686,8 +770,6 @@ function detachArmSkirtSkinOverlap(skinnedMesh: THREE.SkinnedMesh, fighterId: 'c
   const armIdxs = new Set<number>();
   const skirtIdxs = new Set<number>();
   let primarySkirtIdx = -1;
-  let spineIdx = -1;
-  let chestIdx = -1;
   skinnedMesh.skeleton.bones.forEach((bone, i) => {
     const nm = bone.name;
     if (/^(UpperArm|ForeArm|Hand)[LR]$/.test(nm)) armIdxs.add(i);
@@ -695,14 +777,11 @@ function detachArmSkirtSkinOverlap(skinnedMesh: THREE.SkinnedMesh, fighterId: 'c
       skirtIdxs.add(i);
       if (primarySkirtIdx < 0) primarySkirtIdx = i;
     }
-    if (nm === 'Spine' && spineIdx < 0) spineIdx = i;
-    if (nm === 'Chest' && chestIdx < 0) chestIdx = i;
   });
   if (armIdxs.size === 0 || primarySkirtIdx < 0) return;
 
-  // 依据实测 HandL/R 最低高度设定腰线阈值（Claude 手最低 0.79；DeepSeek 手最低 0.71）
-  const hardY = fighterId === 'claude' ? 0.78 : 0.70;
-  const softY = fighterId === 'claude' ? 0.82 : 0.73;
+  const hardY = fighterId === 'claude' ? 0.76 : 0.68;
+  const softY = fighterId === 'claude' ? 0.79 : 0.71;
   const count = skinWeight.count;
   const idx = [0, 0, 0, 0];
   const wgt = [0, 0, 0, 0];
@@ -710,44 +789,30 @@ function detachArmSkirtSkinOverlap(skinnedMesh: THREE.SkinnedMesh, fighterId: 'c
   let modifiedWgt = false;
 
   for (let v = 0; v < count; v++) {
-    const vx = posAttr.getX(v);
     const vy = posAttr.getY(v);
-    const ax = Math.abs(vx);
     let armSum = 0;
     let skirtSum = 0;
+    let skirtSlot = -1;
     for (let k = 0; k < 4; k++) {
       const bi = Math.round(skinIndex.getComponent(v, k));
       const bw = skinWeight.getComponent(v, k);
       idx[k] = bi;
       wgt[k] = bw;
       if (armIdxs.has(bi)) armSum += bw;
-      else if (skirtIdxs.has(bi)) skirtSum += bw;
+      else if (skirtIdxs.has(bi)) {
+        skirtSum += bw;
+        if (skirtSlot < 0) skirtSlot = k;
+      }
     }
     if (armSum <= 0.01) continue;
 
-    // 1) 腰线高度归还比例 tY + 躯干/腰侧斜线包络归还比例 tX（带 0.04m 平滑过渡带防硬折痕）
-    const tY = vy <= hardY ? 1 : vy >= softY ? 0 : (softY - vy) / (softY - hardY);
-    let tX = 0;
-    if (vy < 1.04) {
-      const innerX = 0.17 + Math.max(0, 1.08 - vy) * 0.56;
-      const outerX = innerX + 0.04;
-      tX = ax <= innerX ? 1 : ax >= outerX ? 0 : (outerX - ax) / 0.04;
-    }
-    const t = Math.max(tY, tX);
-
-    if (t > 0) {
-      const targetIdx =
-        vy < 0.80
-          ? primarySkirtIdx
-          : vy < 0.94
-            ? (spineIdx >= 0 ? spineIdx : primarySkirtIdx)
-            : (chestIdx >= 0 ? chestIdx : spineIdx >= 0 ? spineIdx : primarySkirtIdx);
-      let targetSlot = -1;
+    // 1) 腰线以下（严格低于手掌）：将手臂权重按比例归还给 Skirt
+    if (vy < softY) {
+      const t = vy <= hardY ? 1 : (softY - vy) / (softY - hardY);
       let transferred = 0;
       let firstClearedArmSlot = -1;
       let minSlot = 0;
       for (let k = 0; k < 4; k++) {
-        if (idx[k] === targetIdx && targetSlot < 0) targetSlot = k;
         if (armIdxs.has(idx[k])) {
           const drop = wgt[k] * t;
           wgt[k] -= drop;
@@ -757,13 +822,13 @@ function detachArmSkirtSkinOverlap(skinnedMesh: THREE.SkinnedMesh, fighterId: 'c
         if (wgt[k] < wgt[minSlot]) minSlot = k;
       }
       if (transferred > 1e-5) {
-        if (targetSlot >= 0) {
-          wgt[targetSlot] += transferred;
+        if (skirtSlot >= 0) {
+          wgt[skirtSlot] += transferred;
         } else {
           const dst = firstClearedArmSlot >= 0 ? firstClearedArmSlot : minSlot;
-          idx[dst] = targetIdx;
+          idx[dst] = primarySkirtIdx;
           wgt[dst] = firstClearedArmSlot >= 0 ? transferred : wgt[dst] + transferred;
-          skinIndex.setComponent(v, dst, targetIdx);
+          skinIndex.setComponent(v, dst, primarySkirtIdx);
           modifiedIdx = true;
         }
         let newSum = 0;
@@ -777,7 +842,7 @@ function detachArmSkirtSkinOverlap(skinnedMesh: THREE.SkinnedMesh, fighterId: 'c
       continue;
     }
 
-    // 2) 包络外侧：分离同时含手臂与 Skirt 的交叉权重
+    // 2) 腰线以上：分离同时含手臂与 Skirt 的交叉权重
     if (armSum > 0.02 && skirtSum > 0.02) {
       const dropArm = skirtSum >= armSum;
       let newSum = 0;
@@ -824,6 +889,7 @@ export async function loadFighterRig(
     'Head',
     'UpperArmL',
     'ForeArmL',
+    'HandL',
     'UpperArmR',
     'ForeArmR',
     'HandR',
@@ -992,6 +1058,16 @@ export async function loadFighterRig(
     emblemGroup = formEmblems.flash!;
     riceBowlRig = createRiceBowlRig();
     body.add(riceBowlRig.group);
+  } else if (profile.id === 'gemini') {
+    formEmblems = {};
+    GEMINI_ORDER.forEach((id, tier) => {
+      const halo = createGeminiEmblem(tier);
+      halo.visible = false;
+      halo.scale.setScalar(0.01);
+      formEmblems![id] = halo;
+      body.add(halo);
+    });
+    emblemGroup = formEmblems.hydrogen!;
   } else {
     formEmblems = {};
     GPT_ORDER.forEach((id, tier) => {

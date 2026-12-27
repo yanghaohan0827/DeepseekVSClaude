@@ -1807,11 +1807,11 @@
           "frames": {
             "startup": 18,
             "active": 24,
-            "recovery": 26,
-            "total": 68
+            "recovery": 14,
+            "total": 56
           },
           "damage": {
-            "total": 165,
+            "total": 178,
             "hits": 4,
             "mode": "scaled",
             "chipRatio": 0.25
@@ -2219,12 +2219,12 @@
           "attackSpeed": 1,
           "moveSpeed": 1,
           "kiCharge": 1,
-          "damageOutput": 0.9,
+          "damageOutput": 1.0,
           "damageTaken": 1,
           "maxJHitCount": 6,
           "maxVanishChases": 3
         },
-        "damageTakenMul": 1.06,
+        "damageTakenMul": 0.96,
         "kiChargePerSec": 60,
         "maxJHitCount": 6,
         "comboScaling": {
@@ -3320,17 +3320,17 @@
           "isUltimate": false,
           "sparkingRequired": false,
           "cost": {
-            "kiPoints": 300,
-            "kiBars": 3,
+            "kiPoints": 200,
+            "kiBars": 2,
             "blastStocks": 0,
             "requiresSparking": false,
             "endsSparkingOnCast": false
           },
           "frames": {
-            "startup": 30,
+            "startup": 21,
             "active": 28,
-            "recovery": 34,
-            "total": 92
+            "recovery": 16,
+            "total": 65
           },
           "damage": {
             "total": 200,
@@ -3433,7 +3433,7 @@
             "total": 92
           },
           "damage": {
-            "total": 215,
+            "total": 235,
             "hits": 9,
             "perHit": [
               30,
@@ -3741,10 +3741,10 @@
       "archetypeZh": "深度推理终极档：攻速最慢、单发最重；用识破预判、思考链超频、巨型奇点与范围阵列把对手的每一步变成资源。",
       "combat": {
         "ratiosRelativeToPro": {
-          "attackSpeed": 0.88,
+          "attackSpeed": 0.98,
           "moveSpeed": 0.95,
           "kiCharge": 0.88,
-          "damageOutput": 1,
+          "damageOutput": 1.02,
           "damageTaken": 0.96,
           "maxJHitCount": 7,
           "maxVanishChases": 4
@@ -4885,20 +4885,20 @@
           "isUltimate": false,
           "sparkingRequired": false,
           "cost": {
-            "kiPoints": 300,
-            "kiBars": 3,
+            "kiPoints": 200,
+            "kiBars": 2,
             "blastStocks": 0,
             "requiresSparking": false,
             "endsSparkingOnCast": false
           },
           "frames": {
-            "startup": 38,
+            "startup": 25,
             "active": 22,
-            "recovery": 32,
-            "total": 92
+            "recovery": 18,
+            "total": 65
           },
           "damage": {
-            "total": 240,
+            "total": 205,
             "hits": 1,
             "mode": "scaled",
             "chipRatio": 0.25,
@@ -5013,7 +5013,7 @@
             "total": 122
           },
           "damage": {
-            "total": 225,
+            "total": 250,
             "hits": 5,
             "mode": "scaled",
             "chipRatio": 0.25

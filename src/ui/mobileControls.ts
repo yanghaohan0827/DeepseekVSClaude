@@ -62,7 +62,7 @@ export class MobileControlsView {
   }
 
   private shouldShow(snap: HudSnapshot): boolean {
-    if (this.editing || snap.mode === 'ai_vs_ai') return false;
+    if (this.editing || snap.mode === 'ai_vs_ai' || snap.paused) return false;
     if (snap.phase !== 'fight' && snap.phase !== 'clash' && snap.phase !== 'intro') {
       return false;
     }
@@ -83,6 +83,7 @@ export class MobileControlsView {
     this.editing = true;
     this.mounted = false;
     this.active = false;
+    document.documentElement.classList.remove('touch-controls-active');
     const draftPos: Partial<Record<TouchButtonId, TouchButtonPos>> = { ...(layout.positions ?? {}) };
 
     const getPos = (id: TouchButtonId): TouchButtonPos => draftPos[id] ?? { ...DEFAULT_EDITOR_POSITIONS[id] };
@@ -196,6 +197,7 @@ export class MobileControlsView {
   public sync(snap: HudSnapshot): void {
     if (this.editing) return;
     const show = this.shouldShow(snap);
+    document.documentElement.classList.toggle('touch-controls-active', show);
     if (!show) {
       if (this.active) {
         this.active = false;

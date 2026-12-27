@@ -15,6 +15,7 @@ export interface Destructible {
   crackedMesh: THREE.Mesh | null;
   pos: THREE.Vector3; // 底部中心
   radius: number; // 水平碰撞半径
+  visualRadius: number; // 视觉外包络半径（仅用于镜头防遮挡/防穿墙，不动物理碰撞）
   height: number; // 高度
   hp: number;
   maxHp: number;
@@ -25,6 +26,8 @@ export interface Destructible {
   shakeTimer: number;
   hitFlash: number;
   canDropPickup: boolean;
+  fadeMats?: Array<{ mat: THREE.Material & { opacity: number; transparent: boolean; depthWrite: boolean }; baseOpacity: number }>;
+  curOpacity?: number;
 }
 
 export interface DebrisChunk {
@@ -80,6 +83,8 @@ export interface ArenaHandles {
   ): number;
   spawnCrater(x: number, z: number, radius: number): void;
   clampCameraFromObstacles(lookPos: THREE.Vector3, camPos: THREE.Vector3): THREE.Vector3;
+  isLineOfSightBlocked(a: THREE.Vector3, b: THREE.Vector3): boolean;
+  updateCameraOcclusion(camPos: THREE.Vector3, targets: THREE.Vector3[], dt: number): void;
   removePickup(id: number): void;
   resetDestructibles(): void;
   dispose(): void;
@@ -870,80 +875,7 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
   rimRing.position.y = 0.14;
   group.add(rimRing);
 
-  // 远景外圈不可破坏宏伟装饰群（全贴高清程序化纹理！）
-  const floatingDecor: { mesh: THREE.Object3D; baseY: number; speed: number; phase: number }[] = [];
-  const bgCount = 24;
-  for (let i = 0; i < bgCount; i++) {
-    const angle = (i / bgCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.15;
-    const dist = radius + 34 + (i % 3) * 28 + Math.random() * 14;
-    const pg = new THREE.Group();
-    if (mapId === 'cybercity') {
-      const w = 10 + Math.random() * 14;
-      const h = 42 + Math.random() * 75;
-      const b = new THREE.Mesh(
-        new THREE.BoxGeometry(w, h, w),
-        new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: (i % 2 === 0 ? cityTexA : cityTexB) ?? undefined,
-          roughness: 0.4,
-          metalness: 0.5,
-          emissive: i % 2 === 0 ? '#0b2244' : '#1b143c',
-          emissiveIntensity: 0.38,
-        })
-      );
-      b.position.y = h * 0.25 - 12;
-      pg.add(b);
-      const topBar = new THREE.Mesh(
-        new THREE.BoxGeometry(w * 0.94, 1.0, w * 0.94),
-        new THREE.MeshBasicMaterial({ color: i % 2 === 0 ? 0x35e6ff : 0x9970ff })
-      );
-      topBar.position.y = b.position.y + h * 0.5 + 0.5;
-      pg.add(topBar);
-    } else if (mapId === 'sanctuary') {
-      const h = 28 + Math.random() * 52;
-      const r = 6 + Math.random() * 8;
-      const c = new THREE.Mesh(
-        new THREE.OctahedronGeometry(r, 0),
-        new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          map: (i % 2 === 0 ? prismTexA : prismTexB) ?? undefined,
-          bumpMap: buildingBump,
-          bumpScale: 0.18,
-          roughness: 0.28,
-          metalness: 0.45,
-        })
-      );
-      c.scale.set(0.75, h / (r * 2.2), 0.75);
-      pg.add(c);
-    } else {
-      const h = 26 + Math.random() * 56;
-      const r = 8 + Math.random() * 12;
-      const m = new THREE.Mesh(
-        new THREE.ConeGeometry(r, h, 9),
-        new THREE.MeshStandardMaterial({
-          color: i % 2 === 0 ? 0xd9bfa0 : 0xc0a080,
-          map: i % 2 === 0 ? rockTexA : rockTexB,
-          bumpMap: buildingBump,
-          bumpScale: 0.5,
-          roughness: 0.94,
-        })
-      );
-      pg.add(m);
-    }
-    const baseY = mapId === 'cybercity' ? 0 : 4 + (Math.random() - 0.35) * 18;
-    pg.position.set(Math.cos(angle) * dist, baseY, Math.sin(angle) * dist);
-    group.add(pg);
-    if (mapId !== 'cybercity') {
-      floatingDecor.push({
-        mesh: pg,
-        baseY,
-        speed: 0.28 + Math.random() * 0.35,
-        phase: Math.random() * Math.PI * 2,
-      });
-    }
-  }
-
-  // 远景云环
+  // 远景云环（已移除地图发光界环外悬空的 24 座山体/大楼/棱柱装饰群，避免界外穿帮！）
   const cloudRing = new THREE.Group();
   const cloudMat = new THREE.MeshBasicMaterial({
     color: mapId === 'cybercity' ? 0x6ad6ff : 0xffffff,
@@ -1029,7 +961,7 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
     for (let i = 0; i < outerRing; i++) {
       const a = (i / outerRing) * Math.PI * 2 + 0.12;
       specs.push({
-        r: 52 + (i % 3) * 10,
+        r: 50 + (i % 3) * 9,
         angle: a,
         w: mapId === 'cybercity' ? 8.5 + (i % 2) * 2.5 : 9.0 + (i % 2) * 3.0,
         h: mapId === 'cybercity' ? 32 + (i % 4) * 10 : mapId === 'sanctuary' ? 26 + (i % 3) * 9 : 22 + (i % 3) * 10,
@@ -1169,6 +1101,30 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
       g.add(crackedMesh);
 
       buildingGroup.add(g);
+      const fadeMats: NonNullable<Destructible['fadeMats']> = [];
+      g.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const m = obj as THREE.Mesh;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          for (const rawMat of mats) {
+            const fm = rawMat as THREE.Material & { opacity?: number; transparent?: boolean; depthWrite?: boolean };
+            if (typeof fm.opacity === 'number' && typeof fm.transparent === 'boolean' && typeof fm.depthWrite === 'boolean') {
+              fadeMats.push({
+                mat: fm as THREE.Material & { opacity: number; transparent: boolean; depthWrite: boolean },
+                baseOpacity: fm.opacity,
+              });
+            }
+          }
+        }
+      });
+      const visualRadius =
+        sp.kind === 'mountain'
+          ? sp.w * 0.90
+          : sp.kind === 'prism'
+            ? sp.w * 0.82
+            : sp.kind === 'building'
+              ? sp.w * 0.74
+              : sp.w * 0.60;
       destructibles.push({
         id: idx + 1,
         kind: sp.kind,
@@ -1180,6 +1136,7 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
         crackedMesh,
         pos: new THREE.Vector3(x, gy, z),
         radius: sp.w * 0.55,
+        visualRadius,
         height: sp.h,
         hp: sp.hp,
         maxHp: sp.hp,
@@ -1190,6 +1147,8 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
         shakeTimer: 0,
         hitFlash: 0,
         canDropPickup: idx % 2 === 0,
+        fadeMats,
+        curOpacity: 1.0,
       });
     });
   };
@@ -1451,10 +1410,6 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
       rimMat.color.copy(tintColor).lerp(new THREE.Color(profile.accent), 1 - finalDarken * 0.65);
       cloudRing.rotation.y = elapsed * (0.012 + handle.destructionPct * 0.045);
 
-      for (const p of floatingDecor) {
-        p.mesh.position.y = p.baseY + Math.sin(elapsed * p.speed + p.phase) * 1.1;
-      }
-
       // 更新物理碎片（重力 + 地面弹跳 + 摩擦 + 翻滚）
       for (let i = debrisChunks.length - 1; i >= 0; i--) {
         const c = debrisChunks[i];
@@ -1543,44 +1498,115 @@ export function buildArena(mapId: MapId = 'wasteland'): ArenaHandles {
 
     spawnCrater,
 
-    /** 镜头避障：防止玩家背靠高楼/山体时镜头扎进墙体挡住画面，同时防穿地下 */
-    clampCameraFromObstacles(lookPos: THREE.Vector3, desiredCam: THREE.Vector3): THREE.Vector3 {
+    /** 镜头防穿模：仅防止镜头本体钻进建筑墙体内部或地下（挡视野的楼交给 updateCameraOcclusion 半透明淡出！） */
+    clampCameraFromObstacles(_lookPos: THREE.Vector3, desiredCam: THREE.Vector3): THREE.Vector3 {
       const out = desiredCam.clone();
-      const seg = out.clone().sub(lookPos);
-      const segLen = seg.length();
-      if (segLen < 0.1) return out;
-      const segDir = seg.clone().divideScalar(segLen);
-      let minT = segLen;
-
       for (const b of destructibles) {
         if (b.state === 'falling' || b.state === 'destroyed') continue;
-        // 检查视线水平方向是否穿过建筑圆柱
-        const ox = lookPos.x - b.pos.x;
-        const oz = lookPos.z - b.pos.z;
-        const dx = segDir.x;
-        const dz = segDir.z;
-        const a = dx * dx + dz * dz;
-        if (a < 1e-4) continue;
-        const bCoeff = 2 * (ox * dx + oz * dz);
-        const rPad = b.radius + 1.15;
-        const c = ox * ox + oz * oz - rPad * rPad;
-        const disc = bCoeff * bCoeff - 4 * a * c;
-        if (disc < 0) continue;
-        const tHit = (-bCoeff - Math.sqrt(disc)) / (2 * a);
-        if (tHit > 1.2 && tHit < minT) {
-          const hitY = lookPos.y + segDir.y * tHit;
-          if (hitY <= b.height + 1.2 && hitY >= b.pos.y - 1.0) {
-            minT = Math.max(2.8, tHit - 0.55);
+        if (out.y > b.pos.y + b.height + 1.8 || out.y < b.pos.y - 1.0) continue;
+        const dx = out.x - b.pos.x;
+        const dz = out.z - b.pos.z;
+        const dist = Math.hypot(dx, dz);
+        const minR = Math.max(b.radius, b.visualRadius * 0.72) + 1.15;
+        if (dist < minR) {
+          if (dist < 0.01) {
+            out.x = b.pos.x + minR;
+          } else {
+            out.x = b.pos.x + (dx / dist) * minR;
+            out.z = b.pos.z + (dz / dist) * minR;
           }
         }
-      }
-
-      if (minT < segLen) {
-        out.copy(lookPos).addScaledVector(segDir, minT);
       }
       const gY = getGroundHeight(out.x, out.z);
       if (out.y < gY + 1.4) out.y = gY + 1.4;
       return out;
+    },
+
+    /** 精确检测两点间 3D 线段是否被未倒塌建筑遮挡（对齐 BT3 BtlChars_UpdateSightFlag / flag 0xBA） */
+    isLineOfSightBlocked(a: THREE.Vector3, b: THREE.Vector3): boolean {
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const lenSq = dx * dx + dz * dz;
+      if (lenSq < 0.01) return false;
+      for (const bl of destructibles) {
+        if (bl.state === 'falling' || bl.state === 'destroyed') continue;
+        const t = Math.max(0, Math.min(1, ((bl.pos.x - a.x) * dx + (bl.pos.z - a.z) * dz) / lenSq));
+        if (t <= 0.04 || t >= 0.96) continue;
+        const cx = a.x + dx * t;
+        const cy = a.y + (b.y - a.y) * t;
+        const cz = a.z + dz * t;
+        if (cy <= bl.pos.y + bl.height + 0.6 && cy >= bl.pos.y - 0.5) {
+          if (Math.hypot(cx - bl.pos.x, cz - bl.pos.z) <= bl.radius + 0.35) {
+            return true;
+          }
+        }
+      }
+      return false;
+    },
+
+    /** 仅当建筑/山体挡在摄像机与角色之间（或紧贴镜头前方）时平滑淡出成半透明，绝不遮挡视野！ */
+    updateCameraOcclusion(camPos: THREE.Vector3, targets: THREE.Vector3[], dt: number): void {
+      const step = Math.min(1, dt * 14);
+      const checkPts: THREE.Vector3[] = [];
+      for (const tgt of targets) {
+        checkPts.push(tgt);
+        checkPts.push(new THREE.Vector3(tgt.x, tgt.y + 1.25, tgt.z));
+      }
+      if (targets.length >= 2) {
+        checkPts.push(targets[0].clone().lerp(targets[1], 0.5));
+      }
+      for (const bl of destructibles) {
+        if (!bl.fadeMats || bl.fadeMats.length === 0) continue;
+        let occludes = false;
+        if (bl.state !== 'destroyed') {
+          const occR = Math.max(bl.radius, bl.visualRadius) + 1.55;
+          const topY = bl.pos.y + bl.height + 2.5;
+          const botY = bl.pos.y - 1.5;
+          const camToBl = Math.hypot(bl.pos.x - camPos.x, bl.pos.z - camPos.z);
+          for (const tgt of checkPts) {
+            const dx = tgt.x - camPos.x;
+            const dz = tgt.z - camPos.z;
+            const lenSq = dx * dx + dz * dz;
+            if (lenSq < 0.1) continue;
+            const camToTgt = Math.sqrt(lenSq);
+            // 严格保证位于人物后方的建筑绝不淡出
+            if (camToBl >= camToTgt + occR * 0.35) continue;
+            // 镜头紧贴建筑边缘且朝向目标时直接判为遮挡
+            if (camToBl <= occR + 1.6 && camToBl < camToTgt && camPos.y >= botY && camPos.y <= topY) {
+              occludes = true;
+              break;
+            }
+            const rawT = ((bl.pos.x - camPos.x) * dx + (bl.pos.z - camPos.z) * dz) / lenSq;
+            if (rawT <= -0.08 || rawT >= 0.98) continue;
+            const t = Math.max(0, Math.min(1, rawT));
+            const cx = camPos.x + dx * t;
+            const cy = camPos.y + (tgt.y - camPos.y) * t;
+            const cz = camPos.z + dz * t;
+            if (cy <= topY && cy >= botY) {
+              if (Math.hypot(cx - bl.pos.x, cz - bl.pos.z) <= occR) {
+                occludes = true;
+                break;
+              }
+            }
+          }
+        }
+        const targetOp = occludes ? 0.14 : 1.0;
+        const curOp = bl.curOpacity ?? 1.0;
+        const nextOp = Math.abs(curOp - targetOp) < 0.01 ? targetOp : curOp + (targetOp - curOp) * step;
+        if (nextOp !== curOp) {
+          bl.curOpacity = nextOp;
+          const isTrans = nextOp < 0.985;
+          for (const fm of bl.fadeMats) {
+            const wantTrans = isTrans || fm.baseOpacity < 0.99;
+            if (fm.mat.transparent !== wantTrans) {
+              fm.mat.transparent = wantTrans;
+              fm.mat.needsUpdate = true;
+            }
+            fm.mat.depthWrite = !isTrans;
+            fm.mat.opacity = fm.baseOpacity * nextOp;
+          }
+        }
+      }
     },
 
     removePickup(id: number) {

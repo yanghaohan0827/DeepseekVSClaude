@@ -268,10 +268,10 @@ export function tryCastDeepSeekSkill(
         host.sound.playExplosion();
         host.shake(0.75);
         host.effects.spawnKiBlast(self.profile.id, origin, dir, '#7c5cff', '#140b2e', skill.damage.total, {
-          speed: 34,
+          speed: 44,
           radius: 2.65,
           life: 4.5,
-          homingDegPerSec: 60,
+          homingDegPerSec: 72,
           pierce: false,
           causesHitstun: true,
           isEnergyBall: true,
@@ -295,10 +295,10 @@ export function tryCastDeepSeekSkill(
       for (let i = 0; i < nodeCount; i++) {
         const a = (i / nodeCount) * Math.PI * 2;
         const np = targetPos.clone().add(new THREE.Vector3(Math.cos(a) * ringR, 0, Math.sin(a) * ringR));
-        host.effects.spawnLightPillar(np, 0.55, '#b994ff', '#ffe6a6', 0.95);
+        host.effects.spawnLightPillar(np, 0.55, '#b994ff', '#ffe6a6', 0.65);
         host.effects.spawnShockwaveRing(np, '#ffe6a6', 0.3, 12, 0.45);
       }
-      host.schedule(0.55, self.profile.id, () => {
+      host.schedule(0.36, self.profile.id, () => {
         if (self.hp <= 0 || foe.hp <= 0) return;
         host.flash('#d8ccff', 0.6);
         host.shake(0.85);
@@ -339,9 +339,12 @@ export function tryCastDeepSeekSkill(
         host.effects.spawnDomeBurst(center, radius, '#3a2278', 1.45);
         host.effects.spawnShockwaveRing(center, '#ffe6a6', 1.2, 42, 0.75);
         host.shake(0.5);
+        if (foe.pos.distanceTo(center) <= radius + 2.5) {
+          foe.slowTimer = Math.max(foe.slowTimer, 0.7);
+        }
       });
       // 终结黑金爆裂（12 段音效感 + 固定大伤害）
-      host.schedule(0.95, self.profile.id, () => {
+      host.schedule(0.72, self.profile.id, () => {
         if (self.hp <= 0 || foe.hp <= 0) return;
         self.state = 'ult_fire';
         self.stateTimer = 0.65;
@@ -397,7 +400,7 @@ function fireDeepSeekBeam(self: Fighter, foe: Fighter, skill: DeepSeekSkillJson,
 
     const origin = self.chestPos.clone().addScaledVector(self.forward, 1.3);
     const dir = foe.chestPos.clone().sub(origin).normalize();
-    const width = isUlt ? 2.8 : self.deepSeekFormId === 'pro' ? 1.7 : 1.15;
+    const width = isUlt ? 3.1 : self.deepSeekFormId === 'pro' ? 2.0 : 1.40;
     // 发射前清理可能残留的旧光束引用，防止异常重叠留存
     if (self.activeBeamRef) {
       host.effects.removeBeam(self.activeBeamRef as Parameters<SkillRuntimeHost['effects']['removeBeam']>[0]);
@@ -414,7 +417,7 @@ function fireDeepSeekBeam(self: Fighter, foe: Fighter, skill: DeepSeekSkillJson,
       {
         width,
         life: activeSec,
-        damagePerSec: skill.damage.total / activeSec,
+        damagePerSec: (skill.damage.total * self.getProration(true)) / Math.max(0.6, activeSec * 0.75),
         clashPower: isUlt ? 1.35 : self.deepSeekFormId === 'pro' ? 1.1 : 0.95,
         mashEfficiency: 1.0,
       }

@@ -1,12 +1,12 @@
-import type { GptFormId } from './data/movesetTypes';
+import type { GeminiFormId, GptFormId } from './data/movesetTypes';
 import type { FormId } from './data/movesetTypes';
 import type { DeepSeekFormId } from './data/deepseekData';
 import type { KeyBindings, TouchLayout } from './keyBindings';
 
-export type AnyFormId = FormId | DeepSeekFormId | GptFormId;
+export type AnyFormId = FormId | DeepSeekFormId | GptFormId | GeminiFormId;
 export type MobileControlsMode = 'auto' | 'on' | 'off';
 
-export type FighterId = 'claude' | 'deepseek' | 'dragon';
+export type FighterId = 'claude' | 'deepseek' | 'dragon' | 'gemini';
 
 export type MapId = 'wasteland' | 'cybercity' | 'sanctuary';
 
@@ -274,6 +274,30 @@ export const FIGHTER_PROFILES: Record<FighterId, FighterProfile> = {
     introQuote: '「从新月出发，直到群星回应。」',
     winQuote: '「哼哼，这可是全力一击呢♪」',
   },
+  gemini: {
+    id: 'gemini',
+    name: 'GEMINI',
+    title: '星穹猫娘 · 四素星变',
+    modelUrl: './models/gemini.glb',
+    primaryColor: '#5c7cff',
+    secondaryColor: '#f6f0ff',
+    accentColor: '#ff74c6',
+    shadowColor: '#362e63',
+    outlineColor: '#251e45',
+    auraCoreColor: '#fff2d6',
+    auraOuterColor: '#7b6dff',
+    blastName: '星芒折射弹',
+    superName: '星芒棱镜束',
+    ultName: '碳晶·极光终焉',
+    vanishName: '量子猫步',
+    maxHp: 1000,
+    moveSpeed: 15.8,
+    dashSpeed: 39.0,
+    attackPower: 0.96,
+    kiChargeRate: 1.02,
+    introQuote: '「双瞳映星穹，喵～准备好接招了吗？」',
+    winQuote: '「星轨校准完毕！下次也陪我玩呀♪」',
+  },
 };
 
 export interface HudSnapshot {
@@ -298,6 +322,9 @@ export interface HudSnapshot {
   unlimitedTime: boolean;
   muted: boolean;
   playerBlindAlpha: number;
+  playerLockedOn: boolean;
+  playerSightBlocked: boolean;
+  playerSearchProgress: number;
   timeStopActive: boolean;
   ricePersonaEnabled: boolean;
   mobileControlsMode: MobileControlsMode;
@@ -324,6 +351,7 @@ export interface HudSnapshot {
   spectatorCamMode: SpectatorCamMode;
   spectatorSpeed: number;
   audioSettings: AudioSettings;
+  paused?: boolean;
   hasKoReplay: boolean;
   koReplayActive: boolean;
   offscreenEnemy: {

@@ -5,6 +5,7 @@
  */
 
 export type GptFormId = 'luna' | 'terra' | 'sol' | 'astra';
+export type GeminiFormId = 'hydrogen' | 'helium' | 'neon' | 'carbon';
 export type FormId = 'haiku' | 'sonnet' | 'opus' | 'fable';
 
 export type SkillType =
@@ -116,7 +117,7 @@ export interface SkillCost {
 }
 
 export interface SkillRequirement {
-  forms: (FormId | GptFormId)[];
+  forms: (FormId | GptFormId | GeminiFormId)[];
   sparkingOnly: boolean;
   notWhileSparking?: boolean;
   usableInGuard?: boolean;
@@ -319,7 +320,7 @@ export interface FormBasics {
 }
 
 export interface FormDef {
-  id: FormId | GptFormId;
+  id: FormId | GptFormId | GeminiFormId;
   tier: number;
   nameZh: string;
   nameEn: string;

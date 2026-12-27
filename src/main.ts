@@ -96,10 +96,58 @@ if (isTouchDevice) {
 }
 
 const gameCanvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const roomFrame = document.getElementById('room-bg-frame') as HTMLIFrameElement | null;
 const fxCanvas = document.getElementById('fx-canvas') as HTMLCanvasElement;
 const flashEl = document.getElementById('screen-flash') as HTMLDivElement;
 const uiRoot = document.getElementById('ui-root') as HTMLDivElement;
 const mobileRoot = document.getElementById('mobile-root') as HTMLDivElement;
+
+let roomMounted = false;
+let roomReady = false;
+let roomShowcase = false;
+let lastSentWake: boolean | null = null;
+let curPhase: string = 'menu';
+let curMenuPage: string = typeof location !== 'undefined' && location.hash === '#home' ? 'home' : 'title';
+
+function syncRoomBackdrop(): void {
+  const wantRoom = curPhase === 'menu' && curMenuPage !== 'select';
+  if (wantRoom && !roomMounted && roomFrame) {
+    roomMounted = true;
+    roomFrame.src = './room.html?embed=1';
+  }
+  const showRoom = wantRoom && roomReady;
+  if (!wantRoom && roomShowcase) {
+    roomShowcase = false;
+  }
+  roomFrame?.classList.toggle('active', showRoom);
+  roomFrame?.classList.toggle('interactive', showRoom && (curMenuPage === 'home' || roomShowcase));
+  uiRoot.classList.toggle('room-bg-active', showRoom);
+  uiRoot.classList.toggle('room-showcase-hidden', showRoom && roomShowcase);
+  if (engine) {
+    engine.setMenuRenderSuspended(showRoom);
+  }
+  if (roomReady && roomFrame?.contentWindow && lastSentWake !== showRoom) {
+    lastSentWake = showRoom;
+    roomFrame.contentWindow.postMessage({ type: showRoom ? 'room:wake' : 'room:sleep' }, '*');
+  }
+}
+
+window.addEventListener('message', (ev) => {
+  if (!roomFrame?.contentWindow || ev.source !== roomFrame.contentWindow) return;
+  const data = ev.data;
+  if (!data || typeof data !== 'object' || typeof data.type !== 'string') return;
+  if (data.type === 'room:ready') {
+    roomReady = true;
+    if (typeof data.day === 'boolean') hud.setRoomDay(data.day);
+    lastSentWake = null;
+    syncRoomBackdrop();
+  } else if (data.type === 'room:state') {
+    if (typeof data.day === 'boolean') hud.setRoomDay(data.day);
+  } else if (data.type === 'room:exit-showcase') {
+    roomShowcase = false;
+    syncRoomBackdrop();
+  }
+});
 
 let flashTimeout: number | undefined;
 function triggerFlash(color: string, opacity: number): void {
@@ -144,7 +192,22 @@ const hud = new HudView(uiRoot, {
   onSetAiPersonality: (p) => engine.setAiPersonality(p),
   onSetAudioSettings: (patch) => engine.setAudioSettings(patch),
   onReplayKo: () => engine.replayKoMoment(),
-  onMenuPageChange: (page) => engine.setMenuView(page),
+  onMenuPageChange: (page) => {
+    curMenuPage = page;
+    engine.setMenuView(page);
+    syncRoomBackdrop();
+  },
+  onToggleRoomWeather: () => {
+    if (roomReady && roomFrame?.contentWindow) {
+      roomFrame.contentWindow.postMessage({ type: 'room:weather' }, '*');
+    }
+  },
+  onEnterRoomShowcase: () => {
+    if (!roomReady || !roomFrame?.contentWindow) return;
+    roomShowcase = true;
+    syncRoomBackdrop();
+    roomFrame.contentWindow.postMessage({ type: 'room:showcase', active: true }, '*');
+  },
   onOpenTouchEditor: () => {
     const cfg = engine.getTouchEditorConfig();
     mobile.openEditor(
@@ -182,6 +245,10 @@ window.addEventListener('unhandledrejection', (e) => {
 
 engine = new SparkingEngine(gameCanvas, fxCanvas, {
   onHudUpdate: (snap) => {
+    if (curPhase !== snap.phase) {
+      curPhase = snap.phase;
+      syncRoomBackdrop();
+    }
     hud.render(snap);
     mobile.sync(snap);
   },
@@ -190,7 +257,12 @@ engine = new SparkingEngine(gameCanvas, fxCanvas, {
   onMenuBubbles: (bubbles) => hud.updateMenuBubbles(bubbles),
 });
 
-engine.init().catch((err) => {
-  console.error('Failed to initialize game:', err);
-  showFatal(err instanceof Error ? err.message : String(err));
-});
+engine
+  .init()
+  .then(() => {
+    syncRoomBackdrop();
+  })
+  .catch((err) => {
+    console.error('Failed to initialize game:', err);
+    showFatal(err instanceof Error ? err.message : String(err));
+  });

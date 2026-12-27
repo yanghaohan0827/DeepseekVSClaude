@@ -58,7 +58,7 @@ export class FighterAI {
   private decisionTimer = 0;
   private strafeDir = 1;
   private tactic: 'approach' | 'strafe' | 'charge' | 'guard' | 'retreat' | 'bait' = 'approach';
-  private superBeat: 'neutral' | 'mixup' | 'bait' | 'preserve' = 'neutral';
+  private superBeat: 'neutral' | 'mixup' | 'bait' | 'preserve' | 'zoning' = 'neutral';
   private superBeatTimer = 0.55;
   private baitHold = 0;
   private attackTick = 0;
@@ -68,6 +68,10 @@ export class FighterAI {
   private blastChargeTarget = 0.68;
   private clashPickCooldown = 0;
   private clashWantCommit = false;
+  private beamReactKey = '';
+  private beamReactDelay = 0;
+  private beamReactChoice: 'pending' | 'clash' | 'guard' | 'evade' | 'eat' = 'pending';
+  private aiVanishCooldown = 0;
   private superGuardBias = 0;
   private superBlastBias = 0;
   private superRushBias = 0;
@@ -87,7 +91,7 @@ export class FighterAI {
   }
 
   private getSkillInfo(self: Fighter, slot: SkillSlot): AiSkillInfo {
-    if (self.isClaude || self.isGpt) {
+    if (self.isClaude || self.isGpt || self.isGemini) {
       const sk = self.getSkillBySlot(slot);
       if (!sk) {
         return { slot, type: 'none', kiCost: 9999, stockCost: 99, ready: false, clashable: false };
@@ -182,7 +186,7 @@ export class FighterAI {
   }
 
   private findSafeBlast1Slot(self: Fighter): SkillSlot | null {
-    if (self.isGpt) {
+    if (self.isGpt || self.isGemini) {
       // 给下一次升阶留足算力，受压时才提前用掉。
       const reserve = self.getFormTier() < 3 && self.hp > 300 ? 2 : 0;
       if (self.blastStock - reserve >= 2 && self.armorBuffTimer <= 0 && self.ki < 180) return 'blast1_b';
@@ -198,9 +202,12 @@ export class FighterAI {
       self.causalCounterTimer > 0 ||
       self.tidalBarrierCharges > 0 ||
       self.autoDodgeCharges > 0;
+    const maxTier = self.isDeepSeek ? 2 : 3;
+    const reserve = self.getFormTier() < maxTier && self.hp > 300 ? 2 : 0;
     for (const slot of ['blast1_a', 'blast1_b'] as SkillSlot[]) {
       const info = this.getSkillInfo(self, slot);
       if (!info.ready) continue;
+      if (self.blastStock - reserve < info.stockCost) continue;
       if (info.type === 'instant_sparking' && !self.sparking) return slot;
       if (info.type === 'buff' && !hasBuff) return slot;
       if (info.type === 'counter' && !hasCounter) return slot;
@@ -425,6 +432,20 @@ export class FighterAI {
     this.attackTick -= dt;
     this.blastTick -= dt;
     this.clashPickCooldown = Math.max(0, this.clashPickCooldown - dt);
+    this.aiVanishCooldown = Math.max(0, this.aiVanishCooldown - dt);
+
+    // 丢失锁定：公平遵守 BT3 脱锁机制，绕障升空或短停聚气扩大气息搜索范围重锁！
+    if (!self.lockedOn && !easy) {
+      if (self.blindTimer <= 0 && self.sightBlocked) {
+        inp.moveUp = self.pos.y < 24 ? 0.85 : 0.2;
+        inp.moveRight = this.strafeDir * 0.85;
+        inp.dash = self.ki > 25 || self.sparking;
+      } else {
+        inp.charge = self.ki < self.maxKi - 1;
+        inp.moveRight = this.strafeDir * 0.5;
+      }
+      return inp;
+    }
 
     // 正在真实长按蓄力气弹时：遇威胁或受击立即取消，否则蓄至目标时长松手轰倒对手
     if (this.blastChargeHold > 0) {
@@ -792,9 +813,24 @@ export class FighterAI {
     this.attackTick -= dt;
     this.blastTick -= dt;
     this.clashPickCooldown = Math.max(0, this.clashPickCooldown - dt);
+    this.aiVanishCooldown = Math.max(0, this.aiVanishCooldown - dt);
     if (this.decisionTimer <= 0) {
       this.decisionTimer = 0.14;
       this.strafeDir = Math.random() < 0.5 ? -1 : 1;
+    }
+
+    // 丢失锁定：零作弊遵守 BT3 脱锁规则，升空绕障或聚气扩窗搜敌！
+    if (!self.lockedOn) {
+      this.resetBlastCharge();
+      this.superChargeHold = 0;
+      if (self.blindTimer <= 0 && self.sightBlocked) {
+        inp.moveUp = self.pos.y < 26 ? 0.9 : 0.15;
+        inp.moveRight = this.strafeDir * 0.9;
+        inp.dash = self.ki > 25 || self.sparking;
+      } else {
+        inp.charge = true;
+      }
+      return inp;
     }
 
     // 0) 动态读取玩家习惯（纯观察统计，零偷窥输入）+ 滞后记忆信念更新
@@ -823,8 +859,8 @@ export class FighterAI {
         this.superBeatTimer = 0.48 + Math.random() * 0.45;
       } else {
         const r = Math.random();
-        this.superBeat = r < 0.24 ? 'neutral' : r < 0.78 ? 'mixup' : 'bait';
-        this.superBeatTimer = 0.38 + Math.random() * 0.42;
+        this.superBeat = r < 0.24 ? 'zoning' : r < 0.44 ? 'neutral' : r < 0.80 ? 'mixup' : 'bait';
+        this.superBeatTimer = this.superBeat === 'zoning' ? 1.4 + Math.random() * 0.7 : 0.38 + Math.random() * 0.42;
       }
     }
 
@@ -859,7 +895,8 @@ export class FighterAI {
     ) {
       this.resetBlastCharge();
       this.superChargeHold = 0;
-      if (self.state === 'hitstun' && self.stateTimer >= 0.14 && self.vanishCooldown <= 0 && (self.ki >= 45 || self.sparking) && this.rollFrame(0.32, dt)) {
+      if (self.state === 'hitstun' && self.stateTimer >= 0.14 && self.vanishCooldown <= 0 && this.aiVanishCooldown <= 0 && (self.ki >= 45 || self.sparking) && this.rollFrame(0.24, dt)) {
+        this.aiVanishCooldown = 1.6;
         inp.guardPressed = true;
         return inp;
       }
@@ -963,34 +1000,61 @@ export class FighterAI {
       return inp;
     }
 
-    // 4) 对手蓄大招/射波：近距离打断，中远距离智能决定触发 BEAM CLASH 或超高速绕侧抓后摇！
+    // 4) 对手蓄大招/射波：真实反应延迟 + 非 100% 躲避（优先对波/架防/偶有吃波，大幅提升观赏性！）
     const beamThreat = this.isEnemyBeamOrBallThreat(self, target, projectiles);
     if (beamThreat.threat) {
       this.resetBlastCharge();
-      if (dist < 16 && target.state === 'super_charge' && self.attackCooldown <= 0) {
-        inp.moveForward = 1;
-        inp.dash = true;
-        inp.hyperDash = true;
-        if (dist < 4.8) inp.attackPressed = true;
+      const key = `${target.profile.id}:${target.state}:${Math.round(target.pos.x)}:${Math.round(target.pos.z)}`;
+      if (!this.beamReactKey || !this.beamReactKey.startsWith(`${target.profile.id}:${target.state}`)) {
+        this.beamReactKey = key;
+        this.beamReactDelay = 0.13 + Math.random() * 0.11;
+        this.beamReactChoice = 'pending';
+      }
+      if (this.beamReactDelay > 0) {
+        this.beamReactDelay -= dt;
+        // 反应延迟期间保持当前姿态或缓慢移动，不再 0 帧必闪！
+        inp.moveForward = dist < 14 ? 0.5 : 0;
         return inp;
       }
-      const clashSlot = this.findClashableSlot(self);
-      if (this.clashPickCooldown <= 0 && clashSlot) {
-        this.clashPickCooldown = 0.85;
-        const hpEdge = self.hp >= target.hp - 120;
-        this.clashWantCommit = Math.random() < (hpEdge ? 0.5 : 0.25);
+      if (this.beamReactChoice === 'pending') {
+        const clashSlot = this.findClashableSlot(self);
+        const r = Math.random();
+        if (clashSlot && dist >= 10 && dist < 56 && r < 0.54) {
+          this.beamReactChoice = 'clash';
+        } else if (dist < 13) {
+          this.beamReactChoice = r < 0.58 ? (Math.random() < 0.72 ? 'guard' : 'eat') : 'evade';
+        } else {
+          this.beamReactChoice = r < 0.34 ? 'guard' : r < 0.90 ? 'evade' : 'eat';
+        }
       }
-      if (this.clashWantCommit && clashSlot && dist < 48) {
-        inp.skillSlotPressed = clashSlot;
-        this.clashWantCommit = false;
+      if (this.beamReactChoice === 'clash') {
+        const clashSlot = this.findClashableSlot(self);
+        if (clashSlot && dist < 56) {
+          inp.skillSlotPressed = clashSlot;
+          this.beamReactKey = '';
+          return inp;
+        }
+        this.beamReactChoice = 'guard';
+      }
+      if (this.beamReactChoice === 'guard') {
+        inp.guard = true;
         return inp;
       }
-      // 垂直+横向超高速绕出光束轴线！
+      if (this.beamReactChoice === 'eat') {
+        // 迟疑硬吃/迎面硬刚！
+        inp.moveForward = dist < 14 ? 0.6 : 0;
+        return inp;
+      }
+      // evade：垂直+横向侧闪
       inp.moveRight = this.strafeDir;
       inp.moveUp = self.pos.y < 20 ? 0.85 : -0.85;
       inp.dash = true;
       inp.hyperDash = self.ki > 20 || self.sparking;
       return inp;
+    } else if (this.beamReactKey) {
+      this.beamReactKey = '';
+      this.beamReactDelay = 0;
+      this.beamReactChoice = 'pending';
     }
 
     // 5) 对手高速爆气冲刺 / O+K 超高速冲刺 / 肉身突进技能袭来 => 智能触发 SPEED CLASH 或绕侧抓后摇！
@@ -1063,10 +1127,11 @@ export class FighterAI {
       }
     }
 
-    // 6) 近身防御与帧级反制（Z-Counter / 识破弹反）
+    // 6) 近身防御与帧级反制（Z-Counter 受 aiVanishCooldown 限制避免连闪抽搐）
     if ((target.state === 'attack' || target.state === 'heavy_attack') && dist < 5.2) {
       this.resetBlastCharge();
-      if (self.state === 'hitstun' && self.stateTimer >= 0.14 && self.vanishCooldown <= 0 && (self.ki >= 45 || self.sparking)) {
+      if (self.state === 'hitstun' && self.stateTimer >= 0.14 && self.vanishCooldown <= 0 && this.aiVanishCooldown <= 0 && (self.ki >= 45 || self.sparking)) {
+        this.aiVanishCooldown = 1.6;
         inp.guardPressed = true;
         return inp;
       }
@@ -1256,6 +1321,44 @@ export class FighterAI {
       }
     }
 
+    // 13.8) 远程波战节奏拍（zoning）：拉开 16..30m 聚气、发蓄力气弹与互射大招对波！
+    if (this.superBeat === 'zoning' && !self.isBusyLocked()) {
+      if (self.sparking) {
+        const ult = this.getSkillInfo(self, 'ultimate');
+        if (ult.ready && dist >= 10 && dist <= 52) {
+          inp.skillSlotPressed = 'ultimate';
+          return inp;
+        }
+      }
+      if (dist >= 12 && dist <= 46 && this.rollFrame(0.042, dt)) {
+        const offSlot = this.findBestOffenseSlot(self, false, dist);
+        if (offSlot) {
+          inp.skillSlotPressed = offSlot;
+          return inp;
+        }
+      }
+      if (dist < 16) {
+        inp.moveForward = -1;
+        inp.moveRight = this.strafeDir * 0.55;
+        inp.dash = true;
+        return inp;
+      }
+      if (self.ki < 340) {
+        inp.charge = true;
+        return inp;
+      }
+      if (this.blastTick <= 0 && (self.ki >= 180 || self.sparking)) {
+        this.blastChargeHold = dt;
+        this.blastChargeTarget = 0.55 + Math.random() * 0.35;
+        inp.blastPressed = true;
+        inp.blastHeld = true;
+        inp.blastHoldMs = Math.min(1200, this.blastChargeHold * 1000);
+        return inp;
+      }
+      inp.moveRight = this.strafeDir * 0.7;
+      return inp;
+    }
+
     // 14) 高效立体避障追踪压制
     const avoid = this.computeObstacleAvoid(self, target.pos, destructibles);
     inp.moveUp = dy > 1.6 ? 0.9 : dy < -1.6 ? -0.9 : 0;
@@ -1337,10 +1440,10 @@ export class FighterAI {
         } else if (self.comboStep >= 1 && (self.comboStep >= 4 || Math.random() < (isRushdown ? 0.34 : 0.22))) {
           inp.heavyPressed = true;
           inp.heavyReleased = true;
-          this.attackTick = 0.16;
+          this.attackTick = 0.20;
         } else {
           inp.attackPressed = true;
-          this.attackTick = 0.12;
+          this.attackTick = 0.16;
         }
       }
       inp.moveForward = dist > 3.0 ? 0.8 : 0.1;
@@ -1349,16 +1452,16 @@ export class FighterAI {
       }
     }
 
-    // 15) 常态高价值必杀技与 Sparking 终极奥义收割（dt 归一化！）
-    if (self.sparking && dist > 5.5 && dist < 40 && !target.isBusyLocked()) {
+    // 15) 常态高价值必杀技与 Sparking 终极奥义收割（适度提高频率增强大招观赏性！）
+    if (self.sparking && dist > 5.5 && dist < 48 && !target.isBusyLocked()) {
       const ult = this.getSkillInfo(self, 'ultimate');
-      const wantUlt = self.sparkingGauge < 28 || this.rollFrame(0.025, dt);
+      const wantUlt = self.sparkingGauge < 32 || this.rollFrame(0.048, dt);
       if (ult.ready && wantUlt) {
         inp.skillSlotPressed = 'ultimate';
         return inp;
       }
     }
-    if (dist > 7.5 && dist < 36 && !target.isBusyLocked() && this.rollFrame(isSteady ? 0.015 : isRushdown ? 0.022 : 0.018, dt)) {
+    if (dist > 7.5 && dist < 44 && !target.isBusyLocked() && this.rollFrame(isSteady ? 0.026 : isRushdown ? 0.036 : 0.032, dt)) {
       const offSlot = this.findBestOffenseSlot(self, false, dist);
       if (offSlot) {
         inp.skillSlotPressed = offSlot;

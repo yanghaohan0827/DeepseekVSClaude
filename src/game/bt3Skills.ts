@@ -1,5 +1,7 @@
 import { GPT_FORMS, isGptForm } from './data/gptMoveset';
 import { castGptSpecial } from './gptSkills';
+import { GEMINI_FORMS, isGeminiForm } from './data/geminiMoveset';
+import { castGeminiSpecial } from './geminiSkills';
 import * as THREE from 'three';
 import CLAUDE_MOVESET from './data/claudeMoveset';
 import type { FormId, SkillDef, SkillSlot } from './data/movesetTypes';
@@ -109,10 +111,11 @@ export function tryCastFormSkill(
     skill.slot === 'ultimate' ? 1.5 : 1.05
   );
 
-  if (self.isGpt) {
+  if (self.isGpt || self.isGemini) {
     self.gptCastSlot = slot;
     if (skill.type === 'beam') fireBeamSkill(self, foe, skill, host);
     else if (skill.type === 'rush_super') fireRushSkill(self, foe, skill, host, rushPendingKi, rushPendingSpark);
+    else if (self.isGemini) castGeminiSpecial(self, foe, skill, host);
     else castGptSpecial(self, foe, skill, host);
     return true;
   }
@@ -482,12 +485,16 @@ function fireBeamSkill(self: Fighter, foe: Fighter, skill: SkillDef, host: Skill
     if (self.hp <= 0 || foe.hp <= 0) return;
     if (self.state !== 'super_charge' && self.state !== 'ult_charge') return;
     self.state = isUlt ? 'ult_fire' : 'super_fire';
-    const fireDur = self.isGpt ? skill.frames.active / 60 : skill.id === 'HAIKU_B2_RAY' ? 1.1 : skill.id === 'OPUS_B2_CANNON' ? 1.65 : 1.35;
+    const fireDur = (self.isGpt || self.isGemini) ? skill.frames.active / 60 : skill.id === 'HAIKU_B2_RAY' ? 1.1 : skill.id === 'OPUS_B2_CANNON' ? 1.65 : 1.35;
     self.stateTimer = fireDur;
     const dir = foe.chestPos.clone().sub(self.chestPos).normalize();
     const origin = self.chestPos.clone().addScaledVector(dir, 1.3);
     const totalDmg = (skill.hit?.totalDamage ?? 180) * self.getProration(true);
-    const width = self.isGpt ? (isUlt ? 2.1 : 0.72 + self.getFormTier() * 0.18) : skill.id === 'HAIKU_B2_RAY' ? 0.58 : skill.id === 'OPUS_B2_CANNON' ? 1.65 : 1.05;
+    const width = self.isGpt
+      ? (isUlt ? 2.1 : 0.72 + self.getFormTier() * 0.18)
+      : self.isGemini
+        ? (isUlt ? 2.02 : 0.68 + self.getFormTier() * 0.16)
+        : skill.id === 'HAIKU_B2_RAY' ? 1.12 : skill.id === 'OPUS_B2_CANNON' ? 1.95 : 1.32;
     // 发射前先清理可能残留的旧光束引用，防止异常重叠留存
     if (self.activeBeamRef) {
       host.effects.removeBeam(self.activeBeamRef as ActiveBeam);
@@ -544,7 +551,7 @@ function fireRushSkill(
   const colors = self.getThemeColors();
   const startupSec = skill.frames.startup / 60;
   const guardCrush = skill.hit?.tags.includes('guard_crush') ?? false;
-  const totalHits = self.isGpt ? skill.hit!.hits : skill.id === 'OPUS_B2_HAMMER' ? 6 : skill.id === 'SONNET_ULT_COUPLET' ? 10 : 8;
+  const totalHits = (self.isGpt || self.isGemini) ? skill.hit!.hits : skill.id === 'OPUS_B2_HAMMER' ? 6 : skill.id === 'SONNET_ULT_COUPLET' ? 10 : 8;
   const totalDmg = (skill.hit?.totalDamage ?? 165) * self.getProration(true);
 
   // BT3 BtlAct_SuperRushDashHandler：起手前摇给对手施加短暂冻帧特写，飞行期非全程无敌（可被反制或对拼！）
@@ -557,7 +564,11 @@ function fireRushSkill(
     skillId: skill.id,
     elapsed: 0,
     maxDuration: Math.max(1.18, startupSec + 0.96),
-    speed: self.isGpt ? 62 + self.getFormTier() * 2 : skill.id === 'SONNET_ULT_COUPLET' ? 68 : skill.id === 'HAIKU_B2_RUSH' ? 64 : 60,
+    speed: self.isGpt
+      ? 62 + self.getFormTier() * 2
+      : self.isGemini
+        ? 60 + self.getFormTier() * 1.8
+        : skill.id === 'SONNET_ULT_COUPLET' ? 68 : skill.id === 'HAIKU_B2_RUSH' ? 64 : 60,
     hitRadius: 3.8,
     isUlt: skill.slot === 'ultimate',
     guardCrush,
@@ -613,7 +624,11 @@ export function startTransformation(
   self.pendingTransformIsRevert = isRevert;
   self.transformShockwaveDone = false;
 
-  const formDef = isGptForm(targetForm) ? GPT_FORMS[targetForm] : CLAUDE_MOVESET.forms[targetForm as FormId];
+  const formDef = isGptForm(targetForm)
+    ? GPT_FORMS[targetForm]
+    : isGeminiForm(targetForm)
+      ? GEMINI_FORMS[targetForm]
+      : CLAUDE_MOVESET.forms[targetForm as FormId];
   host.sound.playSuperCharge();
   host.showBanner(
     isRevert ? (mode === 'revert_all' ? `解除变身 → ${formDef.nameZh}` : `降阶 → ${formDef.nameZh}`) : `TRANSFORM! ${formDef.id.toUpperCase()}`,

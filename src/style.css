@@ -171,6 +171,10 @@ body,
   background: linear-gradient(90deg, #742bff 0%, #b66dff 55%, #f2d4ff 100%);
   box-shadow: 0 0 14px rgba(175, 110, 255, 0.88);
 }
+.hp-fill.gemini {
+  background: linear-gradient(90deg, #4b74ff 0%, #a16cff 52%, #ff74c6 100%);
+  box-shadow: 0 0 14px rgba(155, 116, 255, 0.88);
+}
 
 .hp-gloss {
   position: absolute;
@@ -275,6 +279,11 @@ body,
   background: linear-gradient(90deg, #8b3dff, #f0b8ff);
   color: #1a042e;
   box-shadow: 0 0 14px rgba(190, 115, 255, 0.95);
+}
+.sparking-pill.gemini {
+  background: linear-gradient(90deg, #5c7cff, #ff74c6);
+  color: #1a0836;
+  box-shadow: 0 0 14px rgba(155, 116, 255, 0.95);
 }
 
 /* 计时器 */
@@ -460,6 +469,22 @@ body,
   display: flex;
   gap: 8px;
   pointer-events: auto;
+  z-index: 40;
+}
+
+/* 宽屏显示虚拟按键时（触屏电脑 / 平板横屏 / 手动开启触控），将全屏与暂停按钮避让至底部居中，彻底防止被右下角 L变身 遮挡 */
+@media (min-width: 961px) {
+  html.touch-controls-active:not(.force-landscape) .hud-actions {
+    left: 50%;
+    right: auto;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    top: auto;
+    transform: translateX(-50%);
+  }
+
+  html.touch-controls-active:not(.force-landscape) .desktop-only {
+    display: none !important;
+  }
 }
 
 .mini-btn {
@@ -2312,6 +2337,50 @@ html.force-landscape body {
   height: 100dvh;
   overflow: hidden;
   background: #0a1428;
+}
+
+/* 极简脱锁气息搜索雷达（无文字干扰，仅在丢失锁定时浮现） */
+.lock-search-hud {
+  position: fixed;
+  left: 50%;
+  bottom: 22%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  z-index: 25;
+}
+.lock-search-hud .ls-radar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px dashed rgba(127, 231, 255, 0.85);
+  box-shadow: 0 0 12px rgba(72, 195, 255, 0.45);
+  animation: lsSpin 1.4s linear infinite;
+}
+.lock-search-hud.blocked .ls-radar {
+  border-color: rgba(255, 168, 92, 0.9);
+  box-shadow: 0 0 12px rgba(255, 130, 62, 0.5);
+}
+.lock-search-hud .ls-bar {
+  width: 68px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(12, 24, 48, 0.55);
+  overflow: hidden;
+}
+.lock-search-hud .ls-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #52d5ff, #c9f8ff);
+  transition: width 0.08s linear;
+}
+@keyframes lsSpin {
+  from { transform: rotate(0deg) scale(0.95); }
+  50% { transform: rotate(180deg) scale(1.06); }
+  to { transform: rotate(360deg) scale(0.95); }
 }
 
 html.force-landscape #app {
@@ -4254,6 +4323,10 @@ html.force-landscape .ml-grid.details-mode {
   background: linear-gradient(160deg, rgba(235, 248, 255, 0.88), rgba(255, 255, 255, 0.80));
   border-color: rgba(112, 206, 255, 0.92);
 }
+.vs-card.gemini {
+  background: linear-gradient(160deg, rgba(241, 239, 255, 0.90), rgba(255, 242, 252, 0.82));
+  border-color: rgba(156, 132, 255, 0.92);
+}
 
 .vs-card-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .vs-slot-badge { padding: 3px 10px; border-radius: 999px; font-size: 11px; font-weight: 900; letter-spacing: 0.06em; color: #ffffff; }
@@ -4287,6 +4360,12 @@ html.force-landscape .ml-grid.details-mode {
   color: white;
   border-color: white;
   box-shadow: 0 4px 10px rgba(97, 68, 181, 0.28);
+}
+.vs-char-btn.gemini.selected, .vs-card.gemini .vs-form-pill.active {
+  background: linear-gradient(135deg, #5c7cff, #d964c7);
+  color: white;
+  border-color: white;
+  box-shadow: 0 4px 10px rgba(123, 109, 255, 0.30);
 }
 .vs-char-btn.claude.selected { background: linear-gradient(135deg, #ff8f4a, #ffb36b); border-color: #ffffff; color: #ffffff; box-shadow: 0 4px 10px rgba(255, 133, 61, 0.3); }
 .vs-char-btn.deepseek.selected { background: linear-gradient(135deg, #1690ff, #49c7ff); border-color: #ffffff; color: #ffffff; box-shadow: 0 4px 10px rgba(22, 144, 255, 0.3); }
@@ -4666,6 +4745,10 @@ html.force-landscape .vs-emblem { width: 42px; height: 42px; font-size: 15px; }
   border-color: #6bc4ff;
   box-shadow: 0 8px 22px rgba(28, 132, 232, 0.18);
 }
+.ba-bubble.char-gemini {
+  border-color: #a68aff;
+  box-shadow: 0 8px 22px rgba(123, 109, 255, 0.22);
+}
 .ba-bubble.mood-blush {
   background: rgba(255, 243, 246, 0.96);
   border-color: #ff8fb0;
@@ -4691,6 +4774,7 @@ html.force-landscape .vs-emblem { width: 42px; height: 42px; font-size: 15px; }
   background: #42b5ff;
 }
 .ba-bubble.char-claude .ba-bubble-dot { background: #ff8a48; }
+.ba-bubble.char-gemini .ba-bubble-dot { background: #8f72ff; }
 .ba-bubble.mood-blush .ba-bubble-dot { background: #ff6b96; }
 .ba-bubble.mood-eat .ba-bubble-dot { background: #ffb02e; }
 
@@ -4715,4 +4799,162 @@ html.force-landscape .ba-bubble {
   max-width: 190px;
   padding: 6px 10px;
   font-size: 11px;
+}
+
+/* ====== 合租日记 · 302 室主大厅动态背景融合层 ====== */
+#room-bg-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  z-index: 4;
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity 0.28s ease;
+  background: #221b2b;
+}
+
+#room-bg-frame.active {
+  opacity: 1;
+  visibility: visible;
+}
+
+#room-bg-frame.active.interactive {
+  pointer-events: auto;
+}
+
+#ui-root.room-showcase-hidden {
+  opacity: 0;
+  pointer-events: none !important;
+  visibility: hidden;
+  transition: opacity 0.22s ease;
+}
+
+/* 302 室激活时：暖金深紫磨砂玻璃主题（柔和融入雨夜/午后客厅光线） */
+#ui-root.room-bg-active .page-overlay.page-title.ba-page,
+#ui-root.room-bg-active .page-overlay.page-home.ba-home {
+  background: linear-gradient(
+    180deg,
+    rgba(22, 14, 34, 0.42) 0%,
+    rgba(22, 14, 34, 0) 24%,
+    rgba(22, 14, 34, 0) 72%,
+    rgba(22, 14, 34, 0.56) 100%
+  );
+}
+
+#ui-root.room-bg-active .ba-kicker {
+  background: rgba(32, 23, 42, 0.72);
+  border-color: rgba(255, 224, 172, 0.42);
+  color: #ffda94;
+  backdrop-filter: blur(12px);
+}
+
+#ui-root.room-bg-active .ba-game-title {
+  background: linear-gradient(125deg, #fff6e6 0%, #ffdf9c 55%, #ffb878 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  filter: drop-shadow(0 3px 0 rgba(52, 26, 28, 0.78)) drop-shadow(0 10px 26px rgba(18, 10, 28, 0.55));
+}
+
+#ui-root.room-bg-active .ba-subtitle {
+  background: rgba(32, 23, 42, 0.70);
+  border-color: rgba(255, 224, 172, 0.34);
+  color: #fff5e4;
+}
+
+#ui-root.room-bg-active .ba-title-hint {
+  background: rgba(32, 23, 42, 0.62);
+  color: #ffdf9c;
+}
+
+#ui-root.room-bg-active .ba-cta-btn {
+  background: linear-gradient(135deg, #ff9d4a 0%, #ffc96b 100%);
+  border-color: #fff2d6;
+  color: #3a211d;
+  box-shadow: 0 6px 0 rgba(128, 58, 22, 0.42), 0 14px 28px rgba(24, 12, 28, 0.38);
+}
+
+#ui-root.room-bg-active .ba-brand-pill,
+#ui-root.room-bg-active .ba-icon-btn {
+  background: rgba(32, 23, 42, 0.72);
+  border: 1.5px solid rgba(255, 224, 172, 0.34);
+  color: #fff5e4;
+  box-shadow: 0 6px 20px rgba(18, 10, 28, 0.28);
+  backdrop-filter: blur(18px) saturate(1.35);
+}
+
+#ui-root.room-bg-active .ba-brand-txt strong {
+  color: #fff6e6;
+}
+
+#ui-root.room-bg-active .ba-brand-txt small {
+  color: #ffda94;
+}
+
+#ui-root.room-bg-active .ba-icon-btn:hover {
+  background: rgba(48, 34, 62, 0.88);
+  border-color: #ffda94;
+  color: #ffda94;
+}
+
+#ui-root.room-bg-active .ba-icon-btn.room-accent {
+  border-color: rgba(255, 218, 148, 0.56);
+  color: #ffda94;
+}
+
+#ui-root.room-bg-active .ba-home-dock {
+  background: rgba(32, 23, 42, 0.72);
+  border: 1.5px solid rgba(255, 224, 172, 0.34);
+  box-shadow: 0 10px 30px rgba(18, 10, 28, 0.36);
+  backdrop-filter: blur(20px) saturate(1.35);
+}
+
+#ui-root.room-bg-active .ba-status-chip {
+  background: rgba(255, 218, 148, 0.16);
+  color: #ffda94;
+  border: 1px solid rgba(255, 218, 148, 0.28);
+}
+
+#ui-root.room-bg-active .ba-link-chip {
+  background: rgba(255, 245, 228, 0.12);
+  border-color: rgba(255, 224, 172, 0.30);
+  color: #fff5e4;
+}
+
+#ui-root.room-bg-active .ba-link-chip:hover {
+  border-color: #ffda94;
+  color: #ffda94;
+}
+
+#ui-root.room-bg-active .ba-mode-pill {
+  background: rgba(255, 245, 228, 0.10);
+  border-color: rgba(255, 224, 172, 0.26);
+  color: #fff5e4;
+}
+
+#ui-root.room-bg-active .ba-mode-pill:hover {
+  border-color: #ffda94;
+  background: rgba(255, 218, 148, 0.20);
+}
+
+#ui-root.room-bg-active .ba-mode-pill.active {
+  background: linear-gradient(135deg, #ffda94, #ffb669);
+  border-color: #fff3dc;
+  color: #3a2320;
+  box-shadow: 0 4px 14px rgba(255, 198, 118, 0.36);
+}
+
+#ui-root.room-bg-active .ba-mode-pill.omega.active {
+  background: linear-gradient(135deg, #ff6d4a, #ff4f7a);
+  border-color: #ffdce4;
+  color: #ffffff;
+  box-shadow: 0 4px 14px rgba(255, 86, 120, 0.42);
+}
+
+#ui-root.room-bg-active .ba-start-cta {
+  background: linear-gradient(135deg, #1b96ff 0%, #44c8ff 100%);
+  border-color: #fff2d6;
+  box-shadow: 0 6px 0 rgba(12, 82, 168, 0.45), 0 12px 26px rgba(18, 138, 250, 0.34);
 }

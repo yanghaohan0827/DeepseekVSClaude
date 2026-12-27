@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#201928">
+<title>合租日记 · 302 室</title>
+</head>
+<body>
+<svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="home" viewBox="0 0 24 24"><path d="M3 11 12 3l9 8v9a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></symbol>
+  <symbol id="rain" viewBox="0 0 24 24"><path d="M6 15a4 4 0 0 1-.4-8 6.6 6.6 0 0 1 12.7 1A3.6 3.6 0 0 1 18 15H8M7 18l-1 2m6-2-1 3m6-3-1 2"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M19 5l-1.4 1.4"/></symbol>
+  <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12q10-15 20 0-10 15-20 0Z"/><circle cx="12" cy="12" r="3.5"/></symbol>
+  <symbol id="cam" viewBox="0 0 24 24"><path d="M3 7h4l2-3h6l2 3h4q1 0 1 1v11q0 1-1 1H3q-1 0-1-1V8q0-1 1-1Z"/><circle cx="12" cy="13" r="4"/><path d="M19 10h.05"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M6 4v16l14-8Z" fill="currentColor"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="3.6"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M21 12H4m7 7-7-7 7-7"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+  <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3zM16 9l6 6m0-6-6 6"/></symbol>
+  <symbol id="key" viewBox="0 0 52 60"><path d="M32 9q7-9 15-3c7 6-2 16-13 10" fill="none" stroke="#ffe1a8" stroke-width="3"/>
+  <path fill="#ffd486" stroke="#ffebba" stroke-width="2" d="M4 25Q4 20 8 18L22 8q4-3 8 0l14 10q4 2 4 7v23q0 6-6 6H10q-6 0-6-6Z"/>
+  <circle cx="26" cy="17" r="3.5" fill="#653f36"/><text x="26" y="42" fill="#5b3429" text-anchor="middle" font-family="Georgia,serif" font-size="22" font-weight="bold">302</text></symbol>
+</svg>
+<main id="room">
+  <div id="view"><canvas id="stage" aria-label="302 室，Claude、GPT、DeepSeek 和 Gemini 的合租日常。拖动调整视角，滚轮或双指缩放。"></canvas></div>
+  <div id="bubble" hidden role="status"><b></b><span></span></div>
+  <div id="ui">
+    <header>
+      <div class="brand"><svg><use href="#key"/></svg><div><h1>合租日记</h1><small id="stamp">21:36　窗外有雨</small></div></div>
+      <nav class="tools glass">
+        <button id="weather" title="切换晴天或雨夜" aria-label="切换晴天或雨夜"><svg><use href="#rain"/></svg><span>雨夜</span></button>
+        <i></i>
+        <button id="soundBtn" aria-label="环境声" title="开启环境声" aria-pressed="false"><svg><use href="#mute"/></svg></button>
+        <button id="pauseBtn" title="暂停动作" aria-label="暂停动作"><svg><use href="#pause"/></svg></button>
+        <button id="hideBtn" title="隐藏界面，轻点画面恢复" aria-label="隐藏界面"><svg><use href="#eye"/></svg></button>
+        <button id="lobby" hidden title="返回游戏大厅" aria-label="返回游戏大厅"><svg><use href="#back"/></svg></button>
+      </nav>
+    </header>
+    <footer>
+      <div id="chooser" class="glass">
+        <button id="prev" title="上一组动作" aria-label="上一组动作"><svg><use href="#next"/></svg></button>
+        <button id="scene" title="切换动作"><small></small><strong></strong></button>
+        <button id="nextBtn" title="下一组动作" aria-label="下一组动作"><svg><use href="#next"/></svg></button>
+      </div>
+      <nav id="cast" class="glass" aria-label="镜头">
+        <button data-hero="-1" aria-pressed="true" title="房间全景"><svg><use href="#expand"/></svg><span>全景</span></button>
+        <button data-hero="0" aria-pressed="false" title="Claude 近景"><img src="./src/room/icon0.png" alt=""><span>Claude</span></button>
+        <button data-hero="1" aria-pressed="false" title="GPT 近景"><img src="./src/room/icon1.png" alt=""><span>GPT</span></button>
+        <button data-hero="2" aria-pressed="false" title="DeepSeek 近景"><img src="./src/room/icon2.png" alt=""><span>DeepSeek</span></button>
+        <button data-hero="3" aria-pressed="false" title="Gemini 近景"><img src="./src/room/icon3.png" alt=""><span>Gemini</span></button>
+      </nav>
+      <button id="photo" title="保存无界面照片" aria-label="拍照保存"><svg><use href="#cam"/></svg><span>拍照</span></button>
+    </footer>
+    <div id="hint" role="status">点角色换姿势，拖动画面换角度</div>
+  </div>
+  <div id="flash"></div>
+  <div id="loading"><svg><use href="#key"/></svg><strong>合租日记</strong><div id="loadline">正在开门…</div><button hidden onclick="location.reload()">重新打开</button></div>
+</main>
+<script type="module" src="/src/room/main.ts"></script>
+</body>
+</html>
