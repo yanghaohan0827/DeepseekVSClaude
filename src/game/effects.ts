@@ -457,8 +457,8 @@ export class EffectsManager {
     }
   }
 
-  public spawnShockwaveRing(pos: THREE.Vector3, colorHex: string, initialRadius = 0.6, growSpeed = 22, life = 0.35, vertical = false): void {
-    const geo = new THREE.RingGeometry(initialRadius, initialRadius + 0.38, 36);
+  public spawnShockwaveRing(pos: THREE.Vector3, colorHex: string, initialRadius = 0.6, growSpeed = 22, life = 0.35, vertical = false, width = .38): void {
+    const geo = new THREE.RingGeometry(initialRadius, initialRadius + width, 36);
     if (!vertical) geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,

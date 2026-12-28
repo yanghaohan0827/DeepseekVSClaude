@@ -255,16 +255,78 @@ test('变身后的 AI 必杀和追击会预留 Token，爆气不受普通必杀�
 });
 
 // 使用实际技能、战斗更新和场地物理，只替换声音、画面与地形采样。
-function rushBattle(id, form, slot = 'blast2_b') {
+function testArena() {
   const noop = () => {};
-  const game = Object.assign(Object.create(SparkingEngine.prototype), {
+  return Object.assign(Object.create(SparkingEngine.prototype), {
     arena: { getGroundHeight: () => 0, destructibles: [], radius: 80 },
     effects: { spawnAfterimage: noop, setSpeedLines: noop, spawnHitSpark: noop, spawnShockwaveRing: noop, spawnLightPillar: noop },
-    sound: { playDash: noop, playHit: noop, playExplosion: noop, playGuard: noop, playVanish: noop, playSparkingBurst: noop },
+    sound: { playWhoosh: noop, playDash: noop, playHit: noop, playExplosion: noop, playGuard: noop, playVanish: noop, playSparkingBurst: noop },
     callbacks: { onFlash: noop },
     hitstop: 0, fovPunch: 0, shakeIntensity: 0,
     isPlayer: () => false, showBanner: noop, emitHud: noop,
   });
+}
+
+test('连按 J 的五段普攻在 30 / 60 / 120 帧下逐段命中，第五段才击飞', () => {
+  for (const [id, [form]] of Object.entries(forms)) {
+    for (const fps of [30, 60, 120]) {
+      const { game, self, foe } = meleeBattle(id, form);
+      const dt = .8 / fps;
+      game.startAttack(self, foe);
+      let hits = 0;
+      for (let i = 0; i < fps * 2 && self.state === 'attack'; i++) {
+        const hp = foe.hp;
+        // 故意在命中同一帧输入下一拳，检查连按不会跳过接触姿态。
+        const press = !self.attackHasHit && self.stateTimer - dt < .16;
+        game.updateFighter(self, foe, { attackPressed: press }, dt, true);
+        game.resolveMeleeTrades(self, foe);
+        game.resolveBodySeparation(self, foe);
+        if (foe.hp < hp) {
+          hits++;
+          assert.equal(self.comboStep, hits);
+          assert.equal(foe.state, hits < 5 ? 'hitstun' : 'knockback');
+          assert.ok(motion.poseStrike(self, 0).contact > .95);
+          assert.ok(self.pos.distanceTo(foe.pos) < 1.95);
+        }
+        foe.updateTimers(dt);
+        game.applyPhysics(foe, dt);
+      }
+      assert.equal(hits, 5, `${id} @ ${fps}`);
+      assert.equal(self.queuedLight, false);
+    }
+  }
+});
+
+function meleeBattle(id, form) {
+  const game = testArena();
+  const self = fighter(id, form);
+  self.rig.bones = { Hips: new Bone(), Spine: new Bone(), Chest: new Bone(), UpLegR: new Bone() };
+  const foe = fighter(id === 'deepseek' ? 'claude' : 'deepseek');
+  Object.assign(game, { fighters: { [id]: self, [foe.profile.id]: foe }, playerId: id, enemyId: foe.profile.id });
+  foe.yaw = Math.PI;
+  foe.pos.z = 2.6;
+  return { game, self, foe };
+}
+
+test('单按普攻不会自动续段，远距离挥空也不触发命中特效', () => {
+  for (const distance of [2, 24]) {
+    const { game, self, foe } = meleeBattle('dragon', 'luna');
+    foe.pos.z = distance;
+    game.startAttack(self, foe);
+    for (let i = 0; i < 24 && self.state === 'attack'; i++) {
+      game.updateFighter(self, foe, {}, 1/60, true);
+      game.resolveMeleeTrades(self, foe);
+      game.resolveBodySeparation(self, foe);
+    }
+    assert.equal(self.state, 'idle');
+    assert.equal(self.comboStep, 1);
+    assert.equal(game.hitstop > 0, distance === 2);
+    assert.equal(foe.damageTakenThisBattle > 0, distance === 2);
+  }
+});
+
+function rushBattle(id, form, slot = 'blast2_b') {
+  const game = testArena();
   const self = fighter(id, form);
   const foe = fighter(id === 'deepseek' ? 'claude' : 'deepseek');
   self.ki = self.maxKi;

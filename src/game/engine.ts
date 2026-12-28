@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FighterAI } from './ai';
+import { attackPhase, type LightFrame } from './combatPose';
 import { buildArena, type ArenaHandles } from './arena';
 import { SoundEngine } from './audio';
 import { startTransformation, tryCastFormSkill, type SkillRuntimeHost } from './formSkills';
@@ -49,10 +50,17 @@ interface KoReplayFrame {
   pYaw: number;
   pState: FighterState;
   pStrike: Fighter['rushStrike'];
+  pLight?: LightFrame;
   ePos: THREE.Vector3;
   eYaw: number;
   eState: FighterState;
   eStrike: Fighter['rushStrike'];
+  eLight?: LightFrame;
+}
+
+function replayLight(a: LightFrame | undefined, b: LightFrame | undefined, alpha: number) {
+  if (!a || !b || a.step !== b.step) return a;
+  return { ...a, phase: THREE.MathUtils.lerp(a.phase, b.phase, alpha) };
 }
 
 interface ScheduledEvent {
@@ -63,6 +71,7 @@ interface ScheduledEvent {
 
 const GLOBAL_GAME_SPEED = 0.8;
 const RUSH_WINDUP_SEC = 0.06;
+const LIGHT_SPACING = 1.43;
 
 export interface MenuBubbleState {
   id: FighterId;
@@ -968,6 +977,7 @@ export class SparkingEngine {
     this.lastBlastDownAt = this.lastGuardDownAt = 0;
     this.lightDownAt = this.heavyDownAt = this.blastDownAt = 0;
     this.lightChargeFired = this.lightImmediateAttack = false;
+    if (this.fighters && this.player) this.player.queuedLight = false;
     this.blastChargeFired = this.suppressBlastRelease = false;
     this.clearQueuedActions();
     for (const key of Object.keys(this.inputBuffers) as (keyof typeof this.inputBuffers)[]) {
@@ -1975,10 +1985,12 @@ export class SparkingEngine {
           pYaw: p.yaw,
           pState: p.state,
           pStrike: p.rushStrike && { ...p.rushStrike },
+          pLight: p.state === 'attack' ? { step: p.comboStep, phase: attackPhase(p), range: p.lightContactRange } : undefined,
           ePos: e.pos.clone(),
           eYaw: e.yaw,
           eState: e.state,
           eStrike: e.rushStrike && { ...e.rushStrike },
+          eLight: e.state === 'attack' ? { step: e.comboStep, phase: attackPhase(e), range: e.lightContactRange } : undefined,
         });
         if (this.koReplayFrames.length > 95) {
           this.koReplayFrames.shift();
@@ -2029,8 +2041,8 @@ export class SparkingEngine {
         e.state = a.eState;
         p.rushStrike = a.pStrike;
         e.rushStrike = a.eStrike;
-        p.syncVisuals(dt * 0.35, this.elapsed, e.pos.clone().sub(p.pos));
-        e.syncVisuals(dt * 0.35, this.elapsed, p.pos.clone().sub(e.pos));
+        p.syncVisuals(dt * 0.35, this.elapsed, e.pos.clone().sub(p.pos), replayLight(a.pLight, b.pLight, alpha));
+        e.syncVisuals(dt * 0.35, this.elapsed, p.pos.clone().sub(e.pos), replayLight(a.eLight, b.eLight, alpha));
         this.arena.update(dt * 0.35, this.elapsed, 0.35, this.winner ? FIGHTER_PROFILES[this.winner].auraOuterColor : '#ff9922');
         this.effects.update(dt * 0.35, this.elapsed);
         this.updateCamera(dt);
@@ -2642,6 +2654,7 @@ export class SparkingEngine {
       if (self.blindTimer <= 0) self.faceTowards(foe.pos, dt * 18);
 
       const reach = 4.2 * stats.reachMul;
+      const wasHit = self.attackHasHit;
       if (!self.attackHasHit && self.stateTimer < 0.16 && self.stateTimer > 0.02) {
         if (self.pos.distanceTo(foe.pos) < reach && this.isTargetInFrontCone(self, foe)) {
           self.attackHasHit = true;
@@ -2658,7 +2671,8 @@ export class SparkingEngine {
             const knock = isFinisher
               ? dir.multiplyScalar(38 + (self.formId === 'opus' ? 8 : 0)).add(new THREE.Vector3(0, 8, 0))
               : null;
-            const hitPos = self.chestPos.clone().lerp(foe.chestPos, 0.62);
+            const hitPos = foe.chestPos.addScaledVector(self.forward, -.22);
+            hitPos.y += [-.06, .04, .10, .24, -.08][hitIdx];
             self.tradePending = {
               damage: finalDmg,
               stunSec,
@@ -2748,11 +2762,13 @@ export class SparkingEngine {
         return;
       }
 
-      // 续接下一段 J（命中确认放宽取消窗 0.18s，挥空收紧 0.10s；爆气时允许突破 5 段延至 8 段！）
+      // 预存连按，命中后留出短暂随动，挥空时更晚才能续接。
       const maxStr = self.sparking ? 8 : 5;
       const hitInString = self.comboStep > 0 && self.comboStep % maxStr === 0;
-      const cancelWin = self.attackHasHit ? 0.18 : 0.1;
-      if (inp.attackPressed && !hitInString && self.stateTimer < cancelWin) {
+      const cancelWin = self.attackHasHit ? .125 : .10;
+      // 先显示当前段的命中姿势，等顿帧和随动结束再出下一拳。
+      if (inp.attackPressed && !hitInString && self.stateTimer < .18) self.queuedLight = true;
+      if (self.queuedLight && self.stateTimer < cancelWin && (wasHit || !self.attackHasHit)) {
         this.startAttack(self, foe);
       } else if (self.stateTimer <= 0) {
         if (hitInString) {
@@ -3567,6 +3583,8 @@ export class SparkingEngine {
 
   private startAttack(self: Fighter, foe: Fighter): void {
     const stats = self.getEffectiveStats();
+    self.queuedLight = false;
+    self.lightContactRange = 0;
     self.comboStep = self.comboStep >= 5 ? 1 : self.comboStep + 1;
     self.comboResetTimer = 0.85;
     self.state = 'attack';
@@ -3787,8 +3805,13 @@ export class SparkingEngine {
       isHeavyOrSkill: hit.isHeavy,
       attackerYaw: hit.attackerYaw,
       gutStun: !hit.knock && hit.isHeavy && !hit.guardCrush,
-      reactKey: hit.trigger,
+      // 各段攻向不同，不能把整套普攻击中当成连续三次同招而提前击飞。
+      reactKey: hit.trigger === 'attack' ? `light:${self.comboStep}` : hit.trigger,
     });
+    if (hit.trigger === 'attack') {
+      // 在击飞前记录出脚距离，防止收腿时身体继续向飞走的对手前移。
+      self.lightContactRange = Math.max(LIGHT_SPACING, Math.hypot(self.pos.x - foe.pos.x, self.pos.z - foe.pos.z));
+    }
     // 修复 Bug：防御格挡绝不计入连击数、押韵层数与伤害衰减！
     if (!res.guarded) {
       self.registerHitDealt(res.dealt, 'melee');
@@ -3845,9 +3868,10 @@ export class SparkingEngine {
         this.shakeIntensity = Math.max(this.shakeIntensity, 0.14);
       } else {
         this.sound.playHit(hit.isFinisher);
-        this.effects.spawnHitSpark(hit.hitPos, colors.outer, hit.isFinisher);
-        this.effects.spawnShockwaveRing(hit.hitPos, colors.core, 0.4, hit.isFinisher ? 24 : 13, 0.24, true);
+        foe.hitFlash = Math.min(foe.hitFlash, hit.isFinisher ? .38 : .18);
+        this.effects.spawnHitSpark(hit.hitPos, colors.outer, hit.isFinisher, self.forward);
         if (hit.isFinisher) {
+          this.effects.spawnShockwaveRing(hit.hitPos, colors.core, .32, 18, .18, true, .07);
           this.triggerHitstop(0.095, { victim: foe, vibrateAmp: 0.125, fovPunchDeg: 2.6 });
         } else {
           this.triggerHitstop(0.045, { victim: foe, vibrateAmp: 0.075, fovPunchDeg: 0.7 });
@@ -4715,7 +4739,9 @@ export class SparkingEngine {
     // 确认突进命中时允许拳掌真正接触目标，避免普通移动的分离半径将两人反复弹开。
     const inRush = (a.state === 'rush_cinematic' && a.rushStrike) || (b.state === 'rush_cinematic' && b.rushStrike);
     const lying = a.state === 'knockdown' || b.state === 'knockdown' || a.state === 'ko' || b.state === 'ko';
-    const minDist = inRush ? 0.92 : lying ? 2.25 : 1.95;
+    // 近身出拳时给跨步留出空间，收招时逐渐回到普通站距。
+    const lightTime = Math.max(a.state === 'attack' ? a.stateTimer : 0, b.state === 'attack' ? b.stateTimer : 0);
+    const minDist = inRush ? .92 : lying ? 2.25 : THREE.MathUtils.lerp(1.95, LIGHT_SPACING, THREE.MathUtils.smoothstep(lightTime, 0, .09));
     if (d < minDist && d > 0.001) {
       const n = diff.divideScalar(d);
       const overlap = minDist - d;
@@ -6119,6 +6145,16 @@ export class SparkingEngine {
         : p.chestPos.clone().lerp(e.chestPos, 0.62);
     const verticalLift = THREE.MathUtils.clamp((p.pos.y - e.pos.y) * 0.22, -1.6, 3.8);
     desiredCam.y += verticalLift;
+    // 贴身连段时镜头平滑移至斜侧，避免近处角色挡住对手和拳脚。
+    if (dist < 4.5 && this.chaseCamTimer <= 0) {
+      const light = p.state === 'attack' || e.state === 'attack';
+      const range = Math.hypot(dist, p.pos.y - e.pos.y);
+      const weight = 1 - THREE.MathUtils.smoothstep(range, 2.3, 4.5);
+      const side = p.chestPos.lerp(e.chestPos, .58).addScaledVector(right, 3.55).addScaledVector(toEnemy, -2.05);
+      side.y += .83;
+      // 近距离先让出视线，起手后再推近，避免第一拳被后脑挡住。
+      desiredCam.lerp(side, weight * (light ? 1 : .58));
+    }
     const safeCam = this.arena.clampCameraFromObstacles(desiredLook, desiredCam);
     // 2) 挡墙拉近自动对准对手（TurnToOpponent）
     const obsClip = safeCam.distanceTo(desiredCam);

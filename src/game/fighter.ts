@@ -1,6 +1,6 @@
 import { GPT_FORMS, GPT_ORDER, isGptForm } from './data/gptMoveset';
 import { poseGpt } from './gptPose';
-import { PoseBlender, poseStance, poseStrike } from './combatPose';
+import { PoseBlender, poseStance, poseStrike, type LightFrame } from './combatPose';
 import { GEMINI_FORMS, GEMINI_ORDER, isGeminiForm } from './data/geminiMoveset';
 import { poseGemini } from './geminiPose';
 import * as THREE from 'three';
@@ -212,6 +212,8 @@ export class Fighter {
   public comboStep = 0;
   public comboResetTimer = 0;
   public attackDuration = 0;
+  public queuedLight = false;
+  public lightContactRange = 0;
   public attackHasHit = false;
   public attackCooldown = 0;
   public blastCooldown = 0;
@@ -770,6 +772,8 @@ export class Fighter {
     this.comboStep = 0;
     this.comboResetTimer = 0;
     this.attackDuration = 0;
+    this.queuedLight = false;
+    this.lightContactRange = 0;
     this.attackHasHit = false;
     this.attackCooldown = 0;
     this.blastCooldown = 0;
@@ -1621,7 +1625,7 @@ export class Fighter {
     }
   }
 
-  public syncVisuals(dt: number, elapsed: number, targetDir: THREE.Vector3): void {
+  public syncVisuals(dt: number, elapsed: number, targetDir: THREE.Vector3, replayLight?: LightFrame): void {
     const { root, body, mixer, actions, celMat, outlineMat, auraMat, auraMesh, groundRing, emblemGroup } = this.rig;
 
     root.position.copy(this.pos);
@@ -1715,7 +1719,7 @@ export class Fighter {
             oy += .08;
             break;
           }
-          const strike = poseStrike(this, targetDir.y);
+          const strike = poseStrike(this, targetDir.y, Math.hypot(targetDir.x, targetDir.z), replayLight);
           oz = strike.advance;
           oy += strike.rise;
           contact = strike.contact;
