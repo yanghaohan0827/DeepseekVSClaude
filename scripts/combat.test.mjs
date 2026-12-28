@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'vite';
-import { Bone, Group } from 'three';
+import { Bone, Group, Vector3 } from 'three';
 
 // 通过项目已有的 Vite 加载游戏模块，不创建 WebGL 画布。
 const vite = await createServer({
@@ -9,7 +9,7 @@ const vite = await createServer({
   server: { middlewareMode: true, hmr: false, watch: null },
   optimizeDeps: { noDiscovery: true },
 });
-const [fighters, types, bindings, { FighterAI }, { SparkingEngine }, { tryCastFormSkill }, { tryCastDeepSeekSkill }, motion] = await Promise.all([
+const [fighters, types, bindings, { FighterAI }, { SparkingEngine }, { tryCastFormSkill }, { tryCastDeepSeekSkill }, motion, { makeStructure }, { wallContact }] = await Promise.all([
   vite.ssrLoadModule('/src/game/fighter.ts'),
   vite.ssrLoadModule('/src/game/types.ts'),
   vite.ssrLoadModule('/src/game/keyBindings.ts'),
@@ -18,6 +18,8 @@ const [fighters, types, bindings, { FighterAI }, { SparkingEngine }, { tryCastFo
   vite.ssrLoadModule('/src/game/formSkills.ts'),
   vite.ssrLoadModule('/src/game/deepseekSkills.ts'),
   vite.ssrLoadModule('/src/game/combatPose.ts'),
+  vite.ssrLoadModule('/src/game/landscape.ts'),
+  vite.ssrLoadModule('/src/game/wallContact.ts'),
 ]).finally(() => vite.close());
 
 function fighter(id, form) {
@@ -255,6 +257,78 @@ test('变身后的 AI 必杀和追击会预留 Token，爆气不受普通必杀�
 });
 
 // 使用实际技能、战斗更新和场地物理，只替换声音、画面与地形采样。
+function testWall(kind, width = 11, height = 32, id = 0) {
+  const group = new Group();
+  const shape = makeStructure(group, kind, width, height, id);
+  const visualRadius = shape.radius * (kind === 'building' ? Math.SQRT2 : 1);
+  return { group, kind, ...shape, pos: new Vector3(), state: 'intact', visualRadius };
+}
+
+test('所有战场实体的底座、立面、楼角和塔尖都在碰撞范围内', () => {
+  for (const kind of ['building', 'prism', 'mountain', 'pillar']) {
+    for (const [w,h,id] of [[6, 9, 0], [6.5, 24, 1], [9, 32, 8], [12, 44, 11]]) {
+      const b = testWall(kind, w, h, id);
+      const pos = new Vector3();
+      for (const mesh of [b, ...b.group.children]) {
+        const attr = mesh.geometry.attributes.position;
+        for (let i = 0; i < attr.count; i++) {
+          pos.fromBufferAttribute(attr, i);
+          if (pos.y < 0) continue;
+          assert.ok(wallContact(b, pos, .02, .01, .01), kind+' '+id+' '+pos.toArray());
+        }
+      }
+    }
+  }
+});
+
+test('贴墙推挤、瞬移至建筑中心和倒地后能脱离，破坏后可以通过', () => {
+  const game = testArena();
+  const f = fighter('dragon');
+  const b = testWall('building');
+  game.arena.destructibles.push(b);
+  for (const state of ['idle', 'grabbed', 'knockdown', 'ko']) {
+    for (const [x,z] of [[0,0], [6.4,6.4], [-6.4,6.4], [6.4,0]]) {
+      f.state = state;
+      f.pos.set(x, 0, z);
+      game.resolveWalls(f);
+      const clearance = ['knockdown','ko'].includes(state) ? 1.85 : 1.2;
+      assert.ok(Math.hypot(Math.max(0,Math.abs(f.pos.x)-b.radius), Math.max(0,Math.abs(f.pos.z)-b.radius)) >= clearance-1e-5);
+      const safe = f.pos.clone();
+      game.resolveWalls(f);
+      assert.ok(safe.equals(f.pos));
+    }
+  }
+  for (const state of ['destroyed', 'falling']) {
+    b.state = state;
+    f.pos.set(0, 0, 0);
+    game.resolveWalls(f);
+    assert.equal(f.pos.length(), 0);
+  }
+});
+
+test('贴墙抓取时两人一起退出墙面，换边顺序不影响抓取间距', () => {
+  const g = testArena(), b = testWall('building');
+  g.arena.destructibles.push(b);
+  const a = fighter('dragon'), victim = fighter('gemini');
+  a.state = 'grab_distill';
+  victim.state = 'grabbed';
+  for (const pair of [[a,victim], [victim,a]]) {
+    a.pos.set(b.radius+1.4,0,0);
+    victim.pos.set(b.radius+.22,.8,0);
+    g.resolveWallPair(...pair);
+    assert.ok(victim.pos.x >= b.radius+1.2-1e-6);
+    assert.ok(Math.abs(a.pos.x-victim.pos.x-1.18) < 1e-6);
+  }
+});
+
+test('低层挑檐有碰撞，退台和塔尖外的飞行空间可用', () => {
+  const b = testWall('building');
+  assert.ok(wallContact(b, new Vector3(6.2,3,0), .25));
+  assert.equal(wallContact(b, new Vector3(6.2,30,0), .25), null);
+  assert.ok(wallContact(b, new Vector3(0,35,0), .25));
+  assert.equal(wallContact(b, new Vector3(0,40,0), .25), null);
+});
+
 function testArena() {
   const noop = () => {};
   return Object.assign(Object.create(SparkingEngine.prototype), {

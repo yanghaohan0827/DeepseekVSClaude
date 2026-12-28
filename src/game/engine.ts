@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { FighterAI } from './ai';
 import { attackPhase, type LightFrame } from './combatPose';
 import { buildArena, type ArenaHandles } from './arena';
+import { wallContact } from './wallContact';
 import { SoundEngine } from './audio';
 import { startTransformation, tryCastFormSkill, type SkillRuntimeHost } from './formSkills';
 import { startDeepSeekTransformation, tryCastDeepSeekSkill } from './deepseekSkills';
@@ -368,7 +369,7 @@ export class SparkingEngine {
 
     this.scene = new THREE.Scene();
     const mp = MAP_PROFILES[this.mapId];
-    this.scene.fog = new THREE.FogExp2(mp.fogColor, 0.0018);
+    this.scene.fog = new THREE.FogExp2(mp.fogColor, 0.0076);
 
     this.camera = new THREE.PerspectiveCamera(56, window.innerWidth / window.innerHeight, 0.1, 680);
 
@@ -636,7 +637,7 @@ export class SparkingEngine {
     this.scene.add(this.arena.group);
     const mp = MAP_PROFILES[mapId];
     if (this.phase !== 'menu') {
-      this.scene.fog = new THREE.FogExp2(mp.fogColor, 0.0018);
+      this.scene.fog = new THREE.FogExp2(mp.fogColor, 0.0076);
     }
     this.emitHud();
   }
@@ -1314,7 +1315,7 @@ export class SparkingEngine {
     this.clearMenuBubbles();
     this.menuStageGroup.visible = false;
     this.arena.group.visible = true;
-    this.scene.fog = new THREE.FogExp2(MAP_PROFILES[this.mapId].fogColor, 0.0018);
+    this.scene.fog = new THREE.FogExp2(MAP_PROFILES[this.mapId].fogColor, 0.0076);
     this.showBanner('READY?', '', p.getThemeColors().outer, 0.9);
     this.emitHud();
   }
@@ -1969,6 +1970,8 @@ export class SparkingEngine {
         this.updateProjectilesCollision(dt);
       }
 
+      // 气弹反击、光束牵引、投技和推挤都可能改写位置。最后统一校正，避免重复撞墙伤害。
+      this.resolveWallPair(p, e);
       if (p.comboCount > this.statMaxCombo) this.statMaxCombo = p.comboCount;
       this.statBuildingsDestroyed = this.arena.destroyedCount;
       this.chaseCamTimer = Math.max(0, this.chaseCamTimer - dt);
@@ -2041,6 +2044,8 @@ export class SparkingEngine {
         e.state = a.eState;
         p.rushStrike = a.pStrike;
         e.rushStrike = a.eStrike;
+        this.resolveWalls(p);
+        this.resolveWalls(e);
         p.syncVisuals(dt * 0.35, this.elapsed, e.pos.clone().sub(p.pos), replayLight(a.pLight, b.pLight, alpha));
         e.syncVisuals(dt * 0.35, this.elapsed, p.pos.clone().sub(e.pos), replayLight(a.eLight, b.eLight, alpha));
         this.arena.update(dt * 0.35, this.elapsed, 0.35, this.winner ? FIGHTER_PROFILES[this.winner].auraOuterColor : '#ff9922');
@@ -4209,6 +4214,73 @@ export class SparkingEngine {
     this.triggerVanishBlinkFX(self, fromPos, self.pos, colors.core, colors.outer);
   }
 
+  private resolveWallPair(a: Fighter, b: Fighter): void {
+    // 抓取或近身推挤时，如果一方背靠墙，另一方也要让出空间。
+    const ax = a.pos.x, az = a.pos.z, bx = b.pos.x, bz = b.pos.z;
+    this.resolveWalls(a);
+    this.resolveWalls(b);
+    const dx = ax - bx, dz = az - bz;
+    if (dx*dx + dz*dz > 2.5*2.5 || Math.abs(a.pos.y - b.pos.y) > 2.65) return;
+    const pushAX = a.pos.x - ax, pushAZ = a.pos.z - az;
+    const pushBX = b.pos.x - bx, pushBZ = b.pos.z - bz;
+    if ((pushAX-pushBX)*dx + (pushAZ-pushBZ)*dz >= 0) return;
+    a.pos.x += pushBX;
+    a.pos.z += pushBZ;
+    b.pos.x += pushAX;
+    b.pos.z += pushAZ;
+    for (const f of [a, b]) {
+      this.resolveWalls(f);
+      f.currentGroundY = this.arena.getGroundHeight(f.pos.x, f.pos.z);
+      f.pos.y = Math.max(f.pos.y, f.currentGroundY);
+    }
+  }
+
+  private resolveWalls(f: Fighter, impacts = false): void {
+    const lying = f.state === 'knockdown' || f.state === 'ko';
+    for (const b of this.arena.destructibles) {
+      const contact = wallContact(b, f.pos, lying ? 1.85 : 1.2, .12, lying ? 1.25 : 2.65);
+      if (!contact) continue;
+      const { nx, nz, depth } = contact;
+      if (impacts) {
+        const hitDir = new THREE.Vector3(-nx, 0, -nz);
+
+        // 1) Token 爆冲 / 爆气冲刺 / 突进必杀 / 蓄冲重拳：直接一撞即碎穿楼而过！
+        const canBreakDash =
+          (f.sparking || f.isHyperDashing || Boolean(f.activeRush) || f.dashSmashCharging) &&
+          f.vel.length() > 22;
+        if (canBreakDash) {
+          const res = this.arena.damageDestructible(b, b.maxHp + 50, hitDir, true);
+          if (res.broken) this.sound.playCollapse();
+          else this.sound.playExplosion();
+          this.effects.spawnHitSpark(f.chestPos, f.getThemeColors().core, true);
+          this.effects.spawnShockwaveRing(f.chestPos, f.getThemeColors().outer, 0.7, 28, 0.35, true);
+          this.shakeIntensity = Math.max(this.shakeIntensity, res.broken ? 0.95 : 0.45);
+          if (res.broken) continue;
+        }
+
+        // 2) 击飞撞楼/撞山触发 Wall Bounce 墙面反弹 + 额外撞击伤害！
+        if (f.state === 'knockback' && f.vel.length() > 14) {
+          this.arena.damageDestructible(b, 115, hitDir, true);
+          const dot = f.vel.x * nx + f.vel.z * nz;
+          if (dot < 0) {
+            f.vel.x -= 1.65 * dot * nx;
+            f.vel.z -= 1.65 * dot * nz;
+            f.vel.multiplyScalar(0.68);
+          }
+          f.takeDamage(22, 0.55, null, { guardable: false });
+          this.sound.playExplosion();
+          this.effects.spawnShockwaveRing(f.chestPos, '#ffe3a8', 0.6, 26, 0.35, true);
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
+          this.hitstop = Math.max(this.hitstop, 0.07);
+        }
+      }
+      f.pos.x += nx * depth;
+      f.pos.z += nz * depth;
+      f.currentGroundY = this.arena.getGroundHeight(f.pos.x, f.pos.z);
+      f.pos.y = Math.max(f.pos.y, f.currentGroundY);
+    }
+  }
+
   private applyPhysics(f: Fighter, dt: number): void {
     f.terrainHeightFn = (x, z) => this.arena.getGroundHeight(x, z);
     const groundY = this.arena.getGroundHeight(f.pos.x, f.pos.z);
@@ -4329,56 +4401,7 @@ export class SparkingEngine {
       if (f.vel.y > 0) f.vel.y = 0;
     }
 
-    // 3D 可破坏建筑物理碰撞 + Wall Bounce + 爆气冲刺撞穿！
-    for (const b of this.arena.destructibles) {
-      if (b.state === 'falling' || b.state === 'destroyed') continue;
-      if (f.pos.y > b.pos.y + b.height + 0.5) continue;
-      const dx = f.pos.x - b.pos.x;
-      const dz = f.pos.z - b.pos.z;
-      const dist = Math.hypot(dx, dz);
-      // 倒地/KO 身体平躺展开时增大建筑排斥半径，避免后脑穿入墙体！
-      const isLying = f.state === 'knockdown' || f.state === 'ko';
-      const minD = b.radius + (isLying ? 1.75 : 1.15);
-      if (dist < minD && dist > 0.001) {
-        const nx = dx / dist;
-        const nz = dz / dist;
-        const hitDir = new THREE.Vector3(-nx, 0, -nz);
-
-        // 1) Token 爆冲 / 爆气冲刺 / 突进必杀 / 蓄冲重拳：直接一撞即碎穿楼而过！
-        const canBreakDash =
-          (f.sparking || f.isHyperDashing || Boolean(f.activeRush) || f.dashSmashCharging) &&
-          f.vel.length() > 22;
-        if (canBreakDash) {
-          const res = this.arena.damageDestructible(b, b.maxHp + 50, hitDir, true);
-          if (res.broken) this.sound.playCollapse();
-          else this.sound.playExplosion();
-          this.effects.spawnHitSpark(f.chestPos, f.getThemeColors().core, true);
-          this.effects.spawnShockwaveRing(f.chestPos, f.getThemeColors().outer, 0.7, 28, 0.35, true);
-          this.shakeIntensity = Math.max(this.shakeIntensity, res.broken ? 0.95 : 0.45);
-          if (res.broken) continue;
-        }
-
-        // 2) 击飞撞楼/撞山触发 Wall Bounce 墙面反弹 + 额外撞击伤害！
-        if (f.state === 'knockback' && f.vel.length() > 14) {
-          this.arena.damageDestructible(b, 115, hitDir, true);
-          const dot = f.vel.x * nx + f.vel.z * nz;
-          if (dot < 0) {
-            f.vel.x -= 1.65 * dot * nx;
-            f.vel.z -= 1.65 * dot * nz;
-            f.vel.multiplyScalar(0.68);
-          }
-          f.takeDamage(22, 0.55, null, { guardable: false });
-          this.sound.playExplosion();
-          this.effects.spawnShockwaveRing(f.chestPos, '#ffe3a8', 0.6, 26, 0.35, true);
-          this.shakeIntensity = Math.max(this.shakeIntensity, 0.72);
-          this.hitstop = Math.max(this.hitstop, 0.07);
-        }
-
-        // 推出碰撞体防止穿墙
-        f.pos.x = b.pos.x + nx * minD;
-        f.pos.z = b.pos.z + nz * minD;
-      }
-    }
+    this.resolveWalls(f, true);
 
     // 竞技场半径边界反弹（击飞撞边沿回弹中心并加短暂受击僵直，方便追击！）
     const maxR = this.arena.radius - 1.5;
@@ -4865,7 +4888,7 @@ export class SparkingEngine {
       let hitBuilding = false;
       for (const b of this.arena.destructibles) {
         if (b.state === 'falling' || b.state === 'destroyed') continue;
-        if (proj.pos.y <= b.pos.y + b.height + proj.radius && Math.hypot(proj.pos.x - b.pos.x, proj.pos.z - b.pos.z) <= b.radius + proj.radius) {
+        if (wallContact(b, proj.pos, proj.radius, proj.radius, proj.radius)) {
           const isHeavy = proj.isEnergyBall || proj.causesHitstun || proj.isSkill;
           const bDmg = proj.isEnergyBall ? b.maxHp + 50 : proj.causesHitstun ? 110 : proj.isSkill ? 48 : 16;
           const resB = this.arena.damageDestructible(b, bDmg, proj.vel, isHeavy);
@@ -5130,7 +5153,7 @@ export class SparkingEngine {
         const pLen = tb.dot(beam.dir);
         if (pLen > 0 && pLen <= beam.length) {
           const cl = beam.origin.clone().addScaledVector(beam.dir, pLen);
-          if (cl.y <= b.pos.y + b.height + beam.width && Math.hypot(cl.x - b.pos.x, cl.z - b.pos.z) <= b.radius + beam.width + 0.9) {
+          if (wallContact(b, cl, beam.width + .9, beam.width, beam.width)) {
             const br = this.arena.damageDestructible(b, b.maxHp + 50, beam.dir, true);
             if (beam.isUlt) {
               this.arena.damageInRadius(b.pos, b.radius + 4.5, 420, true);
@@ -5250,6 +5273,7 @@ export class SparkingEngine {
       else axis.normalize();
       p.pos.copy(mid).addScaledVector(axis, -1.1);
       e.pos.copy(mid).addScaledVector(axis, 1.1);
+      this.resolveWallPair(p, e);
     }
 
     p.faceTowards(e.pos, 1);
@@ -5383,6 +5407,7 @@ export class SparkingEngine {
 
     this.effects.setSpeedLines(0.95, '#fff4b8');
     this.shakeIntensity = Math.max(this.shakeIntensity, 0.48);
+    this.resolveWallPair(p, e);
     p.syncVisuals(dt, this.elapsed, e.pos.clone().sub(p.pos));
     e.syncVisuals(dt, this.elapsed, p.pos.clone().sub(e.pos));
     this.arena.update(dt, this.elapsed, 0.88, this.clashProgress >= 0.5 ? pCol.outer : eCol.outer);

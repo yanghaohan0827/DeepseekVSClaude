@@ -972,6 +972,7 @@ export function createSkyDomeMaterial(): THREE.ShaderMaterial {
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
+      uWorld: { value: 0 },
       uZenithColor: { value: new THREE.Color('#0c3b8a') },
       uMidColor: { value: new THREE.Color('#3b8ee0') },
       uHorizonColor: { value: new THREE.Color('#ffd3a1') },
@@ -996,30 +997,56 @@ export function createSkyDomeMaterial(): THREE.ShaderMaterial {
       uniform vec3 uTint;
       uniform float uTime;
       varying vec3 vDir;
+      uniform float uWorld;
+
+      float hash(vec2 p) {
+        vec3 q = fract(vec3(p.xyx) * .1031);
+        q += dot(q, q.yzx + 33.33);
+        return fract((q.x + q.y) * q.z);
+      }
+      float noise2d(vec2 p) {
+        vec2 cell = floor(p);
+        vec2 f = fract(p);
+        f = f*f*(3.0-2.0*f);
+        return mix(mix(hash(cell),hash(cell+vec2(1,0)),f.x),
+                   mix(hash(cell+vec2(0,1)),hash(cell+1.0),f.x), f.y);
+      }
 
       void main() {
         vec3 d = normalize(vDir);
-        float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
-        vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.44, 0.68, h));
-        col = mix(col, uZenithColor, smoothstep(0.65, 0.96, h));
-
-        // 太阳与柔和日晕
+        float h = max(d.y, 0.0);
+        vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, .38, h));
+        col = mix(col, uZenithColor, smoothstep(.21,.78,h));
         float sun = max(dot(d, normalize(uSunDir)), 0.0);
-        col += vec3(1.0, 0.92, 0.72) * pow(sun, 42.0) * 0.95;
-        col += vec3(1.0, 0.76, 0.45) * pow(sun, 6.0) * 0.25;
-
-        // 柔和流云带
-        float cloud = smoothstep(0.45, 0.85, sin(d.x * 6.0 + uTime * 0.04) * cos(d.z * 5.0 - uTime * 0.03) * 0.5 + 0.5);
-        float cloudBand = smoothstep(0.02, 0.14, d.y) * (1.0 - smoothstep(0.28, 0.55, d.y));
-        col = mix(col, vec3(1.0, 0.96, 0.92), cloud * cloudBand * 0.32);
-
-        // 下半球海雾
-        float ground = 1.0 - smoothstep(-0.08, 0.04, d.y);
-        col = mix(col, vec3(0.14, 0.24, 0.42), ground * 0.65);
+        vec2 p = d.xz / (h+.09) * 3.0;
+        p.x += uTime*.025;
+        float cloud = noise2d(p)*.57 + noise2d(p*2.2)*.26 + noise2d(p*5.4)*.12 + noise2d(p*11.)*.05;
+        float band = smoothstep(.005,.11,h)*(1.0-smoothstep(.32,.85,h));
+        if (uWorld < .5) {
+          col += vec3(1.,.72,.38)*(.4*pow(sun,16.)+1.1*pow(sun,320.));
+          col = mix(col, vec3(1.,.94,.81), smoothstep(.5,.62,cloud)*band*.91);
+          col += vec3(1.,.89,.55)*smoothstep(.9982,.9986,sun);
+        } else {
+          vec2 coords = d.xz/(h+.45)*270.;
+          float stars = step(.991,hash(floor(coords))) * (1.-smoothstep(.02,.32,length(fract(coords)-.5)));
+          col += vec3(.74,.84,1.)*stars*smoothstep(.09,.42,h);
+          if (uWorld < 1.5) {
+            col += vec3(.78,.09,.21)*pow(sun,24.);
+            float stripes = smoothstep(.48,.52,fract(h*44.))+step(.43,h);
+            col = mix(col, mix(vec3(1.,.13,.42),vec3(1.,.83,.39), smoothstep(.2,.49,h)),
+                      smoothstep(.989,.9896,sun)*min(1.,stripes));
+          } else {
+            col += vec3(.45,.24,.5)*pow(sun,20.);
+            col = mix(col, vec3(1.,.88,.72), smoothstep(.981,.9816,sun)*(.72+.25*cloud));
+            col += vec3(.86,.53,.32)*(1.-smoothstep(.0002,.00065,abs(sun-.974)));
+            col = mix(col,vec3(.99,.81,.99),smoothstep(.45,.62,cloud)*band*.75);
+          }
+        }
 
         // 爆气 / 必杀技天空变色
         col = mix(col, mix(col * 0.28, uTint * 0.55, 0.38), clamp(uDarken, 0.0, 1.0));
         gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
       }
     `,
   });
